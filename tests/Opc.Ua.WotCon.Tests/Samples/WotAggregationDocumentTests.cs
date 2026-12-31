@@ -1946,7 +1946,9 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 }
                 JsonProperty support = carried[0];
                 string supportReference = WotAggregationDocumentGenerator.ProjectionDocumentBase +
-                    supportDeclaration.ResourceId + "#" + supportDeclaration.Pointer;
+                    supportDeclaration.ResourceId +
+                    "#" +
+                    supportDeclaration.Pointer;
                 Assert.That(
                     support.Value.GetProperty("wot:resolvedFrom").GetString(),
                     Is.EqualTo(supportReference),
@@ -1986,7 +1988,9 @@ namespace Opc.Ua.WotCon.Tests.Samples
                 string localId = LocalNodeId(pumpName, localPath);
                 Affordance declaration = FindAffordance(sources, mapName, localId);
                 string reference = WotAggregationDocumentGenerator.ProjectionDocumentBase +
-                    declaration.ResourceId + "#" + declaration.Pointer;
+                    declaration.ResourceId +
+                    "#" +
+                    declaration.Pointer;
                 Assert.That(
                     member.Value.GetProperty("wot:resolvedFrom").GetString(),
                     Is.EqualTo(reference),

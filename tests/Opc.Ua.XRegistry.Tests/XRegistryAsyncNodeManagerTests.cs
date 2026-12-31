@@ -71,7 +71,7 @@ namespace Opc.Ua.XRegistry.Tests
             using var cancellation = new CancellationTokenSource();
             Task startup = manager.CreateAddressSpaceAsync(externalReferences, cancellation.Token).AsTask();
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            var registryTypeId = ExpandedNodeId.ToNodeId(
+            NodeId registryTypeId = ExpandedNodeId.ToNodeId(
                 ObjectTypeIds.RegistryType, manager.SystemContext.NamespaceUris);
             Assert.That(manager.Find(registryTypeId), Is.Not.Null);
             cancellation.Cancel();
@@ -437,7 +437,8 @@ namespace Opc.Ua.XRegistry.Tests
                 beforeAdd = (node, _) =>
                 {
                     if (node is ResourceState { Parent: ResourceVersionsState { Parent: ResourceState logical } }
-                        version && logical.BrowseName.Name == "undisclosed")
+                        version &&
+                        logical.BrowseName.Name == "undisclosed")
                     {
                         InjectNotificationFailure(version.OpenCount!);
                     }

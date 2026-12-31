@@ -195,7 +195,8 @@ namespace Opc.Ua.OpenUsd.Client.PubSub
             {
                 return FieldOutcome.Expired;
             }
-            if (cyclic && generation.LastApplied.TryGetValue(target.Ordinal, out long previous) &&
+            if (cyclic &&
+                generation.LastApplied.TryGetValue(target.Ordinal, out long previous) &&
                 m_clock.GetElapsedTime(previous, receipt.ReceivedTimestamp) < TimeSpan.Zero)
             {
                 return FieldOutcome.Superseded;
@@ -235,13 +236,16 @@ namespace Opc.Ua.OpenUsd.Client.PubSub
 
         private static bool IsValidTarget(in FieldTarget target, Admission admission)
         {
-            return target.Ordinal >= 0 && target.Ordinal < admission.FieldCount &&
-                target.PrimPath is { Length: > 1 } && target.PrimPath[0] == '/' &&
+            return target.Ordinal >= 0 &&
+                target.Ordinal < admission.FieldCount &&
+                target.PrimPath is { Length: > 1 } &&
+                target.PrimPath[0] == '/' &&
                 !string.IsNullOrWhiteSpace(target.Attribute) &&
                 (admission.Event is null
                     ? target.ReceiptTimeout > TimeSpan.Zero
                     : target.ReceiptTimeout == TimeSpan.Zero) &&
-                target.Scale.IsFinite() && target.Offset.IsFinite() &&
+                target.Scale.IsFinite() &&
+                target.Offset.IsFinite() &&
                 (target.ScalarType is BuiltInType.Float or BuiltInType.Double ||
                     (target.ScalarType == BuiltInType.Boolean && target.Scale == 1 && target.Offset == 0));
         }

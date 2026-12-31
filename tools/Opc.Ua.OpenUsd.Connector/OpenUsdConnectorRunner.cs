@@ -335,7 +335,7 @@ namespace Opc.Ua.OpenUsd.Connector
                 {
                     EnableCommands = enableCommands,
                     RemoteSessionFactory = (endpointUrl, ct) =>
-                        OpenRemoteSessionAsync(config, sessionFactory, telemetry, endpointUrl, ct),
+                        OpenRemoteSessionAsync(config, sessionFactory, telemetry, endpointUrl, ct)
                 };
                 Console.WriteLine("--federate: composing components hosted on other servers.");
             }
@@ -1264,7 +1264,6 @@ namespace Opc.Ua.OpenUsd.Connector
                 preferredLocales: default,
                 ct: ct).ConfigureAwait(false);
         }
-
 
         /// <summary>
         /// The prim path of the camera a served stage wants a viewer to open on.

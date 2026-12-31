@@ -31,8 +31,11 @@ namespace Opc.Ua.Wot
         /// <summary>
         /// Gets whether this identifier has the reserved generated <c>0.0.0-N</c> form.
         /// </summary>
-        public bool IsGenerated => Major == "0" && m_minor == "0" && m_patch == "0" &&
-            m_prerelease is { Length: > 0 } && m_prerelease[0] != '0' &&
+        public bool IsGenerated => Major == "0" &&
+            m_minor == "0" &&
+            m_patch == "0" &&
+            m_prerelease is { Length: > 0 } &&
+            m_prerelease[0] != '0' &&
             SemVerPrecedence.IsAsciiDecimal(m_prerelease.AsSpan());
 
         /// <summary>
@@ -48,7 +51,9 @@ namespace Opc.Ua.Wot
             int dash = value.AsSpan().IndexOf('-');
             string[] core = (dash < 0 ? value : value[..dash]).Split('.');
             if (core.Length != 3 ||
-                !IsCanonicalDecimal(core[0]) || !IsCanonicalDecimal(core[1]) || !IsCanonicalDecimal(core[2]))
+                !IsCanonicalDecimal(core[0]) ||
+                !IsCanonicalDecimal(core[1]) ||
+                !IsCanonicalDecimal(core[2]))
             {
                 return false;
             }

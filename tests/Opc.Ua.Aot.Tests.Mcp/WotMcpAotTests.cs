@@ -92,7 +92,7 @@ namespace Opc.Ua.Aot.Tests
                 FormatOutcome = WoTOutcomeEnum.Warning,
                 FormatReason = new LocalizedText("en", reason)
             };
-            var encoded = McpCompanionJson.Encode(validation, context)!;
+            JsonNode encoded = McpCompanionJson.Encode(validation, context)!;
             await Assert.That(encoded["FormatReason"]!["Text"]!.GetValue<string>()).IsEqualTo(reason);
             await Assert.That(encoded["FormatReason"]!["Locale"]!.GetValue<string>()).IsEqualTo("en");
         }

@@ -58,7 +58,7 @@ namespace Opc.Ua.AI.Tests
                 CoreType(2299, "StateMachineType", new NodeId(58u)),
                 CoreType(2771, "FiniteStateMachineType", new NodeId(2299u), isAbstract: true)
             ];
-            Dictionary<NodeId, ExpectedAiType> oracle = coreTypes
+            var oracle = coreTypes
                 .Concat(ReadRcObjectTypes("Opc.Ua.AI.NodeSet2.xml", indexes, static node =>
                     (string?)node.Attribute("BrowseName") != "2:ModelPromotedEventType"))
                 .Concat(ReadRcObjectTypes("Opc.Ua.XRegistry.NodeSet2.xml", indexes, static node =>
@@ -107,7 +107,8 @@ namespace Opc.Ua.AI.Tests
                         ReferenceDescription[] matches = [.. forwardResult.References.ToList().Where(
                             reference => reference.BrowseName == type.Name)];
                         Assert.That(matches, Has.Length.EqualTo(1), $"{type.Name}: forward HasSubtype");
-                        if (matches.Length == 1 && CheckTypeTarget(session, matches[0], type) &&
+                        if (matches.Length == 1 &&
+                            CheckTypeTarget(session, matches[0], type) &&
                             paths.TryGetValue(type.Parent, out string? parentPath))
                         {
                             paths.Add(type.Id, $"{parentPath}/{DescribeTypeTarget(matches[0])}");
@@ -151,14 +152,15 @@ namespace Opc.Ua.AI.Tests
                 [Ua.Namespaces.OpcUa, .. root.Element(ns + "NamespaceUris")!.Elements(ns + "Uri").Select(e => e.Value)];
             foreach (XElement element in root.Elements(ns + "UAObjectType").Where(include))
             {
-                NodeId local = NodeId.Parse((string)element.Attribute("NodeId")!);
+                var local = NodeId.Parse((string)element.Attribute("NodeId")!);
                 string uri = uris[local.NamespaceIndex];
                 string name = ((string)element.Attribute("BrowseName")!).Split(':', 2)[^1];
-                NodeId parent = NodeId.Parse(element.Element(ns + "References")!.Elements(ns + "Reference")
+                var parent = NodeId.Parse(element.Element(ns + "References")!.Elements(ns + "Reference")
                     .Single(reference => (string?)reference.Attribute("ReferenceType") is "HasSubtype" or "i=45" &&
                         (bool?)reference.Attribute("IsForward") == false).Value);
                 yield return new ExpectedAiType(uri, local.WithNamespaceIndex(indexes[uri]),
-                    new QualifiedName(name, indexes[uri]), parent.WithNamespaceIndex(indexes[uris[parent.NamespaceIndex]]),
+                    new QualifiedName(name, indexes[uri]),
+                        parent.WithNamespaceIndex(indexes[uris[parent.NamespaceIndex]]),
                     (bool?)element.Attribute("IsAbstract") ?? false);
             }
         }
@@ -206,7 +208,8 @@ namespace Opc.Ua.AI.Tests
             Assert.That(actual.BrowseName, Is.EqualTo(expected.Name));
             NodeId target = LocalDiscoveryTarget(actual.NodeId, session);
             Assert.That(target, Is.EqualTo(expected.Id), expected.Name.ToString());
-            return target == expected.Id && actual.NodeClass == NodeClass.ObjectType &&
+            return target == expected.Id &&
+                actual.NodeClass == NodeClass.ObjectType &&
                 actual.BrowseName == expected.Name;
         }
 

@@ -88,7 +88,7 @@ namespace Opc.Ua.XRegistry.Tests
                         {
                             Assert.That(target.NodeClass, Is.EqualTo(nodeClass), name.ToString());
                             Assert.That(target.NodeId.ServerIndex, Is.Zero, name.ToString());
-                            NodeId id = ExpandedNodeId.ToNodeId(target.NodeId, context.Session.NamespaceUris);
+                            var id = ExpandedNodeId.ToNodeId(target.NodeId, context.Session.NamespaceUris);
                             Assert.That(id.NamespaceIndex, Is.EqualTo(name.NamespaceIndex), name.ToString());
                             found.Add(id);
                         }

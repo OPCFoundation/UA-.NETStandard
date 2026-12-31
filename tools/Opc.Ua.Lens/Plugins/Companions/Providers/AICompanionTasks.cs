@@ -942,7 +942,7 @@ namespace UaLens.Plugins.Companions.Providers
 
         private static bool IsLearningPhaseAllowed(CompanionContext context, string operationId, NodeId phase)
         {
-            ExpandedNodeId state = NodeId.ToExpandedNodeId(phase, context.Session.NamespaceUris);
+            var state = NodeId.ToExpandedNodeId(phase, context.Session.NamespaceUris);
             return operationId switch
             {
                 "start-collection" => state == Ai.ObjectIds.LearningStateMachineType_Idle ||
@@ -1124,7 +1124,7 @@ namespace UaLens.Plugins.Companions.Providers
             {
                 return;
             }
-            var type = ExpandedNodeId.ToNodeId(
+            NodeId type = ExpandedNodeId.ToNodeId(
                 Ai.ObjectTypeIds.InferenceTransferType, context.Session.NamespaceUris);
             var budget = new IndustrialBrowseBudget(context);
             await foreach (ReferenceDescription reference in IndustrialCompanionAccess.BrowseAsync(

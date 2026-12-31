@@ -17,8 +17,8 @@ using Opc.Ua.AI.Inference;
 using Opc.Ua.AI.Server;
 using Opc.Ua.Client;
 using Opc.Ua.Server;
-using Ua = Opc.Ua;
 using ISession = Opc.Ua.Client.ISession;
+using Ua = Opc.Ua;
 
 namespace Opc.Ua.AI.Tests
 {
@@ -33,7 +33,7 @@ namespace Opc.Ua.AI.Tests
         public async Task LocalEvaluationPublishesOwnedNativeEvidenceAsync()
         {
             (LocalEvaluationExercise evaluation, string fixture, _) = CreateVerifiedLocalEvaluation();
-            using JsonDocument report = JsonDocument.Parse(fixture);
+            using var report = JsonDocument.Parse(fixture);
             JsonElement informational = report.RootElement.GetProperty("runs").EnumerateArray()
                 .Single(run => run.GetProperty("id").GetString() == "informational")
                 .GetProperty("measurements").EnumerateArray().Single();
@@ -61,7 +61,7 @@ namespace Opc.Ua.AI.Tests
 
             async Task InspectAsync(ISession session, CancellationToken ct)
             {
-                var clientFactory = session.MessageContext.Factory;
+                IEncodeableFactory clientFactory = session.MessageContext.Factory;
                 if (!clientFactory.TryGetEncodeableType(new EvaluationMetricDataType().BinaryEncodingId, out _))
                 {
                     clientFactory.Builder.AddOpcUaAI().Commit();
@@ -303,7 +303,7 @@ namespace Opc.Ua.AI.Tests
 
             async Task ObserveAsync(Ua.Server.ISession accepted, string phase)
             {
-                var counts = accepted.ReadDiagnostics(d => (Calls: d.CallCount.TotalCount,
+                TResult counts = accepted.ReadDiagnostics(d => (Calls: d.CallCount.TotalCount,
                     CallErrors: d.CallCount.ErrorCount, Reads: d.ReadCount.TotalCount,
                     Browses: d.BrowseCount.TotalCount, BrowseNext: d.BrowseNextCount.TotalCount,
                     Writes: d.WriteCount.TotalCount));
@@ -433,7 +433,7 @@ namespace Opc.Ua.AI.Tests
         {
             return WithOwnedAiSessionsAsync(async (owner, other, server, _, ct) =>
             {
-                var accepted = ((IServerInternal)server).SessionManager.GetSessions();
+                IList<Ua.Server.ISession> accepted = ((IServerInternal)server).SessionManager.GetSessions();
                 Ua.Server.ISession ownerSession = accepted.Single(candidate => candidate.Id == owner.SessionId);
                 Ua.Server.ISession otherSession = accepted.Single(candidate => candidate.Id == other.SessionId);
                 if (observe is not null)
@@ -529,11 +529,15 @@ namespace Opc.Ua.AI.Tests
             return value.WrappedValue;
         }
 
-        private static ReadValueId DeclarationAttribute(NodeId id, uint attribute) =>
-            new() { NodeId = id, AttributeId = attribute };
+        private static ReadValueId DeclarationAttribute(NodeId id, uint attribute)
+        {
+            return new() { NodeId = id, AttributeId = attribute };
+        }
 
-        private static Task WriteDeclarationEvidenceAsync(StreamWriter output, params string[] fields) =>
-            output.WriteLineAsync(JsonSerializer.Serialize(fields));
+        private static Task WriteDeclarationEvidenceAsync(StreamWriter output, params string[] fields)
+        {
+            return output.WriteLineAsync(JsonSerializer.Serialize(fields));
+        }
 
         private static (LocalEvaluationExercise Exercise, string Report, string Digest) CreateVerifiedLocalEvaluation()
         {
@@ -552,11 +556,17 @@ namespace Opc.Ua.AI.Tests
             return (new LocalEvaluationExercise(model, dataset, publication), report, digestHex);
         }
 
-        private static BackendModel EvaluationModel() => new()
+        private static BackendModel EvaluationModel()
         {
-            Publisher = "test", Name = "configured", Version = "1",
-            Digest = ComputeFixtureSha256(Encoding.UTF8.GetBytes(k_evaluationModel)), DigestAlgorithm = "SHA-256"
-        };
+            return new()
+            {
+                Publisher = "test",
+                Name = "configured",
+                Version = "1",
+                Digest = ComputeFixtureSha256(Encoding.UTF8.GetBytes(k_evaluationModel)),
+                DigestAlgorithm = "SHA-256"
+            };
+        }
 
         private static AILocalDatasetPublication EvaluationDataset()
         {
@@ -570,7 +580,7 @@ namespace Opc.Ua.AI.Tests
             byte[] dataset = Encoding.UTF8.GetBytes(k_datasetArtifact);
             string datasetDigest = CoreUtils.ToHexString(ComputeFixtureSha256(dataset));
             string modelDigest = CoreUtils.ToHexString(model.Digest.Span);
-            return ($$"""
+            return $$"""
             {"model":{"id":"test/configured:1","version":"1","sha256":"{{modelDigest}}"},
              "dataset":{"id":"fixture:synthetic-pump-vibration","version":"run-01","sha256":"{{datasetDigest}}"},
              "runs":[
@@ -586,7 +596,7 @@ namespace Opc.Ua.AI.Tests
                  {"name":"strict-cap","value":0.21,"unit":"mm/s","threshold":0.21,"comparison":"<"}]},
                {"id":"informational","completedAt":"2026-12-17T08:00:00Z","measurements":[
                  {"name":"median","value":0.19,"unit":"mm/s"}]}]}
-            """).ReplaceLineEndings("\n");
+            """.ReplaceLineEndings("\n");
         }
 
         private const string k_localEvaluationOwner = k_readOnlyFixtureOwner;

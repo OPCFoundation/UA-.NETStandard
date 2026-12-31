@@ -86,7 +86,10 @@ namespace Opc.Ua.AI
         /// <summary>
         /// Gets the immutable captured identity without consulting AddressSpace state.
         /// </summary>
-        public InferenceModelIdentity CopyIdentity() => m_identity;
+        public InferenceModelIdentity CopyIdentity()
+        {
+            return m_identity;
+        }
 
         private readonly InferenceModelIdentity m_identity;
     }

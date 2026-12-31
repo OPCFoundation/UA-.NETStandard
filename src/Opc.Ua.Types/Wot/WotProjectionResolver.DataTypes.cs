@@ -154,7 +154,7 @@ namespace Opc.Ua.Wot
                         }
                         if ((indexMap ||
                             (!WotDocument.IsSemanticBoundary(member.Name) &&
-                            !WotNodeSetConverter.IsLiteralSchemaMember(member.Name))) &&
+                                !WotNodeSetConverter.IsLiteralSchemaMember(member.Name))) &&
                             !ValidateDefinitionMembers(member.Value, location,
                                 !indexMap && WotNodeSetConverter.IsSchemaDeclarationMap(member.Name)))
                         {

@@ -56,13 +56,13 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(node.NodeClass.ToString(), Is.EqualTo(allocation[2]), allocation[0]);
             }
             XNamespace ns = model.Name.Namespace;
-            Dictionary<string, string> aliases = model.Element(ns + "Aliases")!.Elements()
+            var aliases = model.Element(ns + "Aliases")!.Elements()
                 .ToDictionary(alias => (string)alias.Attribute("Alias")!, alias => alias.Value, StringComparer.Ordinal);
             foreach (XElement declaration in declarations)
             {
                 string identifier = (string)declaration.Attribute("NodeId")!;
                 string browseName = (string)declaration.Attribute("BrowseName")!;
-                var qualified = browseName.StartsWith("1:", StringComparison.Ordinal)
+                QualifiedName qualified = browseName.StartsWith("1:", StringComparison.Ordinal)
                     ? new QualifiedName(browseName[2..], (ushort)context.NamespaceUris.GetIndex(k_modelUri))
                     : new QualifiedName(browseName);
                 NodeState node = nodes[Resolve(context, identifier)];
@@ -80,7 +80,9 @@ namespace Opc.Ua.Vision.Tests
                 }
                 if (node is ReferenceTypeState reference)
                 {
-                    Assert.That(reference.InverseName.Text, Is.EqualTo((string?)declaration.Element(ns + "InverseName")));
+                    Assert.That(
+                        reference.InverseName.Text,
+                        Is.EqualTo((string?)declaration.Element(ns + "InverseName")));
                     Assert.That(reference.Symmetric, Is.EqualTo((bool?)declaration.Attribute("Symmetric") ?? false));
                 }
                 if (node is BaseInstanceState instance)
@@ -123,8 +125,8 @@ namespace Opc.Ua.Vision.Tests
             XElement model = ReadNodeSet();
             XNamespace ns = model.Name.Namespace;
             foreach (XElement declaration in model.Elements(ns + "UADataType")
-                .Where(declaration => declaration.Element(ns + "Definition")?.Element(ns + "Field")?.Attribute("DataType")
-                    != null))
+                .Where(declaration =>
+                    declaration.Element(ns + "Definition")?.Element(ns + "Field")?.Attribute("DataType") != null))
             {
                 string id = (string)declaration.Attribute("NodeId")!;
                 var state = (DataTypeState)nodes[Resolve(context, id)];
@@ -235,7 +237,8 @@ namespace Opc.Ua.Vision.Tests
         public void ConcreteEventsInheritMandatoryAcquisitionClock()
         {
             SystemContext context = LoadModel(4, out Dictionary<NodeId, NodeState> nodes);
-            NodeId visionEventId = ExpandedNodeId.ToNodeId(Perception.ObjectTypeIds.VisionEventType, context.NamespaceUris);
+            NodeId visionEventId =
+                ExpandedNodeId.ToNodeId(Perception.ObjectTypeIds.VisionEventType, context.NamespaceUris);
             var vision = (BaseTypeState)nodes[visionEventId];
             Assert.That(vision.IsAbstract, Is.True);
             Assert.That(vision.SuperTypeId, Is.EqualTo(ObjectTypeIds.BaseEventType));
@@ -282,10 +285,15 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(reconciliation.Characteristics.ValueRank, Is.EqualTo(ValueRanks.OneDimension));
         }
 
-        private static string ArtifactPath(string suffix) =>
-            Path.Combine(TestContext.CurrentContext.TestDirectory, "Model", "Opc.Ua.Vision." + suffix);
+        private static string ArtifactPath(string suffix)
+        {
+            return Path.Combine(TestContext.CurrentContext.TestDirectory, "Model", "Opc.Ua.Vision." + suffix);
+        }
 
-        private static XElement ReadNodeSet() => XElement.Load(ArtifactPath("NodeSet2.xml"));
+        private static XElement ReadNodeSet()
+        {
+            return XElement.Load(ArtifactPath("NodeSet2.xml"));
+        }
 
         private static SystemContext LoadModel(int precedingNamespaces, out Dictionary<NodeId, NodeState> nodes)
         {

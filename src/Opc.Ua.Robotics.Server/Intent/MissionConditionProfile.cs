@@ -71,9 +71,13 @@ namespace Opc.Ua.RobotIntent.Server
                     {
                         return Check.Fail($"Condition element {ii} operand {jj} has an incompatible type.");
                     }
-                    if (op == FilterOperator.Like && jj == 1 && operand is LiteralOperand literal &&
-                        (!literal.Value.TryGetValue(out string? pattern) || pattern == null ||
-                         pattern.Length > ContentFilter.MaxLikeMatchSteps || !LikePattern.TryParse(pattern, out _)))
+                    if (op == FilterOperator.Like &&
+                        jj == 1 &&
+                        operand is LiteralOperand literal &&
+                        (!literal.Value.TryGetValue(out string? pattern) ||
+                            pattern == null ||
+                            pattern.Length > ContentFilter.MaxLikeMatchSteps ||
+                            !LikePattern.TryParse(pattern, out _)))
                     {
                         return Check.Fail($"Condition element {ii} has an invalid or oversized Like pattern.");
                     }
@@ -231,8 +235,10 @@ namespace Opc.Ua.RobotIntent.Server
         private static bool IsNull(Variant value)
         {
             TypeInfo type = value.TypeInfo;
-            return value.IsNull || (type.IsScalar && (type.BuiltInType is BuiltInType.NodeId or BuiltInType.String) &&
-                value.ValueIsDefaultOrNull);
+            return value.IsNull ||
+                (type.IsScalar &&
+                (type.BuiltInType is BuiltInType.NodeId or BuiltInType.String) &&
+                    value.ValueIsDefaultOrNull);
         }
 
         private static bool Equal(Variant left, Variant right)
@@ -246,8 +252,10 @@ namespace Opc.Ua.RobotIntent.Server
         {
             likeTime ??= Stopwatch.StartNew();
             if (!target.TryGetValue(out string? text) ||
-                !pattern.TryGetValue(out string? search) || search == null ||
-                search.Length > ContentFilter.MaxLikeMatchSteps || !LikePattern.TryParse(search, out LikePattern? like))
+                !pattern.TryGetValue(out string? search) ||
+                search == null ||
+                search.Length > ContentFilter.MaxLikeMatchSteps ||
+                !LikePattern.TryParse(search, out LikePattern? like))
             {
                 return null;
             }
@@ -282,8 +290,9 @@ namespace Opc.Ua.RobotIntent.Server
                     return true;
                 }
                 type = value.TypeInfo.BuiltInType;
-                return value.TypeInfo.IsScalar && type is
-                    BuiltInType.Boolean or BuiltInType.Int32 or BuiltInType.String or BuiltInType.NodeId;
+                return value.TypeInfo.IsScalar &&
+                    type is
+                        BuiltInType.Boolean or BuiltInType.Int32 or BuiltInType.String or BuiltInType.NodeId;
             }
             if (operand is ElementOperand element)
             {

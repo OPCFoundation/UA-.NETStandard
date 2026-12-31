@@ -57,7 +57,7 @@ namespace Opc.Ua.Di.Tests
         private static async Task<StagedOpenUsdHost> CreateAsync(
             string scope, Assembly assembly, string root, params string[] layers)
         {
-            ServedAsset[] assets = new ServedAsset[layers.Length + 1];
+            var assets = new ServedAsset[layers.Length + 1];
             assets[0] = ReadAsset(assembly, root, OpenUsdAssetKindEnum.RootLayer);
             for (int i = 0; i < layers.Length; i++)
             {

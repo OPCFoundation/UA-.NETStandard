@@ -503,7 +503,8 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 ["speed"] = new JsonObject
                 {
-                    ["@type"] = new JsonArray("model:Sensor", "model:Calibrated"), ["forms"] = Forms("speed")
+                    ["@type"] = new JsonArray("model:Sensor", "model:Calibrated"),
+                    ["forms"] = Forms("speed")
                 },
                 ["pressure"] = new JsonObject { ["@type"] = "model:Sensor", ["forms"] = Forms("pressure") },
                 ["offset"] = new JsonObject { ["@type"] = "model:Calibrated", ["forms"] = Forms("offset") },
@@ -519,7 +520,8 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 ["reset"] = new JsonObject
                 {
-                    ["@type"] = new JsonArray("model:Sensor", "model:Calibrated"), ["forms"] = Forms("reset")
+                    ["@type"] = new JsonArray("model:Sensor", "model:Calibrated"),
+                    ["forms"] = Forms("reset")
                 }
             };
             source["events"] = new JsonObject
@@ -538,8 +540,10 @@ namespace Opc.Ua.Types.Tests.Wot
                         {
                             ["EventId"] = new JsonObject
                             {
-                                ["type"] = "string", ["contentEncoding"] = "base64",
-                                ["uav:dataTypeId"] = "i=15", ["uav:valueRank"] = -1
+                                ["type"] = "string",
+                                ["contentEncoding"] = "base64",
+                                ["uav:dataTypeId"] = "i=15",
+                                ["uav:valueRank"] = -1
                             }
                         }
                     }

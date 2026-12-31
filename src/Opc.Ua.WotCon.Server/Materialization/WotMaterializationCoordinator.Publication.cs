@@ -188,9 +188,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     if (row.Outcome == WoTOutcomeEnum.Failed &&
                         preview.Projections.Any(projection =>
                             projection.GroupId == row.GroupId &&
-                        projection.ResourceId == row.ResourceId &&
+                            projection.ResourceId == row.ResourceId &&
                             projection.LoadState == WoTLoadStateEnum.Unloaded &&
-                        projection.ActiveVersionId is null &&
+                            projection.ActiveVersionId is null &&
                             !projection.RetainPreviousActiveVersion))
                     {
                         row.Outcome = WoTOutcomeEnum.Skipped;

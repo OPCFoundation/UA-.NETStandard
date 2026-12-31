@@ -220,8 +220,10 @@ namespace Opc.Ua.AI.Server
 
         private static string ReadText(JsonElement element, bool allowEmpty = false)
         {
-            if (element.ValueKind != JsonValueKind.String || element.GetString() is not { } value ||
-                value.Length > 256 || (!allowEmpty && value.Length == 0) ||
+            if (element.ValueKind != JsonValueKind.String ||
+                element.GetString() is not { } value ||
+                value.Length > 256 ||
+                (!allowEmpty && value.Length == 0) ||
                 !string.Equals(value, value.Trim(), StringComparison.Ordinal))
             {
                 throw Invalid("The evaluation report contains invalid text.");
@@ -231,16 +233,20 @@ namespace Opc.Ua.AI.Server
 
         private static double ReadNumber(JsonElement element)
         {
-            if (element.ValueKind != JsonValueKind.Number || !element.TryGetDouble(out double value) ||
-                double.IsNaN(value) || double.IsInfinity(value))
+            if (element.ValueKind != JsonValueKind.Number ||
+                !element.TryGetDouble(out double value) ||
+                double.IsNaN(value) ||
+                double.IsInfinity(value))
             {
                 throw Invalid("Evaluation measurements and thresholds must be finite numbers.");
             }
             return value;
         }
 
-        private static ServiceResultException Invalid(string message) =>
-            new(StatusCodes.BadConfigurationError, message);
+        private static ServiceResultException Invalid(string message)
+        {
+            return new(StatusCodes.BadConfigurationError, message);
+        }
 
         private static readonly UTF8Encoding s_strictUtf8 = new(false, true);
         private readonly AILocalDatasetPublication m_dataset;

@@ -69,7 +69,7 @@ namespace Opc.Ua.AI.Tests
                     Is.EqualTo(ExpandedNodeId.ToNodeId(ObjectTypeIds.DatasetType, owner.NamespaceUris)));
                 string? datasetBrowseName = instances[0].BrowseName.Name;
                 Assert.That(datasetBrowseName, Is.EqualTo("LocalDataset"));
-                NodeId datasetId = ExpandedNodeId.ToNodeId(instances[0].NodeId, owner.NamespaceUris);
+                var datasetId = ExpandedNodeId.ToNodeId(instances[0].NodeId, owner.NamespaceUris);
                 (_, Opc.Ua.Server.IAsyncNodeManager? manager) = await ((IServerInternal)server).NodeManager
                     .GetManagerHandleAsync(datasetId, ct).ConfigureAwait(false);
                 Assert.That(manager, Is.InstanceOf<AINodeManager>());

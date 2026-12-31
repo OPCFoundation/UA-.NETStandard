@@ -176,7 +176,6 @@ namespace Opc.Ua.Vision.Tests
             });
         }
 
-
         [Test]
         public void VisionSubmitCorrectionRequestRoundTripsPositionalProperties()
         {

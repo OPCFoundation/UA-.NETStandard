@@ -35,7 +35,6 @@ namespace Opc.Ua.Vision.Tests
                     Is.EqualTo(VisionServerOptions.DefaultInstanceNamespaceUri));
                 Assert.That(options.SpecificationVersion,
                     Is.EqualTo(VisionServerOptions.DefaultSpecificationVersion));
-
             });
         }
 
@@ -106,7 +105,5 @@ namespace Opc.Ua.Vision.Tests
             ServiceResultException ex = Assert.Throws<ServiceResultException>(options.Validate)!;
             Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
         }
-
-
     }
 }

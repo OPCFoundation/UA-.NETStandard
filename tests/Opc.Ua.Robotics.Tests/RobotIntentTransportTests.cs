@@ -94,7 +94,7 @@ namespace Opc.Ua.Robotics.Tests
             {
                 owner.SetupChildValue("CurrentPose", new Pose3DDataType { FrameId = "world" });
             }
-            using var facade = TransportHarness.Create([], typedOutputSession: () => owner.Session.Object);
+            using TransportHarness facade = TransportHarness.Create([], typedOutputSession: () => owner.Session.Object);
             facade.Streaming.Setup(s => s.SubscribeDataChangesAsync(
                 It.IsAny<IReadOnlyList<NodeId>>(), null, It.IsAny<CancellationToken>())).Returns(NoChangesAsync());
             RobotIntentControllerClient controller = new(facade.Transport);
@@ -150,7 +150,7 @@ namespace Opc.Ua.Robotics.Tests
                 second.SetupChildValue("CurrentPose", new Pose3DDataType { FrameId = "second" });
             }
             ISession active = first.Session.Object;
-            using var facade = TransportHarness.Create([], typedOutputSession: () => active);
+            using TransportHarness facade = TransportHarness.Create([], typedOutputSession: () => active);
             facade.Session.Setup(s => s.CallAsync(
                 It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
                 .Returns<RequestHeader, ArrayOf<CallMethodRequest>, CancellationToken>(
@@ -265,7 +265,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public void SubmitIntentBadStatusCodeThrowsServiceFault()
         {
-            using var harness = TransportHarness.Create([], StatusCodes.BadUserAccessDenied);
+            using TransportHarness harness = TransportHarness.Create([], StatusCodes.BadUserAccessDenied);
 
             Assert.That(
                 async () => await harness.Transport.SubmitIntentAsync(WaitIntent()),
@@ -313,7 +313,7 @@ namespace Opc.Ua.Robotics.Tests
         {
             NodeId operation = accepted ? OperationNode : NodeId.Null;
             IntentFailureEnum failure = accepted ? IntentFailureEnum.None : IntentFailureEnum.ParameterInvalid;
-            using TransportHarness harness = TransportHarness.Create(
+            using var harness = TransportHarness.Create(
                 [
                     Variant.From(accepted),
                     Variant.From(assignedId),

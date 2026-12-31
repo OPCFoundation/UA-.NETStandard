@@ -47,7 +47,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             NodeId originalSession = secure.SessionId;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             using var clock = new PathClock();
-            Channel<WotNotification> delivered = Channel.CreateUnbounded<WotNotification>();
+            var delivered = Channel.CreateUnbounded<WotNotification>();
             server.ResolvePercentRetarget = () => Volatile.Read(ref generation) < 2
                 ? new ExpandedNodeId(firstNode, ReferenceServerNamespace)
                 : new ExpandedNodeId(nextNode, testDataUri);
@@ -144,7 +144,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Assert.That(secure.Subscriptions, Is.Empty);
             int requests = server.RequestsStarted;
             int translations = server.PercentRetargetChannels.Count;
-            var url = new UriBuilder("opc.tcp", "localhost", m_serverFixture.Port).Uri;
+            Uri url = new UriBuilder("opc.tcp", "localhost", m_serverFixture.Port).Uri;
             using ISession mismatched = await m_clientFixture.ConnectAsync(
                 url, SecurityPolicies.None, server.GetEndpoints()).ConfigureAwait(false);
             try

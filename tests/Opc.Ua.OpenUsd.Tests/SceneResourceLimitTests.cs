@@ -204,7 +204,7 @@ namespace Opc.Ua.OpenUsd.Tests
             (UsdStage stage, UsdPrim root, _) = CreateScene(inVariant: false);
             var attribute = new UsdAttribute("colors", "color3f[]");
             root.Attributes.Add(attribute);
-            UsdValue components = UsdValue.FromTuple(
+            var components = UsdValue.FromTuple(
                 new[] { UsdValue.From(0.25), UsdValue.From(0.5), UsdValue.From(0.75) });
             SetValue(UsdValue.FromArray(new[] { components }));
             var options = new UsdMaterializationOptions { MaxValueNestingDepth = 2, MaxArrayElements = 3 };
@@ -278,7 +278,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 MaxValueNestingDepth = maxValueDepth
             };
 
-            var error = Assert.Throws<ArgumentOutOfRangeException>(
+            ArgumentOutOfRangeException? error = Assert.Throws<ArgumentOutOfRangeException>(
                 () => context.MaterializeUsdStage(root, new UsdStage("Empty"), ns, options));
             Assert.That(error!.Message, Does.Contain(optionName));
             Assert.That(MaterializationHarness.ChildrenOfType<BaseInstanceState>(context, root), Is.Empty);
@@ -344,7 +344,7 @@ namespace Opc.Ua.OpenUsd.Tests
             var nodeIdFactory = new Mock<INodeIdFactory>(MockBehavior.Strict);
             accepted.Context.NodeIdFactory = nodeIdFactory.Object;
 
-            var error = Assert.Throws<ServiceResultException>(() =>
+            ServiceResultException? error = Assert.Throws<ServiceResultException>(() =>
                 accepted.Context.MaterializeUsdStage(accepted.Root, overLimit, accepted.Namespace, options));
 
             Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));

@@ -246,7 +246,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "/things/published-path",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document),
@@ -298,7 +298,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "/things/numeric-root-anchor",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document),
@@ -481,7 +481,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "/things/published-numeric-id",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document),
@@ -525,7 +525,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "/things/unmapped-published-numeric-id",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document),

@@ -123,7 +123,8 @@ namespace Opc.Ua.Robotics.Server
                 }
                 // The dispatcher validates access restrictions and DeleteNode. Also
                 // check the role here for callers invoking the owner directly.
-                if (context.SessionId.IsNull || target is not ProgramStateMachineState invocation ||
+                if (context.SessionId.IsNull ||
+                    target is not ProgramStateMachineState invocation ||
                     invocation.Parent is not FolderState folder)
                 {
                     return StatusCodes.BadUserAccessDenied;
@@ -450,7 +451,7 @@ namespace Opc.Ua.Robotics.Server
         private async ValueTask<RobotIntentRootState> GetOrCreateRootAsync(
             CancellationToken cancellationToken)
         {
-            var robotIntentRootId = ExpandedNodeId.ToNodeId(
+            NodeId robotIntentRootId = ExpandedNodeId.ToNodeId(
                 global::Opc.Ua.RobotIntent.ObjectIds.RobotIntent,
                 SystemContext.NamespaceUris);
             if (FindPredefinedNode<RobotIntentRootState>(robotIntentRootId) is RobotIntentRootState root)

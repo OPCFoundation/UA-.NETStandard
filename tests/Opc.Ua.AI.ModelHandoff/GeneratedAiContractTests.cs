@@ -68,7 +68,7 @@ namespace Opc.Ua.AI.ModelHandoff
                 foreach (XElement method in methods)
                 {
                     string name = Attr(method, "BrowseName")[2..];
-                    var state = children.OfType<MethodState>().Single(m => m.BrowseName.Name == name);
+                    MethodState state = children.OfType<MethodState>().Single(m => m.BrowseName.Name == name);
                     string label = $"{owner.BrowseName.Name}.{name}";
                     Assert.That(state.NodeId, Is.EqualTo(new NodeId(AiId(Attr(method, "NodeId")), aiIndex)), label);
                     Assert.That(state.BrowseName.NamespaceIndex, Is.EqualTo(aiIndex), label);
@@ -115,7 +115,7 @@ namespace Opc.Ua.AI.ModelHandoff
                    "DigestAlgorithm":"sha-256","DigestProvenance":3}
                   """
                 : """{"ModelId":"example","Version":"001a","Digest":"","DigestAlgorithm":"","DigestProvenance":0}""";
-            var factory = EncodeableFactory.Create();
+            IEncodeableFactory factory = EncodeableFactory.Create();
             factory.Builder.AddEncodeableType(ModelIdentitySnapshotDataTypeActivator.Instance).Commit();
             var context = new ServiceMessageContext(new ProbeTelemetry(), factory);
             while (context.NamespaceUris.Count < aiIndex)
@@ -163,11 +163,16 @@ namespace Opc.Ua.AI.ModelHandoff
             }
         }
 
-        private static XElement ReadNodeSet() =>
-            XElement.Load(Path.Combine(TestContext.CurrentContext.TestDirectory, "Models", "Opc.Ua.AI.NodeSet2.xml"));
+        private static XElement ReadNodeSet()
+        {
+            return XElement.Load(
+                Path.Combine(TestContext.CurrentContext.TestDirectory, "Models", "Opc.Ua.AI.NodeSet2.xml"));
+        }
 
-        private static string Attr(XElement node, XName name) =>
-            (string?)node.Attribute(name) ?? throw new InvalidDataException($"Missing {name} on {node.Name}.");
+        private static string Attr(XElement node, XName name)
+        {
+            return (string?)node.Attribute(name) ?? throw new InvalidDataException($"Missing {name} on {node.Name}.");
+        }
 
         private static uint AiId(string text)
         {
@@ -189,7 +194,7 @@ namespace Opc.Ua.AI.ModelHandoff
                 return;
             }
 
-            var expected = declaration.Descendants(s_uaTypes + "Argument").Select(a =>
+            (string Value, NodeId, int, uint[])[] expected = declaration.Descendants(s_uaTypes + "Argument").Select(a =>
             {
                 string dataType = a.Element(s_uaTypes + "DataType")!.Element(s_uaTypes + "Identifier")!.Value;
                 return (a.Element(s_uaTypes + "Name")!.Value, ParseModelNodeId(dataType, aiIndex),
@@ -210,8 +215,12 @@ namespace Opc.Ua.AI.ModelHandoff
             }
         }
 
-        private static NodeId ParseModelNodeId(string text, ushort aiIndex) =>
-            text.StartsWith("ns=2;", StringComparison.Ordinal) ? new NodeId(AiId(text), aiIndex) : NodeId.Parse(text);
+        private static NodeId ParseModelNodeId(string text, ushort aiIndex)
+        {
+            return text.StartsWith("ns=2;", StringComparison.Ordinal)
+                ? new NodeId(AiId(text), aiIndex)
+                : NodeId.Parse(text);
+        }
 
         private static byte[] Body(Action<BinaryWriter> write)
         {
@@ -256,7 +265,7 @@ namespace Opc.Ua.AI.ModelHandoff
                 encoder.Close();
             }
 
-            XElement result = XElement.Parse(text.ToString());
+            var result = XElement.Parse(text.ToString());
             Assert.That(result.Name, Is.EqualTo(expected.Name));
             Assert.That(result.Elements().Select(e => (e.Name, e.Value)),
                 Is.EqualTo(expected.Elements().Select(e => (e.Name, e.Value))));

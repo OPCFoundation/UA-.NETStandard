@@ -102,8 +102,10 @@ namespace Opc.Ua.XRegistry.Server
             LocalizedText displayName,
             uint? epoch = null)
         {
-            if (key is null || key.Role != XRegistryEntityRole.Group ||
-                key.OwningCollection is not { } owningCollection || owningCollection.Owner != m_key)
+            if (key is null ||
+                key.Role != XRegistryEntityRole.Group ||
+                key.OwningCollection is not { } owningCollection ||
+                owningCollection.Owner != m_key)
             {
                 throw new ArgumentException("Expected a Group key in this Registry.", nameof(key));
             }
@@ -121,7 +123,8 @@ namespace Opc.Ua.XRegistry.Server
                 throw new ArgumentException("Expected a Group prepared for its actual collection.", nameof(group));
             }
             NodeId groupType = ExpandedNodeId.ToNodeId(ObjectTypeIds.GroupType, m_context.NamespaceUris);
-            if (group.TypeDefinitionId.IsNull || group.TypeDefinitionId == groupType ||
+            if (group.TypeDefinitionId.IsNull ||
+                group.TypeDefinitionId == groupType ||
                 !m_context.TypeTable.IsTypeOf(group.TypeDefinitionId, groupType))
             {
                 throw new ArgumentException("The Group must use a known strict subtype of GroupType.", nameof(group));
@@ -171,8 +174,10 @@ namespace Opc.Ua.XRegistry.Server
             }
             foreach (BaseInstanceState child in GetChildren(owner))
             {
-                if (child.NodeId == nodeId || child.BrowseName == browseName ||
-                    (collectionName is not null && child is GroupCollectionState collection &&
+                if (child.NodeId == nodeId ||
+                    child.BrowseName == browseName ||
+                    (collectionName is not null &&
+                        child is GroupCollectionState collection &&
                         (RegistryTextFolding.UnicodeTextComparer.Equals(child.BrowseName.Name, browseName.Name) ||
                             string.Equals(collection.CollectionName?.Value, collectionName, StringComparison.Ordinal))))
                 {

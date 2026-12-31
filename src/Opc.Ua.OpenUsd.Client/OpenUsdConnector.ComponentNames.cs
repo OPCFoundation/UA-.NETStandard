@@ -99,12 +99,13 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded);
             }
-            RelativePathFormatter formatter = RelativePathFormatter.Parse(source[prefix.Length..]);
+            var formatter = RelativePathFormatter.Parse(source[prefix.Length..]);
             var elements = new List<RelativePathElement>(formatter.Elements.Count);
             foreach (RelativePathFormatter.Element element in formatter.Elements)
             {
                 if (string.IsNullOrEmpty(element.TargetName.Name) &&
-                    (!element.TargetName.IsNull || elements.Count != formatter.Elements.Count - 1 ||
+                    (!element.TargetName.IsNull ||
+                        elements.Count != formatter.Elements.Count - 1 ||
                         source[^1] is not ('/' or '.' or '>')))
                 {
                     throw new ServiceResultException(StatusCodes.BadSyntaxError);
@@ -174,8 +175,10 @@ namespace Opc.Ua.OpenUsd.Client
                 .ConfigureAwait(false);
             ArrayOf<ReferenceDescription> types = await BrowseStaticManyAsync(
                 property, ReferenceTypeIds.HasTypeDefinition, ct, includeSubtypes: false).ConfigureAwait(false);
-            if (!kind.WrappedValue.TryGetValue(out NodeClass nodeClass) || nodeClass != NodeClass.Variable ||
-                types.Count != 1 || types[0].NodeClass != NodeClass.VariableType ||
+            if (!kind.WrappedValue.TryGetValue(out NodeClass nodeClass) ||
+                nodeClass != NodeClass.Variable ||
+                types.Count != 1 ||
+                types[0].NodeClass != NodeClass.VariableType ||
                 !await IsComponentTypeOfAsync(ToLocalComponentId(types[0].NodeId), VariableTypeIds.PropertyType, ct)
                     .ConfigureAwait(false))
             {
@@ -186,9 +189,11 @@ namespace Opc.Ua.OpenUsd.Client
             DataValue type = await ReadStaticManyAttributeAsync(property, Attributes.DataType, ct)
                 .ConfigureAwait(false);
             if (rank.WrappedValue.TypeInfo.BuiltInType != BuiltInType.Int32 ||
-                !rank.WrappedValue.TryGetValue(out int declaredRank) || declaredRank != ValueRanks.Scalar ||
+                !rank.WrappedValue.TryGetValue(out int declaredRank) ||
+                declaredRank != ValueRanks.Scalar ||
                 type.WrappedValue.TypeInfo.BuiltInType != BuiltInType.NodeId ||
-                !type.WrappedValue.TryGetValue(out NodeId declaredType) || declaredType.IsNull)
+                !type.WrappedValue.TryGetValue(out NodeId declaredType) ||
+                declaredType.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch);
             }
@@ -208,7 +213,8 @@ namespace Opc.Ua.OpenUsd.Client
             bool unsigned = actual is
                 BuiltInType.Byte or BuiltInType.UInt16 or BuiltInType.UInt32 or BuiltInType.UInt64;
             if (value.TypeInfo.IsScalar &&
-                (actual == expected || (signed && expected == BuiltInType.Integer) ||
+                (actual == expected ||
+                    (signed && expected == BuiltInType.Integer) ||
                     (unsigned && expected == BuiltInType.UInteger)))
             {
                 if (actual == BuiltInType.String && value.TryGetValue(out string text))
@@ -427,6 +433,5 @@ namespace Opc.Ua.OpenUsd.Client
             }
             return buffer.ToString();
         }
-
     }
 }

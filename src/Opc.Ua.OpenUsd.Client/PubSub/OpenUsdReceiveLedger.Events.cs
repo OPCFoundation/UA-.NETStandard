@@ -102,8 +102,12 @@ namespace Opc.Ua.OpenUsd.Client.PubSub
                 {
                     throw new ArgumentException("An effective event type is required.", nameof(eventType));
                 }
-                if (idOrdinal < 0 || typeOrdinal < 0 || sourceOrdinal < 0 ||
-                    idOrdinal == typeOrdinal || idOrdinal == sourceOrdinal || typeOrdinal == sourceOrdinal)
+                if (idOrdinal < 0 ||
+                    typeOrdinal < 0 ||
+                    sourceOrdinal < 0 ||
+                    idOrdinal == typeOrdinal ||
+                    idOrdinal == sourceOrdinal ||
+                    typeOrdinal == sourceOrdinal)
                 {
                     throw new ArgumentException(
                         "Event identity operands must occupy distinct nonnegative field slots.");
@@ -135,11 +139,15 @@ namespace Opc.Ua.OpenUsd.Client.PubSub
                 DataValue id = fields[m_idOrdinal].Value;
                 DataValue type = fields[m_typeOrdinal].Value;
                 DataValue source = fields[m_sourceOrdinal].Value;
-                if (!id.IsGood || !type.IsGood || !source.IsGood ||
+                if (!id.IsGood ||
+                    !type.IsGood ||
+                    !source.IsGood ||
                     id.WrappedValue.TypeInfo != TypeInfo.Scalars.ByteString ||
-                    !id.WrappedValue.TryGetValue(out ByteString eventId) || eventId.IsEmpty ||
+                    !id.WrappedValue.TryGetValue(out ByteString eventId) ||
+                    eventId.IsEmpty ||
                     type.WrappedValue.TypeInfo != TypeInfo.Scalars.NodeId ||
-                    !type.WrappedValue.TryGetValue(out NodeId actualType) || actualType.IsNull ||
+                    !type.WrappedValue.TryGetValue(out NodeId actualType) ||
+                    actualType.IsNull ||
                     (actualType != m_eventType && m_pinnedTypeHierarchy?.IsTypeOf(actualType, m_eventType) != true))
                 {
                     return false;

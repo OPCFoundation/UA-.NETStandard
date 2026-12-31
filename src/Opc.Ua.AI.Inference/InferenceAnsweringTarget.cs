@@ -28,7 +28,8 @@ namespace Opc.Ua.AI.Inference
 
             if (model.Digest.IsEmpty
                 ? digestProvenance != DigestProvenanceEnum.NotAvailable
-                : model.Digest.Length < 32 || string.IsNullOrWhiteSpace(model.DigestAlgorithm) ||
+                : model.Digest.Length < 32 ||
+                    string.IsNullOrWhiteSpace(model.DigestAlgorithm) ||
                     digestProvenance is not (DigestProvenanceEnum.DeclaredBySource or
                         DigestProvenanceEnum.ComputedByServer or DigestProvenanceEnum.VerifiedOnStage))
             {
@@ -74,7 +75,10 @@ namespace Opc.Ua.AI.Inference
         /// <summary>
         /// Gets the immutable identity of the model that executed.
         /// </summary>
-        public InferenceModelIdentity CopyIdentity() => m_identity;
+        public InferenceModelIdentity CopyIdentity()
+        {
+            return m_identity;
+        }
 
         /// <summary>
         /// Gets the target metadata for publishing the retained model.

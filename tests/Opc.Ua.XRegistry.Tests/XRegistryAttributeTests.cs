@@ -147,7 +147,7 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             (AttributesState labels, PropertyState<uint> epoch) = await LabelsOfAsync(nm, owner)
                 .ConfigureAwait(false);
-            var fixedMetadata = PropertyState<string>.With<VariantBuilder>(labels, "fixed");
+            PropertyState<string> fixedMetadata = PropertyState<string>.With<VariantBuilder>(labels, "fixed");
             fixedMetadata.NodeId = new NodeId("fixed-metadata", NamespaceIndex(nm));
             fixedMetadata.BrowseName = new QualifiedName("FixedMetadata", NamespaceIndex(nm));
             labels.AddChild(fixedMetadata);

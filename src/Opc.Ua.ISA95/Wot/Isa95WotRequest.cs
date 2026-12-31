@@ -271,7 +271,8 @@ namespace Opc.Ua.ISA95.Wot
                     continue;
                 }
                 Context.CheckDefinition(property.Name, local);
-                if (template || (!instance && local != "id") ||
+                if (template ||
+                    (!instance && local != "id") ||
                     (!equipment && local is "partOf" or "implementedBy" or "path" or "assignedSince" or "otherValue"))
                 {
                     throw new FormatException($"'{property.Name}' is not allowed for this subject.");
@@ -289,7 +290,7 @@ namespace Opc.Ua.ISA95.Wot
                         otherValue = Merge(otherValue, Text(value), local);
                         break;
                     case "assignedSince":
-                        Isa95AssignmentTime time = Isa95AssignmentTime.Parse(Text(value));
+                        var time = Isa95AssignmentTime.Parse(Text(value));
                         if (AssignedSince != null && AssignedSince != time)
                         {
                             throw new FormatException("Conflicting assignment starts.");
@@ -309,7 +310,7 @@ namespace Opc.Ua.ISA95.Wot
                         }
                         break;
                     case "path":
-                        ArrayOf<Isa95WotSelector> path = NonEmptyArray(value, local).Select(Selector).ToArrayOf();
+                        var path = NonEmptyArray(value, local).Select(Selector).ToArrayOf();
                         if (!Path.IsNull && !Path.Equals(path))
                         {
                             throw new FormatException("Conflicting paths.");
@@ -318,7 +319,7 @@ namespace Opc.Ua.ISA95.Wot
                         break;
                 }
             }
-            if ((Level == ISA95EquipmentElementLevelEnum.Other) != (otherValue != null))
+            if (Level == ISA95EquipmentElementLevelEnum.Other != (otherValue != null))
             {
                 throw new FormatException("isa95:otherValue is required exactly for isa95:Other.");
             }
@@ -406,9 +407,11 @@ namespace Opc.Ua.ISA95.Wot
             foreach (JsonProperty member in node.EnumerateObject())
             {
                 string? local = context.Local(member.Name);
-                if (!root && (local == "mapping" ||
-                    (active && local is "subject" or "roleId" or "id" or "partOf" or "implementedBy" or "path" or
-                        "definedBy" or "assignedSince" or "otherValue")))
+                if (!root &&
+                    (local == "mapping" ||
+                        (active &&
+                        local is "subject" or "roleId" or "id" or "partOf" or "implementedBy" or "path" or
+                            "definedBy" or "assignedSince" or "otherValue")))
                 {
                     throw new FormatException($"'{member.Name}' is not allowed here.");
                 }
@@ -451,9 +454,11 @@ namespace Opc.Ua.ISA95.Wot
 
         private static void CheckConstant(JsonElement node, string key)
         {
-            if (!node.TryGetProperty("readOnly", out JsonElement access) || access.ValueKind != JsonValueKind.True ||
+            if (!node.TryGetProperty("readOnly", out JsonElement access) ||
+                access.ValueKind != JsonValueKind.True ||
                 (node.TryGetProperty("writeOnly", out JsonElement write) && write.ValueKind == JsonValueKind.True) ||
-                !node.TryGetProperty("const", out JsonElement value) || !MatchesSchema(node, value))
+                !node.TryGetProperty("const", out JsonElement value) ||
+                !MatchesSchema(node, value))
             {
                 throw new FormatException($"'{key}' must declare a read-only constant satisfying its DataSchema.");
             }
@@ -493,7 +498,8 @@ namespace Opc.Ua.ISA95.Wot
 
         private static bool TryLevel(string? name, out ISA95EquipmentElementLevelEnum level)
         {
-            return Enum.TryParse(name, out level) && level.ToString() == name &&
+            return Enum.TryParse(name, out level) &&
+                level.ToString() == name &&
                 level is >= ISA95EquipmentElementLevelEnum.Enterprise and <= ISA95EquipmentElementLevelEnum.Other;
         }
 

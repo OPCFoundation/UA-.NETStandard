@@ -232,6 +232,5 @@ namespace Opc.Ua.XRegistry.Tests
                 XRegistryEventKind.ResourceUpdated or
                 XRegistryEventKind.VersionUpdated;
         }
-
     }
 }

@@ -36,7 +36,8 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
         /// <inheritdoc/>
         public bool CanExecute(WotCompiledForm form)
         {
-            return form is not null && string.Equals(form.Binding.Id, Identity.Id, StringComparison.Ordinal) &&
+            return form is not null &&
+                string.Equals(form.Binding.Id, Identity.Id, StringComparison.Ordinal) &&
                 !form.Addressing.Metadata.ContainsKey("pubsub");
         }
 

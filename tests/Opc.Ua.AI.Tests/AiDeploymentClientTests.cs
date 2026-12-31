@@ -466,7 +466,7 @@ namespace Opc.Ua.AI.Tests
                 DigestAlgorithm = "SHA-256",
                 DigestProvenance = DigestProvenanceEnum.DeclaredBySource
             };
-            DateTimeUtc timestamp = DateTimeUtc.From(new DateTime(2026, 10, 5, 14, 23, 46, DateTimeKind.Utc));
+            var timestamp = DateTimeUtc.From(new DateTime(2026, 10, 5, 14, 23, 46, DateTimeKind.Utc));
             var usage = new UsageDataType { UnitKind = "tokens", InputUnits = 23, OutputUnits = 11, TotalUnits = 34 };
             var finding = new SafetyAssessmentDataType
             {
@@ -555,14 +555,14 @@ namespace Opc.Ua.AI.Tests
                 DigestAlgorithm = "SHA-512",
                 DigestProvenance = DigestProvenanceEnum.VerifiedOnStage
             };
-            DateTimeUtc timestamp = DateTimeUtc.From(new DateTime(2026, 9, 3, 8, 41, 12, DateTimeKind.Utc));
+            var timestamp = DateTimeUtc.From(new DateTime(2026, 9, 3, 8, 41, 12, DateTimeKind.Utc));
             var usage = new UsageDataType { UnitKind = "frames", InputUnits = 8, OutputUnits = 2, TotalUnits = 10 };
             var parameter = new global::Opc.Ua.KeyValuePair
             {
                 Key = new QualifiedName("max_results"),
                 Value = Variant.From(3)
             };
-            ByteString payload = ByteString.From([7, 8]);
+            var payload = ByteString.From([7, 8]);
             List<CallMethodRequest> calls = SetupCallResults(
                 harness,
                 CallResult(StatusCodes.BadMethodInvalid),
@@ -593,7 +593,7 @@ namespace Opc.Ua.AI.Tests
             {
                 ArrayOf<Variant> inputs = call.InputArguments;
                 Assert.That(inputs, Has.Count.EqualTo(5));
-                var parameters = inputs[3].GetStructureArray<global::Opc.Ua.KeyValuePair>();
+                ArrayOf<Ua.KeyValuePair> parameters = inputs[3].GetStructureArray<global::Opc.Ua.KeyValuePair>();
                 Assert.That(parameters, Has.Count.EqualTo(1));
                 Assert.Multiple(
                     () =>
@@ -669,7 +669,7 @@ namespace Opc.Ua.AI.Tests
         public async Task InvokeAsyncAbsentModelUsedIdentityThrowsBadUnexpectedErrorAsync()
         {
             var harness = new AISessionHarness();
-            DateTimeUtc timestamp = DateTimeUtc.From(new DateTime(2026, 10, 5, 14, 23, 46, DateTimeKind.Utc));
+            var timestamp = DateTimeUtc.From(new DateTime(2026, 10, 5, 14, 23, 46, DateTimeKind.Utc));
             List<CallMethodRequest> calls = SetupCallResults(
                 harness,
                 CreateInvokeCallResult(Variant.Null, timestamp));

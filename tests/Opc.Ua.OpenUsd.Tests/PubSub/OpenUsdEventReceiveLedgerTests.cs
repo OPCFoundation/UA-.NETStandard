@@ -8,8 +8,8 @@ using Opc.Ua.OpenUsd.Client;
 using Opc.Ua.OpenUsd.Client.PubSub;
 using Opc.Ua.PubSub.Encoding;
 using Opc.Ua.PubSub.Encoding.Json;
-using DecodedFrame = Opc.Ua.OpenUsd.Client.PubSub.OpenUsdReceiveLedger.Frame;
 using static Opc.Ua.OpenUsd.Client.PubSub.OpenUsdReceiveLedger;
+using DecodedFrame = Opc.Ua.OpenUsd.Client.PubSub.OpenUsdReceiveLedger.Frame;
 
 namespace Opc.Ua.OpenUsd.Tests.PubSub
 {
@@ -247,7 +247,7 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
 
         private static DecodedFrame Decode(string json, uint sequence, string deliveryId)
         {
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             var schemaTypes = new DataSetMetaDataType
             {
                 Fields =
@@ -286,7 +286,7 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
 
         private static ServiceMessageContext NewContext()
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(null!);
+            var context = ServiceMessageContext.CreateEmpty(null!);
             context.NamespaceUris.GetIndexOrAppend("urn:host");
             return context;
         }
@@ -372,6 +372,7 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
         private const ushort k_writer = 9;
         private static readonly Variant s_publisher = new((uint)61);
         private static readonly NodeId s_effectiveType = new(400, 1);
+
         private static readonly OccurrenceDomain s_hostDomain =
             new(EventIdentityMode.LocalReEmission, "urn:verified:host");
     }

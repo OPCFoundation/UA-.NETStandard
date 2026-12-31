@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using NUnit.Framework;
 using Opc.Ua.Export;
@@ -198,7 +199,8 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 Assert.That(document!.RootElement.TryGetProperty("version", out _), Is.False);
                 Assert.That(result.Diagnostics, Has.Some.Matches<WotDiagnostic>(diagnostic =>
-                    diagnostic != null && diagnostic.Severity == WotDiagnosticSeverity.Warning &&
+                    diagnostic != null &&
+                    diagnostic.Severity == WotDiagnosticSeverity.Warning &&
                     diagnostic.Location?.JsonPointer == "/version/model" &&
                     diagnostic.Message?.Contains(Pump, StringComparison.Ordinal) == true));
             });
@@ -283,7 +285,8 @@ namespace Opc.Ua.Types.Tests.Wot
                 Assert.That(failure.Diagnostics, Has.Some.Matches<WotDiagnostic>(diagnostic =>
                     diagnostic?.Severity == WotDiagnosticSeverity.Error &&
                     diagnostic.Code == WotDiagnosticCode.InvalidTypeBinding &&
-                    diagnostic.Location?.JsonPointer == "/id" && diagnostic.Location.NodeId == nodeId &&
+                    diagnostic.Location?.JsonPointer == "/id" &&
+                    diagnostic.Location.NodeId == nodeId &&
                     diagnostic.Message.Contains(Pump, StringComparison.Ordinal)));
             }
         }
@@ -348,7 +351,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(output.RootElement.GetProperty("uav:id").GetString(), Is.EqualTo("nsu=" + Pump + ";i=1001"));
             Assert.That(JsonNode.DeepEquals(
                 JsonNode.Parse(output.RootElement.GetProperty("version").GetRawText()), root["version"]), Is.True);
-            var native = output.RootElement.GetProperty("uav:nodes").GetProperty("models")[1];
+            JsonElement native = output.RootElement.GetProperty("uav:nodes").GetProperty("models")[1];
             Assert.That(native.GetProperty("modelUri").GetString(), Is.EqualTo(Pump));
             Assert.That(native.GetProperty("version").GetString(), Is.EqualTo("factory build 86"));
             Assert.That(native.GetProperty("modelVersion").GetString(), Is.EqualTo("8.6.4"));
@@ -378,7 +381,8 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.False);
             Assert.That(document, Is.Null);
             Assert.That(result.Diagnostics, Has.Some.Matches<WotDiagnostic>(diagnostic =>
-                diagnostic is not null && diagnostic.Code == WotDiagnosticCode.InvalidTypeBinding &&
+                diagnostic is not null &&
+                diagnostic.Code == WotDiagnosticCode.InvalidTypeBinding &&
                 diagnostic.Location?.JsonPointer == "/id" &&
                 diagnostic.Message?.Contains(message, StringComparison.Ordinal) == true));
         }

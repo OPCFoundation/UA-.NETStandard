@@ -30,7 +30,9 @@ namespace Opc.Ua.Vision.Tests
     public sealed class VisionStreamEndpointWireTests
     {
         [Test]
-        public Task SignedSelectionControlsTheNextLease() => WithMediaAsync(async wire =>
+        public Task SignedSelectionControlsTheNextLease()
+        {
+            return WithMediaAsync(async wire =>
         {
             await wire.SelectAsync(wire.Second, NodeId.Null, (wire.Second, wire.Clip)).ConfigureAwait(false);
             await wire.CheckDefaultLeaseAsync(wire.Second, "detail", k_detailUri).ConfigureAwait(false);
@@ -38,9 +40,12 @@ namespace Opc.Ua.Vision.Tests
             await wire.SelectAsync(wire.First, wire.Clip, wire.Initial).ConfigureAwait(false);
             await wire.CheckDefaultLeaseAsync(wire.First, "overview", k_overviewUri).ConfigureAwait(false);
         });
+        }
 
         [Test]
-        public Task SignedSelectionRefusalPreservesBothPointers() => WithMediaAsync(async wire =>
+        public Task SignedSelectionRefusalPreservesBothPointers()
+        {
+            return WithMediaAsync(async wire =>
         {
             var missing = new NodeId("not-registered", wire.First.NamespaceIndex);
             ReadResponse probe = await wire.Session.ReadAsync(null, 0, TimestampsToReturn.Neither,
@@ -80,9 +85,12 @@ namespace Opc.Ua.Vision.Tests
             await wire.RefuseAsync(wire.Clip, wire.SecondClip, StatusCodes.BadTypeMismatch).ConfigureAwait(false);
             await wire.ChangeBothAndRestoreAsync().ConfigureAwait(false);
         });
+        }
 
         [Test]
-        public Task SignedSelectionRejectsEmptyUrisInEitherSlot() => WithMediaAsync(async wire =>
+        public Task SignedSelectionRejectsEmptyUrisInEitherSlot()
+        {
+            return WithMediaAsync(async wire =>
         {
             await wire.RefuseAsync(wire.EmptyStream, NodeId.Null, StatusCodes.BadNotSupported).ConfigureAwait(false);
             await wire.RefuseAsync(NodeId.Null, wire.EmptyClip, StatusCodes.BadNotSupported).ConfigureAwait(false);
@@ -91,9 +99,12 @@ namespace Opc.Ua.Vision.Tests
             await wire.RefuseAsync(wire.Second, wire.EmptyClip, StatusCodes.BadNotSupported).ConfigureAwait(false);
             await wire.ChangeBothAndRestoreAsync().ConfigureAwait(false);
         });
+        }
 
         [Test]
-        public Task SignedProviderRefusalDoesNotCommitEitherPreference() => WithMediaAsync(async wire =>
+        public Task SignedProviderRefusalDoesNotCommitEitherPreference()
+        {
+            return WithMediaAsync(async wire =>
         {
             wire.Provider.Setup(p => p.SelectEndpointAsync(wire.Second, wire.SecondClip,
                 It.IsAny<CancellationToken>())).ReturnsAsync(StatusCodes.BadInvalidState);
@@ -102,9 +113,12 @@ namespace Opc.Ua.Vision.Tests
             await wire.SelectAsync(wire.Second, NodeId.Null, (wire.Second, wire.Clip)).ConfigureAwait(false);
             await wire.SelectAsync(wire.First, wire.Clip, wire.Initial).ConfigureAwait(false);
         });
+        }
 
         [Test]
-        public Task SignedLeaseRejectsNonLocalAndIncompatibleEndpoints() => WithMediaAsync(async wire =>
+        public Task SignedLeaseRejectsNonLocalAndIncompatibleEndpoints()
+        {
+            return WithMediaAsync(async wire =>
         {
             await wire.RefuseLeaseAsync(wire.Foreign, VisionStreamProtocolEnum.Rtsp, StatusCodes.BadNotFound)
                 .ConfigureAwait(false);
@@ -114,11 +128,14 @@ namespace Opc.Ua.Vision.Tests
                 .ConfigureAwait(false);
             await wire.CheckDefaultLeaseAsync(wire.First, "overview", k_overviewUri).ConfigureAwait(false);
         });
+        }
 
         [Test]
-        public Task SignedReservedProtocolDoesNotCreateALease() => WithMediaAsync(async wire =>
+        public Task SignedReservedProtocolDoesNotCreateALease()
         {
-            var type = ExpandedNodeId.ToNodeId(Perception.DataTypeIds.VisionStreamProtocolEnum,
+            return WithMediaAsync(async wire =>
+        {
+            NodeId type = ExpandedNodeId.ToNodeId(Perception.DataTypeIds.VisionStreamProtocolEnum,
                 wire.Session.NamespaceUris);
             ReadResponse response = await wire.Session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                 [new ReadValueId { NodeId = type, AttributeId = Attributes.DataTypeDefinition }], wire.Token)
@@ -138,9 +155,12 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(await wire.ReadSessionCountsAsync().ConfigureAwait(false), Is.EqualTo(before));
             await wire.CheckDefaultLeaseAsync(wire.First, "overview", k_overviewUri).ConfigureAwait(false);
         }, publishCounts: true);
+        }
 
         [Test]
-        public Task SignedReaderCannotSelectConfigureOrLease() => WithMediaAsync(async wire =>
+        public Task SignedReaderCannotSelectConfigureOrLease()
+        {
+            return WithMediaAsync(async wire =>
         {
             await wire.RefuseAsync(wire.Second, wire.SecondClip, StatusCodes.BadUserAccessDenied)
                 .ConfigureAwait(false);
@@ -152,12 +172,14 @@ namespace Opc.Ua.Vision.Tests
             await wire.RefuseLeaseAsync(wire.First, VisionStreamProtocolEnum.Rtsp, StatusCodes.BadUserAccessDenied)
                 .ConfigureAwait(false);
         }, readOnly: true);
+        }
 
         [TestCase(VisionVideoCodecEnum.H264, 1280u, 720u, 30.0, 4_000_000u)]
         [TestCase(VisionVideoCodecEnum.H265, 0u, 0u, 0.0, 0u)]
         public Task SignedConfigureForwardsAllSixInputs(
-            VisionVideoCodecEnum codec, uint width, uint height, double rate, uint bitrate) =>
-            WithMediaAsync(async wire =>
+            VisionVideoCodecEnum codec, uint width, uint height, double rate, uint bitrate)
+        {
+            return WithMediaAsync(async wire =>
             {
                 await wire.ConfigureAsync(codec, width, height, rate, bitrate, StatusCodes.Good).ConfigureAwait(false);
                 var expected = new VisionStreamConfigurationRequest(wire.First, codec, width, height, rate, bitrate);
@@ -165,14 +187,19 @@ namespace Opc.Ua.Vision.Tests
                 wire.Provider.VerifyNoOtherCalls();
                 Assert.That(await wire.ReadPreferencesAsync().ConfigureAwait(false), Is.EqualTo(wire.Initial));
             });
+        }
 
-        private static Task WithMediaAsync(Func<Wire, Task> test, bool readOnly = false, bool publishCounts = false) =>
-            WithSessionAsync(context => Configure(context, readOnly, publishCounts), async (session, provider, ct) =>
-            {
-                var wire = new Wire(session, provider, ct);
-                await wire.DiscoverAsync(readOnly).ConfigureAwait(false);
-                await test(wire).ConfigureAwait(false);
-            });
+        private static Task WithMediaAsync(Func<Wire, Task> test, bool readOnly = false, bool publishCounts = false)
+        {
+            return WithSessionAsync(
+                context => Configure(context, readOnly, publishCounts),
+                async (session, provider, ct) =>
+                {
+                    var wire = new Wire(session, provider, ct);
+                    await wire.DiscoverAsync(readOnly).ConfigureAwait(false);
+                    await test(wire).ConfigureAwait(false);
+                });
+        }
 
         private static Mock<IVisionMediaProvider> Configure(
             IVisionBuildContext context, bool readOnly, bool publishCounts)
@@ -223,8 +250,10 @@ namespace Opc.Ua.Vision.Tests
                     new RolePermissionType
                     {
                         RoleId = Ua.ObjectIds.WellKnownRole_Anonymous,
-                        Permissions = (uint)(PermissionType.Browse | PermissionType.Read |
-                            PermissionType.ReadRolePermissions | (readOnly ? 0 : PermissionType.Call))
+                        Permissions = (uint)(PermissionType.Browse |
+                            PermissionType.Read |
+                            PermissionType.ReadRolePermissions |
+                            (readOnly ? 0 : PermissionType.Call))
                     }
                 ];
             }
@@ -373,9 +402,12 @@ namespace Opc.Ua.Vision.Tests
             }
 
             public Task<CallResponse> ConfigureAsync(
-                VisionVideoCodecEnum codec, uint width, uint height, double rate, uint bitrate, StatusCode status) =>
-                CallAsync(m_configure, status, Variant.From(First), Variant.From((int)codec), Variant.From(width),
+                VisionVideoCodecEnum codec, uint width, uint height, double rate, uint bitrate, StatusCode status)
+            {
+                return CallAsync(
+                    m_configure, status, Variant.From(First), Variant.From((int)codec), Variant.From(width),
                     Variant.From(height), Variant.From(rate), Variant.From(bitrate));
+            }
 
             public async Task RefuseLeaseAsync(NodeId endpoint, VisionStreamProtocolEnum protocol, StatusCode status)
             {
@@ -434,19 +466,28 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(await ReadPreferencesAsync().ConfigureAwait(false), Is.EqualTo((expected, Clip)));
             }
 
-            public Task CheckInitialSettingsAsync() => CheckValuesAsync(First,
+            public Task CheckInitialSettingsAsync()
+            {
+                return CheckValuesAsync(First,
                 ["Codec", "Width", "Height", "FrameRate", "Bitrate", "State"],
                 [Variant.From((int)VisionVideoCodecEnum.H264), Variant.From(1280u), Variant.From(720u),
                     Variant.From(25.0), Variant.From(4_000_000u), Variant.From((int)VisionEndpointStateEnum.Ready)]);
+            }
 
-            private Task CheckStreamAsync(NodeId id, string uri, string profile) => CheckValuesAsync(id,
+            private Task CheckStreamAsync(NodeId id, string uri, string profile)
+            {
+                return CheckValuesAsync(id,
                 ["EndpointUri", "StreamProtocol", "DefaultProfileName", "State"],
                 [Variant.From(uri), Variant.From((int)VisionStreamProtocolEnum.Rtsp), Variant.From(profile),
                     Variant.From((int)VisionEndpointStateEnum.Ready)]);
+            }
 
-            private Task CheckClipAsync(NodeId id, string uri) => CheckValuesAsync(id,
+            private Task CheckClipAsync(NodeId id, string uri)
+            {
+                return CheckValuesAsync(id,
                 ["EndpointUri", "ClipFormat"],
                 [Variant.From(uri), Variant.From((int)VisionClipFormatEnum.Jpeg)]);
+            }
 
             private async Task CheckValuesAsync(NodeId parent, ArrayOf<string> names, Variant[] expected)
             {

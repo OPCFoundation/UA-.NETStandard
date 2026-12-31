@@ -92,8 +92,8 @@ namespace Opc.Ua.XRegistry.Tests
         {
             var children = new List<BaseInstanceState>();
             m_resources?.GetChildren(SystemContext, children);
-            return children.Find(node => node is ResourceState && node.BrowseName.Name == resourceId)
-                as ResourceState;
+            return children.Find(node => node is ResourceState && node.BrowseName.Name == resourceId) as
+                ResourceState;
         }
 
         /// <inheritdoc/>
@@ -186,7 +186,7 @@ namespace Opc.Ua.XRegistry.Tests
             group.GetChildren(SystemContext, children);
             m_resources = (ResourceCollectionState)children.Find(static child => child is ResourceCollectionState)!;
             Assert.That(m_resources, Is.Not.Null);
-            XRegistryEntityKey registry = XRegistryEntityKey.CreateRegistry(kRegistryId);
+            var registry = XRegistryEntityKey.CreateRegistry(kRegistryId);
             var groupKey = XRegistryEntityKey.CreateGroup(XRegistryCollectionKey.ForGroups(registry, "groups"),
                 m_groupId);
             var collection = XRegistryCollectionKey.ForResources(groupKey, "resources");
@@ -207,40 +207,57 @@ namespace Opc.Ua.XRegistry.Tests
         {
             public ValueTask<string?> AuthorizeAsync(
                 XRegistryStateRevision revision, XRegistryProxyAdmission admission, CancellationToken ct = default)
-                => new("fixture-federation");
+            {
+                return new("fixture-federation");
+            }
 
             public string GetSourceAuthorityKey(XRegistryProxyAdmission admission)
-                => admission.Request.Target.ResourceXid;
+            {
+                return admission.Request.Target.ResourceXid;
+            }
 
             public ByteString ComposeManifest(XRegistryStateCheckpoint current, XRegistryProxyBinding binding)
-                => XRegistryProxyBindingCodec.Encode(
-                    s_registry, ReadGroupBindings(current),
-                    XRegistryProxyBindingCodec.With(ReadProxyBindings(current), binding));
+            {
+                return XRegistryProxyBindingCodec.Encode(
+                                s_registry, ReadGroupBindings(current),
+                                XRegistryProxyBindingCodec.With(ReadProxyBindings(current), binding));
+            }
 
             public ArrayOf<XRegistryProxyBinding> ReadProxyBindings(XRegistryStateCheckpoint checkpoint)
-                => XRegistryProxyBindingCodec.Decode(s_registry, checkpoint.Manifest);
+            {
+                return XRegistryProxyBindingCodec.Decode(s_registry, checkpoint.Manifest);
+            }
 
             public ValueTask<string?> AuthorizeAsync(
                 XRegistryStateRevision revision, XRegistryGroupAdmission admission, CancellationToken ct = default)
-                => new(!admission.IsRestoration || grantGroupRestore ? "fixture-groups" : null);
+            {
+                return new(!admission.IsRestoration || grantGroupRestore ? "fixture-groups" : null);
+            }
 
             public string GetSourceAuthorityKey(XRegistryGroupAdmission admission)
-                => "fixture-group:" + admission.Group.Identifier;
+            {
+                return "fixture-group:" + admission.Group.Identifier;
+            }
 
             public ByteString ComposeManifest(XRegistryStateCheckpoint current, XRegistryGroupBinding binding)
-                => XRegistryProxyBindingCodec.Encode(
-                    s_registry, XRegistryProxyBindingCodec.WithGroup(ReadGroupBindings(current), binding),
-                    ReadProxyBindings(current));
+            {
+                return XRegistryProxyBindingCodec.Encode(
+                                s_registry, XRegistryProxyBindingCodec.WithGroup(ReadGroupBindings(current), binding),
+                                ReadProxyBindings(current));
+            }
 
             public ArrayOf<XRegistryGroupBinding> ReadGroupBindings(XRegistryStateCheckpoint checkpoint)
-                => XRegistryProxyBindingCodec.DecodeGroups(s_registry, checkpoint.Manifest);
+            {
+                return XRegistryProxyBindingCodec.DecodeGroups(s_registry, checkpoint.Manifest);
+            }
         }
 
         private sealed class Journal : IDisposable
         {
             public Journal()
             {
-                m_path = Path.Combine(TestContext.CurrentContext.WorkDirectory, "proxy-" + Guid.NewGuid().ToString("N"));
+                m_path =
+                    Path.Combine(TestContext.CurrentContext.WorkDirectory, "proxy-" + Guid.NewGuid().ToString("N"));
                 string payloads = Path.Combine(m_path, "payloads");
                 Directory.CreateDirectory(payloads);
                 Store = new FileXRegistryStateStore(XRegistryEntityKey.CreateRegistry(kRegistryId),

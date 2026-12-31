@@ -73,7 +73,8 @@ namespace Opc.Ua.AI.Server
                     receipt.Issuer != m_inlineHoldLastIssuer ||
                     !ReferenceEquals(receipt.Provider, provider) ||
                     receipt.DeploymentId != deployment.NodeId ||
-                    key.IsNull || key != receipt.Key ||
+                    key.IsNull ||
+                    key != receipt.Key ||
                     !IsOwner(context, receipt.Owner) ||
                     clock.GetElapsedTime(receipt.Issued).TotalMilliseconds >= k_inlineHoldLastWindowMs)
                 {
@@ -136,9 +137,13 @@ namespace Opc.Ua.AI.Server
             }
             NodeId freshModelId = model?.ModelNodeId ?? NodeId.Null;
             HeldInlineReceipt? issued = null;
-            if (owner?.ContinuityKey is not null && !key.IsNull && model is not null &&
-                result.ServiceResult.StatusCode == StatusCodes.Good && result.FinishReason == FinishReasonEnum.Stop &&
-                execution.Target is { } actual && IsImmutableInlineTarget(actual) &&
+            if (owner?.ContinuityKey is not null &&
+                !key.IsNull &&
+                model is not null &&
+                result.ServiceResult.StatusCode == StatusCodes.Good &&
+                result.FinishReason == FinishReasonEnum.Stop &&
+                execution.Target is { } actual &&
+                IsImmutableInlineTarget(actual) &&
                 FindPredefinedNode<ModelState>(freshModelId) is { } modelNode &&
                 HasCompleteInlineSafety(result.SafetyAssessment) &&
                 HasCurrentInlineIdentity(operation) &&
@@ -174,10 +179,10 @@ namespace Opc.Ua.AI.Server
         private static bool HasCurrentInlineIdentity(OperationContext? operation)
         {
             return operation is
-                {
-                    Session: { } session,
-                    ChannelContext.EndpointDescription.SecurityMode: MessageSecurityMode.SignAndEncrypt
-                } &&
+            {
+                Session: { } session,
+                ChannelContext.EndpointDescription.SecurityMode: MessageSecurityMode.SignAndEncrypt
+            } &&
                 ReferenceEquals(operation.UserIdentity, session.EffectiveIdentity);
         }
 
@@ -279,7 +284,7 @@ namespace Opc.Ua.AI.Server
             InlineInferenceRequest request,
             IServiceMessageContext messageContext)
         {
-            using SHA256 hash = SHA256.Create();
+            using var hash = SHA256.Create();
             using var stream = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);
             using (var encoder = new BinaryEncoder(stream, messageContext, leaveOpen: true))
             {
@@ -323,8 +328,10 @@ namespace Opc.Ua.AI.Server
             return !value.IsNull &&
                 type.BuiltInType is >= BuiltInType.Boolean and <= BuiltInType.Double &&
                 (type.ValueRank is ValueRanks.Scalar or ValueRanks.OneDimension ||
-                    (type.IsMatrix && type.BuiltInType == BuiltInType.Int32 &&
-                        value.TryGetValue(out MatrixOf<int> matrix) && matrix.Count > 0 &&
+                    (type.IsMatrix &&
+                        type.BuiltInType == BuiltInType.Int32 &&
+                        value.TryGetValue(out MatrixOf<int> matrix) &&
+                        matrix.Count > 0 &&
                         matrix.Dimensions.Length == type.ValueRank));
         }
 

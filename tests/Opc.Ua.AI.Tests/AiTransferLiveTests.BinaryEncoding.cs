@@ -10,8 +10,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
-using Ua = Opc.Ua;
 using ISession = Opc.Ua.Client.ISession;
+using Ua = Opc.Ua;
 
 namespace Opc.Ua.AI.Tests
 {
@@ -28,7 +28,7 @@ namespace Opc.Ua.AI.Tests
             (LocalEvaluationExercise evaluation, string report, string digest) = CreateVerifiedLocalEvaluation();
             TestContext.Out.WriteLine($"Evaluation report SHA-256: {digest}");
             using var document = JsonDocument.Parse(report);
-            Dictionary<string, JsonElement[]> expected = document.RootElement.GetProperty("runs").EnumerateArray()
+            var expected = document.RootElement.GetProperty("runs").EnumerateArray()
                 .ToDictionary(run => run.GetProperty("id").GetString()!,
                     run => run.GetProperty("measurements").EnumerateArray()
                         .Where(row => row.TryGetProperty("comparison", out _)).ToArray(), StringComparer.Ordinal);
@@ -44,14 +44,14 @@ namespace Opc.Ua.AI.Tests
                     .AssertStagedBinaryEncodingsAsync(session, frozen, ct).ConfigureAwait(false);
                 StructureDefinition definition = await AiStructureConformanceTests
                     .ReadVerifiedMetricDefinitionAsync(session, frozen, metricType, binary, ct).ConfigureAwait(false);
-                ExpandedNodeId wireId = NodeId.ToExpandedNodeId(binary, session.NamespaceUris);
+                var wireId = NodeId.ToExpandedNodeId(binary, session.NamespaceUris);
                 Assert.That(session.MessageContext.Factory.TryGetEncodeableType(wireId, out _), Is.False,
                     "The client must retain the original body rather than activate the generated metric class.");
                 await VerifyPublishedMetricBodiesAsync(session, definition, metricType, wireId, expected, ct)
                     .ConfigureAwait(false);
             }, evaluation, static (session, phase) =>
             {
-                var totals = session.ReadDiagnostics(d => (d.CallCount.TotalCount, d.CallCount.ErrorCount,
+                TResult totals = session.ReadDiagnostics(d => (d.CallCount.TotalCount, d.CallCount.ErrorCount,
                     Writes: d.WriteCount.TotalCount));
                 Assert.That(totals, Is.EqualTo((0u, 0u, 0u)));
                 TestContext.Out.WriteLine($"{phase}: Call, Call errors, Write = {totals}");
@@ -74,8 +74,9 @@ namespace Opc.Ua.AI.Tests
                 Ua.ReferenceTypeIds.HasComponent, ct).ConfigureAwait(false);
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (ReferenceDescription edge in components.ToList().Where(
-                item => item.NodeClass == NodeClass.Object && LocalDiscoveryTarget(item.TypeDefinition, session) ==
-                    runType))
+                item => item.NodeClass == NodeClass.Object &&
+                    LocalDiscoveryTarget(item.TypeDefinition, session) ==
+                        runType))
             {
                 NodeId run = LocalDiscoveryTarget(edge.NodeId, session);
                 NodeId runId = await EvaluationChildAsync(session, run, "RunId", Ua.ReferenceTypeIds.HasProperty, ct)

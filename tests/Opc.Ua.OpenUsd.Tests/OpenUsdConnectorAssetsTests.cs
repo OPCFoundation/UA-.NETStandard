@@ -33,6 +33,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 Directory.Delete(m_cacheDir, recursive: true);
             }
         }
+
         private static ByteString Sha256Of(byte[] bytes)
         {
             return new ByteString(Hash(bytes, OpenUsdDigestAlgorithm.Sha256));
@@ -50,6 +51,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             return hash.ComputeHash(bytes);
 #pragma warning restore CA1850
         }
+
         [Test]
         public void VerifyDeliveredAssetAcceptsAMatchingDigest()
         {

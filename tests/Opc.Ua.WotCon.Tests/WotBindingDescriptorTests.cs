@@ -610,7 +610,7 @@ namespace Opc.Ua.WotCon.Tests
                         ExpandedNodeId.ToNodeId(descriptors[0].NodeId, session.NamespaceUris))
                         .ConfigureAwait(false)).ToArray()
                         ?? throw new InvalidOperationException("The descriptor returned no property reference array.");
-                    var capabilityType = ExpandedNodeId.ToNodeId(
+                    NodeId capabilityType = ExpandedNodeId.ToNodeId(
                         DataTypeIds.WoTBindingCapabilityDataType, session.NamespaceUris);
                     (string Name, NodeId DataType, int Rank)[] expected =
                     [

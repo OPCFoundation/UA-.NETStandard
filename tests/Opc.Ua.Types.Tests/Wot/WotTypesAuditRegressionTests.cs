@@ -634,9 +634,15 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"@type\":[\"Thing\",\"wot:projection\"]," +
                 "\"id\":\"urn:view\",\"title\":\"View\"," +
                 "\"wot:scenario\":\"http://example.com/scenario/View\"," +
-                "\"securityDefinitions\":{" + securityDefinitions + "}," +
-                "\"security\":\"" + security + "\"," +
-                "\"wot:projects\":[" + projects + "]}";
+                "\"securityDefinitions\":{" +
+                securityDefinitions +
+                "}," +
+                "\"security\":\"" +
+                security +
+                "\"," +
+                "\"wot:projects\":[" +
+                projects +
+                "]}";
         }
 
         private static string Source(string id, string scheme, string definition, string property)

@@ -38,7 +38,9 @@ namespace Opc.Ua.XRegistry.Server
             List<XRegistryEventChange>? changes = null;
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (!m_addressSpaceReady || m_registry is null || m_groupCollection is null ||
+                if (!m_addressSpaceReady ||
+                    m_registry is null ||
+                    m_groupCollection is null ||
                     m_groupsKey is not { } groupsKey)
                 {
                     return XRegistryGroupAdmissionResult.Denied(StatusCodes.BadInvalidState);
@@ -320,7 +322,8 @@ namespace Opc.Ua.XRegistry.Server
             XRegistryGroupBinding binding)
         {
             if (!TryReadGroups(policy, candidate, out ArrayOf<XRegistryGroupBinding> next) ||
-                FindGroup(next, binding.Group) is not { } written || !written.Matches(binding))
+                FindGroup(next, binding.Group) is not { } written ||
+                !written.Matches(binding))
             {
                 return false;
             }

@@ -35,8 +35,10 @@ namespace Vision.BinPickingCell
         /// <summary>
         /// Adds the sample's Registry and hosted stage.
         /// </summary>
-        public static IOpcUaServerBuilder AddBinPickingOpenUsd(this IOpcUaServerBuilder builder) =>
-            Stage.Register(builder);
+        public static IOpcUaServerBuilder AddBinPickingOpenUsd(this IOpcUaServerBuilder builder)
+        {
+            return Stage.Register(builder);
+        }
     }
 
     /// <summary>

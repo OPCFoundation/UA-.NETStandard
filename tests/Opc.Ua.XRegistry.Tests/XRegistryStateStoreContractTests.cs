@@ -150,7 +150,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Throws.ArgumentException);
             Assert.That(() => Checkpoint(root, 1, 1, 42, [original, Payload(nextVersion, "blob", 4)]), Throws.Nothing);
             Assert.That(() => Payload(version.Parent!, "blob", 4), Throws.ArgumentException);
-            XRegistryEntityKey metadata = XRegistryEntityKey.CreateMetadataResource(version.Parent!.OwningCollection!,
+            var metadata = XRegistryEntityKey.CreateMetadataResource(version.Parent!.OwningCollection!,
                 "metadata");
             Assert.That(() => Payload(XRegistryEntityKey.CreateVersion(metadata, "v1"), "blob", 4),
                 Throws.ArgumentException);

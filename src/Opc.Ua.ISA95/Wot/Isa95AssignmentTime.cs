@@ -18,9 +18,10 @@ namespace Opc.Ua.ISA95.Wot
         internal static Isa95AssignmentTime Parse(string text)
         {
             int zone = text.EndsWith('Z', StringComparison.Ordinal) ? text.Length - 1 : text.Length - 6;
-            if (zone < 19 || !DateTime.TryParseExact(
-                text[..19], "yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None,
-                out DateTime date))
+            if (zone < 19 ||
+                !DateTime.TryParseExact(
+                    text[..19], "yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None,
+                    out DateTime date))
             {
                 throw new FormatException("Expected a date-time with a UTC offset.");
             }
@@ -29,7 +30,8 @@ namespace Opc.Ua.ISA95.Wot
             {
                 if (text[zone] is not ('+' or '-') ||
                     !TimeSpan.TryParseExact(text[(zone + 1)..], @"hh\:mm", CultureInfo.InvariantCulture,
-                        out TimeSpan offset) || offset > TimeSpan.FromHours(14))
+                        out TimeSpan offset) ||
+                    offset > TimeSpan.FromHours(14))
                 {
                     throw new FormatException("Invalid assignment UTC offset.");
                 }

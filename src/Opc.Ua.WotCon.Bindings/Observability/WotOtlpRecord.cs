@@ -162,10 +162,13 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                     throw new ArgumentException("Unsupported metric member.", nameof(metric));
                 }
             }
-            if (kind is null || !metric.TryGetProperty("name", out JsonElement name) ||
-                name.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(name.GetString()) ||
+            if (kind is null ||
+                !metric.TryGetProperty("name", out JsonElement name) ||
+                name.ValueKind != JsonValueKind.String ||
+                string.IsNullOrEmpty(name.GetString()) ||
                 !metric.GetProperty(kind).TryGetProperty("dataPoints", out JsonElement points) ||
-                points.ValueKind != JsonValueKind.Array || points.GetArrayLength() != 1 ||
+                points.ValueKind != JsonValueKind.Array ||
+                points.GetArrayLength() != 1 ||
                 points[0].ValueKind != JsonValueKind.Object)
             {
                 throw new ArgumentException("Expected one named metric with one point.", nameof(metric));
@@ -202,7 +205,9 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             }
             string source = Required(observation, sourceKey);
             int fragment = source.IndexOf('#', StringComparison.Ordinal);
-            if (fragment < 1 || fragment + 1 == source.Length || source[fragment + 1] != '/' ||
+            if (fragment < 1 ||
+                fragment + 1 == source.Length ||
+                source[fragment + 1] != '/' ||
                 !Uri.IsWellFormedUriString(source, UriKind.Absolute))
             {
                 throw new ArgumentException("Expected a source IRI with an affordance pointer.", nameof(item));
@@ -220,9 +225,11 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                 {
                     if (attribute.ValueKind != JsonValueKind.Object ||
                         !attribute.TryGetProperty("key", out JsonElement key) ||
-                        key.ValueKind != JsonValueKind.String || key.GetString() is not { Length: > 0 } name ||
+                        key.ValueKind != JsonValueKind.String ||
+                        key.GetString() is not { Length: > 0 } name ||
                         !attribute.TryGetProperty("value", out JsonElement value) ||
-                        value.ValueKind != JsonValueKind.Object || result.ContainsKey(name))
+                        value.ValueKind != JsonValueKind.Object ||
+                        result.ContainsKey(name))
                     {
                         throw new ArgumentException("Invalid or duplicate OTLP attribute.", nameof(node));
                     }
@@ -235,7 +242,8 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             {
                 if (!fields.TryGetValue(key, out JsonElement value) ||
                     !value.TryGetProperty("stringValue", out JsonElement text) ||
-                    text.ValueKind != JsonValueKind.String || text.GetString() is not { Length: > 0 } result)
+                    text.ValueKind != JsonValueKind.String ||
+                    text.GetString() is not { Length: > 0 } result)
                 {
                     throw new ArgumentException($"Missing or invalid OTLP identity '{key}'.", nameof(fields));
                 }

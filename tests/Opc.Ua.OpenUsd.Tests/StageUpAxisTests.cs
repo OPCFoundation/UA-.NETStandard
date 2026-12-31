@@ -24,7 +24,9 @@ namespace Opc.Ua.OpenUsd.Tests
         public void LayerDocumentDelimitersDoNotHideAuthoredMetadata(string doc)
         {
             UsdStage stage = UsdaReader.Parse(
-                "#usda 1.0\n(\n doc = \"\"\"" + doc + "\"\"\"\n # ignored )\n" +
+                "#usda 1.0\n(\n doc = \"\"\"" +
+                doc +
+                "\"\"\"\n # ignored )\n" +
                 " subLayers = [@sample)layer.usda@]\n upAxis = \"Z\"\n defaultPrim = \"Cell\"\n)\n" +
                 "def Xform \"Cell\" {}\n", "Source");
 

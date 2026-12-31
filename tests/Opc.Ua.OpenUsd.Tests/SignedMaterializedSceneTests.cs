@@ -11,8 +11,8 @@ using Opc.Ua.OpenUsd.Client;
 using Opc.Ua.OpenUsd.Scene;
 using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.OpenUsd.Server.Scene;
-using Ua = Opc.Ua;
 using static Opc.Ua.OpenUsd.Client.Tests.OpenUsdConnectorAssetsTests;
+using Ua = Opc.Ua;
 
 namespace Opc.Ua.OpenUsd.Tests
 {
@@ -25,7 +25,7 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public async Task PublishedTargetsResolveToOneCanonicalVariableWithoutExecutingAsync()
         {
-            await using var host = CreateHost((context, rep, descriptor, scene) =>
+            await using StagedOpenUsdHost host = CreateHost((context, rep, descriptor, scene) =>
             {
                 ushort ns = descriptor.BrowseName.NamespaceIndex;
                 NodeId source = scene.AttributesByPath["/Fixture.input"].NodeId;
@@ -44,11 +44,13 @@ namespace Opc.Ua.OpenUsd.Tests
             NodeId root = await graph.ComponentAsync(Ua.ObjectIds.Server, "OpenUSD");
             NodeId descriptor = (await graph.MembersAsync(await graph.ComponentAsync(root, "Stages"))).Single();
             NodeId rep = (await graph.MembersAsync(await graph.ComponentAsync(root, "Representations"))).Single();
-            var repFields = await graph.FieldsAsync(rep);
-            Assert.That(await ValueAsync(session, repFields[graph.Binding("Stage")]), Is.EqualTo(Variant.From(descriptor)));
+            Dictionary<QualifiedName, NodeId> repFields = await graph.FieldsAsync(rep);
+            Assert.That(
+                await ValueAsync(session, repFields[graph.Binding("Stage")]),
+                Is.EqualTo(Variant.From(descriptor)));
             string path = await graph.StringAsync(rep, graph.Binding("PrimPath"));
             Assert.That(path, Is.EqualTo("/Fixture"));
-            var fields = await graph.FieldsAsync(descriptor);
+            Dictionary<QualifiedName, NodeId> fields = await graph.FieldsAsync(descriptor);
             Variant link = await ValueAsync(session, fields[graph.Binding("MaterializedStage")]);
             Assert.That(link.TryGetValue(out NodeId stage), Is.True);
             Assert.That(stage, Is.Not.EqualTo(descriptor));
@@ -73,7 +75,7 @@ namespace Opc.Ua.OpenUsd.Tests
             {
                 NodeId binding = await graph.ComponentAsync(rep, name);
                 await graph.RequireTypeAsync(binding, ObjectTypes.OpenUsdValueChangeBindingType);
-                var properties = await graph.FieldsAsync(binding);
+                Dictionary<QualifiedName, NodeId> properties = await graph.FieldsAsync(binding);
                 bool direct = name == "Direct";
                 Assert.That(await ValueAsync(session, properties[graph.Binding("TargetStage")]),
                     Is.EqualTo(Variant.From(direct ? descriptor : stage)));
@@ -87,7 +89,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 string property = await graph.StringAsync(binding, graph.Binding("TargetPropertyName"));
                 Assert.That(relative, Is.EqualTo("Dial"));
                 Assert.That(property, Is.EqualTo("reading"));
-                var resolved = discovered.Bindings.Single(b => b.DescriptorNodeId == binding);
+                OpenUsdConnector.BindingInfo resolved = discovered.Bindings.Single(b => b.DescriptorNodeId == binding);
                 Assert.That(resolved.SourceNodeId, Is.EqualTo(input));
                 Assert.That(resolved.PrimPath, Is.EqualTo(path + "/" + relative));
                 Assert.That(resolved.PropertyName, Is.EqualTo(property));
@@ -105,7 +107,8 @@ namespace Opc.Ua.OpenUsd.Tests
         public async Task CanonicalWritesEnforceTypeRankAndIndependentAccessMasksAsync()
         {
             UsdAttributeState target = null!;
-            await using var host = CreateHost((_, _, _, scene) => target = scene.AttributesByPath["/Fixture/Dial.reading"]);
+            await using var host = CreateHost((_, _, _, scene) =>
+                target = scene.AttributesByPath["/Fixture/Dial.reading"]);
             await using var wire = new SignedStageSession(host);
             await using ISession session = await wire.ConnectAsync();
             var graph = new Inventory(session);
@@ -137,7 +140,9 @@ namespace Opc.Ua.OpenUsd.Tests
             target.UserAccessLevel = full;
             await CheckValueAsync(8.5);
             target.AccessLevel = AccessLevels.CurrentRead;
-            Assert.That(await ReadAsync(session, id, Attributes.AccessLevel), Is.EqualTo(Variant.From(AccessLevels.CurrentRead)));
+            Assert.That(
+                await ReadAsync(session, id, Attributes.AccessLevel),
+                Is.EqualTo(Variant.From(AccessLevels.CurrentRead)));
             await WriteAsync(session, id, Variant.From(14.75), StatusCodes.BadNotWritable);
             await CheckValueAsync(8.5);
             target.AccessLevel = full;
@@ -154,8 +159,12 @@ namespace Opc.Ua.OpenUsd.Tests
             {
                 Assert.That(await ReadAsync(session, id, Attributes.AccessLevel), Is.EqualTo(Variant.From(access)));
                 Assert.That(await ReadAsync(session, id, Attributes.UserAccessLevel), Is.EqualTo(Variant.From(user)));
-                Assert.That(await ReadAsync(session, id, Attributes.DataType), Is.EqualTo(Variant.From(Ua.DataTypeIds.Double)));
-                Assert.That(await ReadAsync(session, id, Attributes.ValueRank), Is.EqualTo(Variant.From(ValueRanks.Scalar)));
+                Assert.That(
+                    await ReadAsync(session, id, Attributes.DataType),
+                    Is.EqualTo(Variant.From(Ua.DataTypeIds.Double)));
+                Assert.That(
+                    await ReadAsync(session, id, Attributes.ValueRank),
+                    Is.EqualTo(Variant.From(ValueRanks.Scalar)));
                 Assert.That(await graph.StringAsync(id, new QualifiedName("UsdTypeName", SceneNamespace(session))),
                     Is.EqualTo("double"));
             }
@@ -169,7 +178,7 @@ namespace Opc.Ua.OpenUsd.Tests
             NodeId stage = NodeId.Null;
             NodeId rate = NodeId.Null;
             var variability = new Dictionary<NodeId, NodeId>();
-            await using var host = CreateHost((context, _, _, scene) =>
+            await using StagedOpenUsdHost host = CreateHost((context, _, _, scene) =>
             {
                 stage = scene.Stage.NodeId;
                 rate = scene.Stage.TimeCodesPerSecond!.NodeId;
@@ -197,7 +206,7 @@ namespace Opc.Ua.OpenUsd.Tests
             host.HistorySamples.Add(id, new DataValue(Variant.From(6.75), StatusCodes.Good, DateTimeUtc.From(instant)));
             var graph = new Inventory(session);
             ushort ns = SceneNamespace(session);
-            var fields = await graph.FieldsAsync(stage);
+            Dictionary<QualifiedName, NodeId> fields = await graph.FieldsAsync(stage);
             Assert.That(await ValueAsync(session, fields[new QualifiedName("RecordingEpoch", ns)]),
                 Is.EqualTo(Variant.From(DateTimeUtc.From(s_epoch))));
             Assert.That(await ReadAsync(session, rate, Attributes.BrowseName),
@@ -208,14 +217,16 @@ namespace Opc.Ua.OpenUsd.Tests
             NodeId input = await ChildAsync(graph, fixture, new QualifiedName("input", ns));
             foreach (NodeId live in new[] { id, input })
             {
-                var properties = await graph.FieldsAsync(live);
+                Dictionary<QualifiedName, NodeId> properties = await graph.FieldsAsync(live);
                 Assert.That(await ValueAsync(session, properties[new QualifiedName("IsLive", ns)]),
                     Is.EqualTo(Variant.From(true)));
                 Assert.That(await ReadAsync(session, variability[live], Attributes.BrowseName),
                     Is.EqualTo(Variant.From(new QualifiedName("Variability", ns))));
                 Assert.That(await ValueAsync(session, variability[live]),
                     Is.EqualTo(Variant.From((int)UsdVariabilityEnum.Varying)));
-                Assert.That((await ReadAsync(session, live, Attributes.AccessLevel)).TryGetValue(out byte access), Is.True);
+                Assert.That(
+                    (await ReadAsync(session, live, Attributes.AccessLevel)).TryGetValue(out byte access),
+                    Is.True);
                 Assert.That(access & AccessLevels.HistoryRead, Is.Not.Zero);
                 Assert.That((access & AccessLevels.CurrentWrite) != 0, Is.EqualTo(live == input));
             }
@@ -253,7 +264,11 @@ namespace Opc.Ua.OpenUsd.Tests
                     ushort ns = context.NamespaceUris.GetIndexOrAppend(Scene.Namespaces.OpenUSDScene);
                     var model = new UsdStage("Gauges") { TimeCodesPerSecond = 40.0 };
                     var fixture = new UsdPrim("Fixture", "Xform");
-                    fixture.Attributes.Add(new UsdAttribute("input", "double") { Value = UsdValue.From(3.25), Live = true });
+                    fixture.Attributes.Add(new UsdAttribute("input", "double")
+                    {
+                        Value = UsdValue.From(3.25),
+                        Live = true
+                    });
                     var dial = new UsdPrim("Dial", "MeterDial");
                     var reading = new UsdAttribute("reading", "double") { Value = UsdValue.From(8.5), Live = true };
                     reading.TimeSamples.Add(15.0, UsdValue.From(6.75));
@@ -262,7 +277,9 @@ namespace Opc.Ua.OpenUsd.Tests
                     model.AddRootPrim(fixture);
                     UsdMaterializationResult scene = context.MaterializeUsdStage(rep.Parent!, model, ns,
                         new UsdMaterializationOptions { TimeCodeEpochUtc = s_epoch });
-                    Assert.That(scene.Stage.TypeDefinitionId, Is.EqualTo(new NodeId(Scene.ObjectTypes.UsdStageType, ns)));
+                    Assert.That(
+                        scene.Stage.TypeDefinitionId,
+                        Is.EqualTo(new NodeId(Scene.ObjectTypes.UsdStageType, ns)));
                     Assert.That(scene.AttributesByPath["/Fixture/Dial.reading"].TypeDefinitionId,
                         Is.EqualTo(new NodeId(Scene.VariableTypes.UsdAttributeType, ns)));
                     context.AssignInstanceNodeId(scene.Stage);
@@ -273,11 +290,16 @@ namespace Opc.Ua.OpenUsd.Tests
             };
         }
 
-        private static ushort SceneNamespace(ISession session) =>
-            checked((ushort)session.NamespaceUris.GetIndex(Scene.Namespaces.OpenUSDScene));
+        private static ushort SceneNamespace(ISession session)
+        {
+            return checked((ushort)session.NamespaceUris.GetIndex(Scene.Namespaces.OpenUSDScene));
+        }
 
-        private static async Task<NodeId> ChildAsync(Inventory graph, NodeId parent, QualifiedName name) =>
-            graph.Local((await graph.BrowseAsync(parent, Ua.ReferenceTypeIds.HasComponent)).Single(r => r.BrowseName == name));
+        private static async Task<NodeId> ChildAsync(Inventory graph, NodeId parent, QualifiedName name)
+        {
+            return graph.Local((await graph.BrowseAsync(parent, Ua.ReferenceTypeIds.HasComponent))
+                .Single(r => r.BrowseName == name));
+        }
 
         private static async Task<Variant> ReadAsync(ISession session, NodeId id, uint attribute,
             StatusCode expected = default)
@@ -293,7 +315,8 @@ namespace Opc.Ua.OpenUsd.Tests
         private static async Task WriteAsync(ISession session, NodeId id, Variant value, StatusCode expected)
         {
             WriteResponse write = await session.WriteAsync(null,
-                [new WriteValue { NodeId = id, AttributeId = Attributes.Value, Value = new DataValue(value) }], default);
+                [new WriteValue { NodeId = id, AttributeId = Attributes.Value, Value = new DataValue(value) }],
+                default);
             Assert.That(write.ResponseHeader.ServiceResult, Is.EqualTo(StatusCodes.Good));
             Assert.That(write.Results.Count, Is.EqualTo(1));
             Assert.That(write.Results[0], Is.EqualTo(expected));

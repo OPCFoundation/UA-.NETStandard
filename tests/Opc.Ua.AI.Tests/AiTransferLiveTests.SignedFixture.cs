@@ -299,7 +299,7 @@ namespace Opc.Ua.AI.Tests
             Assert.That(response.ContinuationPoint.IsEmpty, Is.True);
             var name = new QualifiedName("AiModelManagement", (ushort)ns);
             ReferenceDescription root = response.References.ToList().Single(reference => reference.BrowseName == name);
-            NodeId id = ExpandedNodeId.ToNodeId(root.NodeId, session.NamespaceUris);
+            var id = ExpandedNodeId.ToNodeId(root.NodeId, session.NamespaceUris);
             Assert.That(id.IsNull, Is.False);
             return id;
         }

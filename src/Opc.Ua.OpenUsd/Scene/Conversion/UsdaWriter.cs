@@ -32,7 +32,9 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// </summary>
         /// <param name="stage">The composed stage to serialise.</param>
         /// <returns>The <c>.usda</c> text, newline-terminated with <c>\n</c> line endings.</returns>
-        /// <exception cref="InvalidOperationException">The source up-axis or linear-unit opinion is unknown.</exception>
+        /// <exception cref="InvalidOperationException">
+        /// The source up-axis or linear-unit opinion is unknown.
+        /// </exception>
         public static string Write(UsdStage stage)
         {
             if (stage == null)
@@ -52,7 +54,7 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
             {
                 "#usda 1.0",
                 "(",
-                "    defaultPrim = \"" + stage.DefaultPrim + "\"",
+                "    defaultPrim = \"" + stage.DefaultPrim + "\""
             };
             if (stage.MetersPerUnit.AuthoredValue is double authoredScale)
             {

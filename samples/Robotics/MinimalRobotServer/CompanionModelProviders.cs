@@ -37,7 +37,6 @@ namespace Robotics
             {
                 throw new ArgumentNullException(nameof(context));
             }
-
         }
     }
 

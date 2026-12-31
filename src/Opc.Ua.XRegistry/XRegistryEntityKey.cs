@@ -208,7 +208,8 @@ namespace Opc.Ua.XRegistry
 
         private static string RequireIdentifier(string identifier, string parameterName)
         {
-            if (string.IsNullOrEmpty(identifier) || identifier.Length > XRegistryIdentifier.MaxLength ||
+            if (string.IsNullOrEmpty(identifier) ||
+                identifier.Length > XRegistryIdentifier.MaxLength ||
                 !IsIdentifierStart(identifier[0]))
             {
                 throw new ArgumentException("An exact xRegistry identifier is required.", parameterName);
@@ -279,7 +280,8 @@ namespace Opc.Ua.XRegistry
 
         private static string RequireCollectionName(string collectionName)
         {
-            if (string.IsNullOrEmpty(collectionName) || collectionName.Length > 57 ||
+            if (string.IsNullOrEmpty(collectionName) ||
+                collectionName.Length > 57 ||
                 collectionName[0] is >= '0' and <= '9')
             {
                 throw new ArgumentException("An exact plural Model name is required.", nameof(collectionName));

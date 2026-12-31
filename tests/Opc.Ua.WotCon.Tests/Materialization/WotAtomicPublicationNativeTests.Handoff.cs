@@ -1275,7 +1275,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             public int Prepared => Volatile.Read(ref m_prepared);
 
-            /// <summary>Runs once after the first conflicted candidate has been disposed.</summary>
+            /// <summary>
+            /// Runs once after the first conflicted candidate has been disposed.
+            /// </summary>
             public Func<Task>? AfterConflictDisposed { get; init; }
 
             public Task OnConflictDisposedAsync()

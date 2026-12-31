@@ -430,7 +430,7 @@ namespace UaLens.Tests.Companions
 
         private void AddMethod(NodeId parent, string name, ExpandedNodeId identifier)
         {
-            NodeId node = ExpandedNodeId.ToNodeId(identifier, Fixture.NamespaceUris);
+            var node = ExpandedNodeId.ToNodeId(identifier, Fixture.NamespaceUris);
             Fixture.Children[(parent, name)] = node;
             Fixture.Values[(node, Attributes.Executable)] = new DataValue(Variant.From(true));
             Fixture.Values[(node, Attributes.UserExecutable)] = new DataValue(Variant.From(true));

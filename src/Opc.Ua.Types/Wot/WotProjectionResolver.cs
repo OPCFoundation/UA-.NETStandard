@@ -124,7 +124,7 @@ namespace Opc.Ua.Wot
             var supportOnly = new List<(WotAffordanceKind Kind, string Name)>();
             var callReceivers = new List<(string Name, string Receiver, string Endpoint)>();
             var callComponentOf = new List<(string Name, string Json)>();
-            var immediateSelections =
+            ImmutableDictionary<(WotAffordanceKind, string), (string, string)>.Builder immediateSelections =
                 ImmutableDictionary.CreateBuilder<(WotAffordanceKind, string), (string, string)>();
 
             byte[]? bytes = await ResolveViewAsync(
@@ -962,8 +962,10 @@ namespace Opc.Ua.Wot
 
         private static bool IsNestedEventDefinition(WotAffordanceKind kind, JsonElement definition)
         {
-            return kind == WotAffordanceKind.Event && definition.ValueKind == JsonValueKind.Object &&
-                definition.TryGetProperty("@id", out _) && definition.TryGetProperty("@type", out JsonElement types) &&
+            return kind == WotAffordanceKind.Event &&
+                definition.ValueKind == JsonValueKind.Object &&
+                definition.TryGetProperty("@id", out _) &&
+                definition.TryGetProperty("@type", out JsonElement types) &&
                 ElementTokens(types).Any(token => token is "uav:eventType" or "uav:conditionType");
         }
 
@@ -1159,7 +1161,8 @@ namespace Opc.Ua.Wot
             if (!definition.TryGetProperty(term, out JsonElement provenance))
             {
                 int nameStart = pointer.LastIndexOf('/', StringComparison.Ordinal) + 1;
-                value[term] = source.DocumentHref + "#" + pointer[..nameStart] + EncodeUriComponent(pointer[nameStart..]);
+                value[term] =
+                    source.DocumentHref + "#" + pointer[..nameStart] + EncodeUriComponent(pointer[nameStart..]);
                 return;
             }
 
@@ -1167,8 +1170,10 @@ namespace Opc.Ua.Wot
             {
                 string fragment = SplitPointer(reference);
                 string origin = ResolveHref(source.DocumentHref, SplitDocumentPart(reference));
-                if (HasScheme(origin) && Uri.TryCreate(origin, UriKind.Absolute, out Uri? uri) &&
-                    uri.IsWellFormedOriginalString() && uri.Fragment.Length == 0 &&
+                if (HasScheme(origin) &&
+                    Uri.TryCreate(origin, UriKind.Absolute, out Uri? uri) &&
+                    uri.IsWellFormedOriginalString() &&
+                    uri.Fragment.Length == 0 &&
                     IsProvenancePointer(fragment))
                 {
                     value[term] = origin + "#" + fragment;
@@ -1187,13 +1192,16 @@ namespace Opc.Ua.Wot
                 if (fragment[index] == '%')
                 {
                     if (index + 2 >= fragment.Length ||
-                        !Uri.IsHexDigit(fragment[index + 1]) || !Uri.IsHexDigit(fragment[index + 2]))
+                        !Uri.IsHexDigit(fragment[index + 1]) ||
+                        !Uri.IsHexDigit(fragment[index + 2]))
                     {
                         return false;
                     }
                     index += 2;
                 }
-                else if (fragment[index] == '#' || char.IsWhiteSpace(fragment[index]) || char.IsControl(fragment[index]))
+                else if (fragment[index] == '#' ||
+                    char.IsWhiteSpace(fragment[index]) ||
+                    char.IsControl(fragment[index]))
                 {
                     return false;
                 }
@@ -1616,8 +1624,10 @@ namespace Opc.Ua.Wot
                     continue;
                 }
                 string href = member.Source.DocumentHref;
-                if (!HasScheme(href) || !Uri.TryCreate(href, UriKind.Absolute, out Uri? uri) ||
-                    !uri.IsWellFormedOriginalString() || uri.Fragment.Length != 0)
+                if (!HasScheme(href) ||
+                    !Uri.TryCreate(href, UriKind.Absolute, out Uri? uri) ||
+                    !uri.IsWellFormedOriginalString() ||
+                    uri.Fragment.Length != 0)
                 {
                     AddError(diagnostics, WotDiagnosticCode.ProjectionSourceUnresolved,
                         "A retained manifest pin requires an absolute document URI without a fragment.", href);
@@ -1650,8 +1660,10 @@ namespace Opc.Ua.Wot
             }
             foreach (JsonNode? link in links)
             {
-                if (link is JsonObject entry && entry["rel"] is JsonValue relationship &&
-                    relationship.TryGetValue(out string? rel) && rel == "wot:resolvedSource")
+                if (link is JsonObject entry &&
+                    entry["rel"] is JsonValue relationship &&
+                    relationship.TryGetValue(out string? rel) &&
+                    rel == "wot:resolvedSource")
                 {
                     AddError(diagnostics, WotDiagnosticCode.ProjectionManifestInvalid,
                         "Authored resolved-source links cannot establish verified manifest pins.", "/links");

@@ -247,7 +247,9 @@ namespace Opc.Ua.Wot.Exporter
             }
         }
 
-        /// <summary>Maps original complete-affordance pointers to emitted pointers for each native root.</summary>
+        /// <summary>
+        /// Maps original complete-affordance pointers to emitted pointers for each native root.
+        /// </summary>
         private readonly Dictionary<string, Dictionary<string, string>> m_keyMaps = new(StringComparer.Ordinal);
     }
 }

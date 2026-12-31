@@ -56,7 +56,9 @@ namespace Opc.Ua.AI.Server
             }
 
             uint limit = binding.Options.MaxInlinePayloadSize;
-            if (ExceedsInlineLimit(binding, payload) || !double.IsFinite(timeout) || timeout < 0 ||
+            if (ExceedsInlineLimit(binding, payload) ||
+                !double.IsFinite(timeout) ||
+                timeout < 0 ||
                 !HasUniqueParameterKeys(context.NamespaceUris, parameters))
             {
                 return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadInvalidArgument };
@@ -175,7 +177,10 @@ namespace Opc.Ua.AI.Server
                 ModelState? node = primary ? m_primaryModel : m_fallbackModel;
                 DeploymentState? deployment = primary ? m_primary : m_fallback;
                 AIInferenceBinding? binding = primary ? m_definition.Primary : m_definition.Fallback;
-                if (node is null || deployment is null || binding is null || node.NodeId != outcome.ModelUsed ||
+                if (node is null ||
+                    deployment is null ||
+                    binding is null ||
+                    node.NodeId != outcome.ModelUsed ||
                     !ReferenceEquals(FindPredefinedNode<ModelState>(node.NodeId), node) ||
                     (!string.Equals(outcome.Result.ModelUsed, binding.Model.Name, StringComparison.Ordinal) &&
                         !binding.Options.AcceptedModelAliases.Contains(outcome.Result.ModelUsed)))
@@ -188,7 +193,8 @@ namespace Opc.Ua.AI.Server
                     BackendModel model = binding.Model;
                     var identity = new InferenceModelIdentity(ConfiguredModelId(model), model.Version,
                         new ByteString(model.Digest), model.DigestAlgorithm, ConfiguredDigestProvenance(model));
-                    retained = new RetainedInferenceModel(deployment.NodeId, binding.DeploymentId, node.NodeId, identity);
+                    retained = new RetainedInferenceModel(
+                        deployment.NodeId, binding.DeploymentId, node.NodeId, identity);
                     m_retainedModels.Add(node.NodeId, retained);
                 }
                 return retained;
@@ -220,12 +226,19 @@ namespace Opc.Ua.AI.Server
         private static bool IsCompleteInlineResult(
             InvokeMethodStateResult result, InferenceAnsweringTarget? target, string deploymentId, uint limit)
         {
-            if (result.ServiceResult is not { } operation || !StatusCode.IsGood(operation.StatusCode) ||
-                result.ResultTimestamp.IsNull || result.ResultIsHeld ||
-                result.Usage is null || result.SafetyAssessment.IsNull ||
-                result.ResponsePayload.IsNull || result.ResponseContentType is null ||
-                result.ResponsePayload.Length > limit || result.TransferRequired || !result.Transfer.IsNull ||
-                !double.IsFinite(result.RetryAfter) || result.RetryAfter < 0 ||
+            if (result.ServiceResult is not { } operation ||
+                !StatusCode.IsGood(operation.StatusCode) ||
+                result.ResultTimestamp.IsNull ||
+                result.ResultIsHeld ||
+                result.Usage is null ||
+                result.SafetyAssessment.IsNull ||
+                result.ResponsePayload.IsNull ||
+                result.ResponseContentType is null ||
+                result.ResponsePayload.Length > limit ||
+                result.TransferRequired ||
+                !result.Transfer.IsNull ||
+                !double.IsFinite(result.RetryAfter) ||
+                result.RetryAfter < 0 ||
                 (result.FinishReason == FinishReasonEnum.Error &&
                     (result.ResponsePayload.Length != 0 || result.ResponseContentType.Length != 0)))
             {
@@ -233,7 +246,8 @@ namespace Opc.Ua.AI.Server
             }
 
             return target is null
-                ? result.FinishReason is (FinishReasonEnum.Error or FinishReasonEnum.Cancelled or FinishReasonEnum.Filtered)
+                ? result.FinishReason is
+                    FinishReasonEnum.Error or FinishReasonEnum.Cancelled or FinishReasonEnum.Filtered
                 : string.Equals(target.DeploymentId, deploymentId, StringComparison.Ordinal);
         }
 

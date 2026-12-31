@@ -302,7 +302,6 @@ namespace Vision.BinPickingCell
             return ServiceResult.Good;
         }
 
-
         /// <inheritdoc/>
         public async ValueTask<ServiceResult> SubmitCorrectionAsync(
             VisionSubmitCorrectionRequest request,

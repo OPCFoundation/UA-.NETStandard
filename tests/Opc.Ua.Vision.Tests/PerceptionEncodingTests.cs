@@ -48,7 +48,7 @@ namespace Opc.Ua.Vision.Tests
         {
             ServiceMessageContext context = CreateContext();
             var timestamp = DateTimeUtc.From(new DateTime(2026, 8, 31, 12, 0, 0, DateTimeKind.Utc));
-            ByteString bytes = ByteString.From(new byte[] { 1, 3, 5 });
+            var bytes = ByteString.From(new byte[] { 1, 3, 5 });
             using var stream = new MemoryStream();
             using (var encoder = new BinaryEncoder(stream, context, true))
             {
@@ -168,17 +168,23 @@ namespace Opc.Ua.Vision.Tests
             decoder.PopNamespace();
         }
 
-        private static VisionCharacteristicDataType CreateCharacteristic() => new()
+        private static VisionCharacteristicDataType CreateCharacteristic()
         {
-            CharacteristicId = "fixture/bore-12",
-            Name = new LocalizedText("fr-CA", "Diametre")
-        };
+            return new()
+            {
+                CharacteristicId = "fixture/bore-12",
+                Name = new LocalizedText("fr-CA", "Diametre")
+            };
+        }
 
-        private static VisionClipEnvelopeDataType CreateEnvelope() => new()
+        private static VisionClipEnvelopeDataType CreateEnvelope()
         {
-            Image = new VisionImageReferenceDataType { AcquisitionId = "acq-17", SizeBytes = 3 },
-            Bytes = ByteString.From(new byte[] { 1, 3, 5 })
-        };
+            return new()
+            {
+                Image = new VisionImageReferenceDataType { AcquisitionId = "acq-17", SizeBytes = 3 },
+                Bytes = ByteString.From(new byte[] { 1, 3, 5 })
+            };
+        }
 
         private static ServiceMessageContext CreateContext()
         {

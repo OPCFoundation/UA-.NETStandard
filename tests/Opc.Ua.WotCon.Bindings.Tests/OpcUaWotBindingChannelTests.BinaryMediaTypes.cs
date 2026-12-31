@@ -127,7 +127,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 Assert.That(plan.Diagnostics.Where(diagnostic => diagnostic.IsError), Is.Empty, contentType);
                 WotCompiledForm form = plan.CompiledForms.Single();
                 Assert.That(form.Payload.ContentType, Is.EqualTo(contentType));
-                await using IWotBindingChannel channel = await registry.OpenChannelAsync(form, ct).ConfigureAwait(false);
+                await using IWotBindingChannel channel = await registry.OpenChannelAsync(form, ct)
+                    .ConfigureAwait(false);
                 WotReadResult value = await channel.ReadAsync(ct).ConfigureAwait(false);
                 Assert.That(value.Status, Is.EqualTo(StatusCodes.Good), contentType);
                 Assert.That(value.Value.WrappedValue.TryGetValue(out int number), Is.True, contentType);
@@ -161,8 +162,10 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 TimestampsToReturn timestampsToReturn, ArrayOf<ReadValueId> nodesToRead,
                 RequestLifetime requestLifetime)
             {
-                if (!WitnessTarget.IsNull && requestHeader is not null &&
-                    nodesToRead.Count == 1 && nodesToRead[0].NodeId == WitnessTarget &&
+                if (!WitnessTarget.IsNull &&
+                    requestHeader is not null &&
+                    nodesToRead.Count == 1 &&
+                    nodesToRead[0].NodeId == WitnessTarget &&
                     nodesToRead[0].AttributeId == Attributes.Value)
                 {
                     EndpointDescription? peer = secureChannelContext.EndpointDescription;
@@ -177,7 +180,9 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             }
         }
 
-        /// <summary>The legacy and explicit media types, in baseline execution order.</summary>
+        /// <summary>
+        /// The legacy and explicit media types, in baseline execution order.
+        /// </summary>
         private static readonly string[] s_binaryReadMediaTypes =
             ["application/octet-stream", Profiles.OpcUaBinaryContentType];
     }

@@ -130,7 +130,7 @@ namespace Opc.Ua.WotCon.Server
         /// </summary>
         private void AttachRegistryBehaviour(ISystemContext context, BaseObjectState predefinedNode)
         {
-            var registryNodeId = ExpandedNodeId.ToNodeId(
+            NodeId registryNodeId = ExpandedNodeId.ToNodeId(
                 ObjectIds.WoTRegistry,
                 Server.NamespaceUris);
             if (predefinedNode is { } registry &&

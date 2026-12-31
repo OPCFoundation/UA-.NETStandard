@@ -299,9 +299,12 @@ namespace Opc.Ua.AI.Tests
         }
 
         private static readonly bool[] s_probeSequence = [true, false, true];
+
         private static readonly (uint Relation, uint TargetType)[] s_modelRelationships =
             [(51, 61), (52, 85), (53, 170), (54, 151)];
+
         private static readonly string[] s_nameFilters = ["Pump", "pump", "*", "ump", "absent", "publisher"];
+
         private static readonly Dictionary<string, Variant> s_sourceProperties = new(StringComparer.Ordinal)
         {
             ["SourceId"] = Variant.From("local-catalogue"),

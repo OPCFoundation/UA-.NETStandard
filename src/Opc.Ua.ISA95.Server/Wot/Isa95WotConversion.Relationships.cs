@@ -16,7 +16,7 @@ namespace Opc.Ua.ISA95.Server.Wot
         private ILookup<string, Isa95WotReference> ResolveRelationships(List<Isa95WotRequest> requests)
         {
             var paths = new List<Isa95WotRequest>();
-            var locations = requests.Where(request => request.Source.Location != null)
+            ILookup<string, string> locations = requests.Where(request => request.Source.Location != null)
                 .ToLookup(request => request.Source.Location!.AbsoluteUri, request => request.Thing,
                     StringComparer.Ordinal);
             foreach (Isa95WotRequest request in requests)
@@ -69,8 +69,8 @@ namespace Opc.Ua.ISA95.Server.Wot
                     throw new FormatException($"{paths[0].Subject}: missing or dependent path selector.");
                 }
             }
-            var incoming = m_edges.ToLookup(edge => edge.Target, StringComparer.Ordinal);
-            var outgoing = m_edges.ToLookup(edge => edge.Source, StringComparer.Ordinal);
+            ILookup<string, Isa95WotReference> incoming = m_edges.ToLookup(edge => edge.Target, StringComparer.Ordinal);
+            ILookup<string, Isa95WotReference> outgoing = m_edges.ToLookup(edge => edge.Source, StringComparer.Ordinal);
             foreach (Isa95WotRequest request in requests)
             {
                 CheckLimits(request, equipment, incoming, outgoing);
@@ -199,16 +199,21 @@ namespace Opc.Ua.ISA95.Server.Wot
             {
                 throw new FormatException($"Unresolved relationship '{source}' to '{target}'.");
             }
-            bool valid = (type == ReferenceTypeIds.MadeUpOfEquipment && from is EquipmentState &&
-                    to is EquipmentState) ||
-                (type == ReferenceTypeIds.MadeUpOfPhysicalAsset && from is PhysicalAssetState &&
+            bool valid = (type == ReferenceTypeIds.MadeUpOfEquipment &&
+                from is EquipmentState &&
+                to is EquipmentState) ||
+                (type == ReferenceTypeIds.MadeUpOfPhysicalAsset &&
+                    from is PhysicalAssetState &&
                     to is PhysicalAssetState) ||
                 (type == ReferenceTypeIds.ImplementedBy && from is EquipmentState && to is PhysicalAssetState) ||
-                (type == ReferenceTypeIds.DefinedByEquipmentClass && from is EquipmentState &&
+                (type == ReferenceTypeIds.DefinedByEquipmentClass &&
+                    from is EquipmentState &&
                     to is EquipmentClassState) ||
-                (type == ReferenceTypeIds.DefinedByPhysicalAssetClass && from is PhysicalAssetState &&
+                (type == ReferenceTypeIds.DefinedByPhysicalAssetClass &&
+                    from is PhysicalAssetState &&
                     to is PhysicalAssetClassState) ||
-                type == Ua.ReferenceTypeIds.Organizes || type == Ua.ReferenceTypeIds.HasComponent;
+                type == Ua.ReferenceTypeIds.Organizes ||
+                type == Ua.ReferenceTypeIds.HasComponent;
             if (!valid)
             {
                 throw new FormatException($"Incompatible reference '{type}' from '{source}' to '{target}'.");
@@ -231,8 +236,9 @@ namespace Opc.Ua.ISA95.Server.Wot
             ISA95EquipmentElementLevelEnum child)
         {
             return Rank(child) > Rank(parent) ||
-                (child == parent && child is ISA95EquipmentElementLevelEnum.EquipmentModule or
-                    ISA95EquipmentElementLevelEnum.ControlModule);
+                (child == parent &&
+                    child is ISA95EquipmentElementLevelEnum.EquipmentModule or
+                        ISA95EquipmentElementLevelEnum.ControlModule);
 
             static int Rank(ISA95EquipmentElementLevelEnum level)
             {
@@ -263,14 +269,16 @@ namespace Opc.Ua.ISA95.Server.Wot
                 IEnumerable<string> candidates = selector.Iri != null ? [selector.Iri] : equipment[selector.Name!];
                 foreach (string iri in candidates)
                 {
-                    if (!m_objects.TryGetValue(iri, out BaseObjectState? item) || item is not EquipmentState ||
+                    if (!m_objects.TryGetValue(iri, out BaseObjectState? item) ||
+                        item is not EquipmentState ||
                         (selector.Name != null && selector.Name != item.BrowseName.Name) ||
                         (selector.Level.HasValue &&
                             (!m_levels.TryGetValue(iri, out ISA95EquipmentElementLevelEnum actual) ||
-                             selector.Level != actual)) ||
-                        (parent != null && (iri == request.Subject ||
-                            !m_edges.Contains(new Isa95WotReference(
-                                parent, ReferenceTypeIds.MadeUpOfEquipment, iri)))))
+                                selector.Level != actual)) ||
+                        (parent != null &&
+                            (iri == request.Subject ||
+                                !m_edges.Contains(new Isa95WotReference(
+                                    parent, ReferenceTypeIds.MadeUpOfEquipment, iri)))))
                     {
                         continue;
                     }
@@ -303,7 +311,8 @@ namespace Opc.Ua.ISA95.Server.Wot
             if (request.Parent != null || !request.Path.IsEmpty)
             {
                 string? parent = request.Path.IsEmpty ? request.Parent : ResolvePath(request, equipment);
-                if (parent == null || (request.Parent != null && parent != request.Parent) ||
+                if (parent == null ||
+                    (request.Parent != null && parent != request.Parent) ||
                     incoming[request.Subject].Any(edge =>
                         (edge.ReferenceTypeId == ReferenceTypeIds.MadeUpOfEquipment && edge.Source != parent) ||
                         edge.ReferenceTypeId == Ua.ReferenceTypeIds.HasComponent))
@@ -314,12 +323,13 @@ namespace Opc.Ua.ISA95.Server.Wot
             if (request.Asset != null &&
                 (outgoing[request.Subject].Any(edge =>
                     edge.ReferenceTypeId == ReferenceTypeIds.ImplementedBy && edge.Target != request.Asset) ||
-                incoming[request.Asset].Any(edge =>
-                    edge.ReferenceTypeId == ReferenceTypeIds.ImplementedBy && edge.Source != request.Subject)))
+                    incoming[request.Asset].Any(edge =>
+                        edge.ReferenceTypeId == ReferenceTypeIds.ImplementedBy && edge.Source != request.Subject)))
             {
                 throw new FormatException($"{request.Subject}: conflicting assignment of '{request.Asset}'.");
             }
-            if (request.Classes.Count > 0 && request.Kind == ObjectTypeIds.PhysicalAssetType &&
+            if (request.Classes.Count > 0 &&
+                request.Kind == ObjectTypeIds.PhysicalAssetType &&
                 outgoing[request.Subject].Count(edge =>
                     edge.ReferenceTypeId == ReferenceTypeIds.DefinedByPhysicalAssetClass) > 1)
             {

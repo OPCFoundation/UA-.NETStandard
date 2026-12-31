@@ -72,7 +72,7 @@ namespace Opc.Ua.Vision.Tests
             InferencePipelineState pipeline = await BuildPipelineAsync(
                 fixture, withInference: true, withFeedback: false).ConfigureAwait(false);
 
-            var expected = ExpandedNodeId.ToNodeId(
+            NodeId expected = ExpandedNodeId.ToNodeId(
                 Perception.MethodIds.InferencePipelineType_RunInference,
                 fixture.Manager.SystemContext.NamespaceUris);
 

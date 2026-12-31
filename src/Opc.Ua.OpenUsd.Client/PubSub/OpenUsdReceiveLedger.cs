@@ -165,7 +165,8 @@ namespace Opc.Ua.OpenUsd.Client.PubSub
 
         private bool HasCompatibleShape(in Frame frame)
         {
-            if (string.IsNullOrEmpty(frame.Source) || string.IsNullOrEmpty(frame.Id) ||
+            if (string.IsNullOrEmpty(frame.Source) ||
+                string.IsNullOrEmpty(frame.Id) ||
                 frame.MessageStatus.Code > int.MaxValue)
             {
                 return false;
@@ -237,7 +238,7 @@ namespace Opc.Ua.OpenUsd.Client.PubSub
             }
             while (m_keepAliveHistory.Count != 0)
             {
-                (var identity, long accepted) = m_keepAliveHistory.Peek();
+                ((string Source, string Id) identity, long accepted) = m_keepAliveHistory.Peek();
                 if (m_clock.GetElapsedTime(accepted, now) < m_expiry)
                 {
                     break;

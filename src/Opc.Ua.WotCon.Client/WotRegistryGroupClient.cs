@@ -198,6 +198,5 @@ namespace Opc.Ua.WotCon.Client
                 pendingStructuralVersion,
                 Telemetry);
         }
-
     }
 }

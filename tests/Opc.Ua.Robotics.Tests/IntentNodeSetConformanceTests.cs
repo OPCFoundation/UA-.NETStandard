@@ -131,7 +131,7 @@ namespace Opc.Ua.Robotics.Server.Tests
         [Test]
         public void GeneratedDataTypeAndEncodingIdsMatchThePinnedNodeSet()
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create(true));
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create(true));
             context.Factory.Builder.AddOpcUaRobotIntent().Commit();
             XElement[] dataTypes = [.. LoadNodeSet().Descendants(s_ua + "UADataType")];
             Assert.That(dataTypes, Has.Length.EqualTo(58));
@@ -174,7 +174,7 @@ namespace Opc.Ua.Robotics.Server.Tests
             SystemContext context = CreateSystemContext();
             var nodes = new NodeStateCollection();
             nodes.AddOpcUaRobotIntent(context);
-            NodeId nodeId = ExpandedNodeId.ToNodeId(new ExpandedNodeId(id, RobotIntentNamespace), context.NamespaceUris);
+            var nodeId = ExpandedNodeId.ToNodeId(new ExpandedNodeId(id, RobotIntentNamespace), context.NamespaceUris);
             ReferenceTypeState declaration = nodes.OfType<ReferenceTypeState>().Single(node => node.NodeId == nodeId);
 
             Assert.Multiple(() =>
@@ -213,7 +213,7 @@ namespace Opc.Ua.Robotics.Server.Tests
         [Test]
         public void PalletCellBinaryFieldsUseTheDeclaredOrderAndWidths()
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create(true));
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create(true));
             using var encoded = new MemoryStream();
             using (var encoder = new BinaryEncoder(encoded, context, leaveOpen: true))
             {
@@ -231,7 +231,8 @@ namespace Opc.Ua.Robotics.Server.Tests
                 Assert.That(new[] { reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble() },
                     Is.EqualTo(s_palletCellPosition));
                 Assert.That(reader.ReadInt32(), Is.EqualTo(4));
-                Assert.That(new[] { reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble() },
+                Assert.That(
+                    new[] { reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble() },
                     Is.EqualTo(s_palletCellOrientation));
                 Assert.That(encoded.Position, Is.EqualTo(encoded.Length));
             });
@@ -240,7 +241,7 @@ namespace Opc.Ua.Robotics.Server.Tests
         [Test]
         public void PalletCellJsonAndXmlFieldsMatchThePublishedLayout()
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create(true));
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create(true));
             PalletCellDataType cell = CreatePalletCell();
             using var jsonEncoder = new JsonEncoder(context, JsonEncoderOptions.Verbose);
             using var xmlEncoder = new XmlEncoder(context);
@@ -249,7 +250,7 @@ namespace Opc.Ua.Robotics.Server.Tests
             xmlEncoder.WriteEncodeable("Cell", cell);
             xmlEncoder.PopNamespace();
 
-            using JsonDocument json = JsonDocument.Parse(jsonEncoder.CloseAndReturnText());
+            using var json = JsonDocument.Parse(jsonEncoder.CloseAndReturnText());
             JsonElement jsonCell = json.RootElement.GetProperty("Cell");
             XElement xmlCell = XDocument.Parse(xmlEncoder.CloseAndReturnText()!)
                 .Descendants().Single(element => element.Name.LocalName == "Cell");
@@ -777,7 +778,7 @@ namespace Opc.Ua.Robotics.Server.Tests
 
         private static ExpandedNodeId ModelIdentifier(string identifier)
         {
-            NodeId local = NodeId.Parse(identifier);
+            var local = NodeId.Parse(identifier);
             Assert.That(local.NamespaceIndex, Is.EqualTo(1));
             Assert.That(local.TryGetValue(out uint numericId), Is.True);
             return new ExpandedNodeId(numericId, RobotIntentNamespace);

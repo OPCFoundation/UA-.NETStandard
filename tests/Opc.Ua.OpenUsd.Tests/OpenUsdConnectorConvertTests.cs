@@ -592,6 +592,5 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             Assert.That(vector[1], Is.EqualTo(1.0).Within(1e-9));
             Assert.That(vector[2], Is.EqualTo(2.0).Within(1e-9));
         }
-
     }
 }

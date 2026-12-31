@@ -394,7 +394,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         private async Task WithAuthenticatedPercentPeerAsync(Func<ISession, Task> exercise)
         {
             ArrayOf<EndpointDescription> endpoints = m_serverFixture.Server.GetEndpoints();
-            var url = new UriBuilder("opc.tcp", "localhost", m_serverFixture.Port).Uri;
+            Uri url = new UriBuilder("opc.tcp", "localhost", m_serverFixture.Port).Uri;
             EndpointDescription expected = endpoints.Find(IsPercentPeer);
             Assert.That(expected.ServerCertificate.IsEmpty, Is.False);
             using ISession session = await m_clientFixture.ConnectAsync(
@@ -412,7 +412,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
         private WotCompiledForm CreatePercentRetargetForm(WotProtocolBinderRegistry registry, bool qualifyPath = false)
         {
-            var url = new UriBuilder("opc.tcp", "localhost", m_serverFixture.Port).Uri;
+            Uri url = new UriBuilder("opc.tcp", "localhost", m_serverFixture.Port).Uri;
             string path = qualifyPath ? "/route:PercentRetarget" : "/PercentRetarget";
             string document = $$"""
                 {
@@ -516,7 +516,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             {
                 TranslateBrowsePathsToNodeIdsResponse response = await base.TranslateBrowsePathsToNodeIdsAsync(
                     secureChannelContext, requestHeader, browsePaths, requestLifetime).ConfigureAwait(false);
-                if (ResolvePercentRetarget is { } route && browsePaths.Count == 1 &&
+                if (ResolvePercentRetarget is { } route &&
+                    browsePaths.Count == 1 &&
                     browsePaths[0].StartingNode == Ua.ObjectIds.RootFolder &&
                     browsePaths[0].RelativePath.Elements.Count == 1 &&
                     browsePaths[0].RelativePath.Elements[0].TargetName.Name == "PercentRetarget")
@@ -535,7 +536,9 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     ];
                     response.DiagnosticInfos = [];
                 }
-                if (TrackNativeAnalogPath && browsePaths.Count == 1 && response.Results.Count == 1 &&
+                if (TrackNativeAnalogPath &&
+                    browsePaths.Count == 1 &&
+                    response.Results.Count == 1 &&
                     browsePaths[0].RelativePath.Elements.Count == 1 &&
                     browsePaths[0].RelativePath.Elements[0].TargetName.Name == PercentAnalogNodeIdentifier)
                 {
@@ -583,7 +586,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 ReadResponse response = await base.ReadAsync(
                     secureChannelContext, requestHeader, maxAge, timestampsToReturn, nodesToRead,
                     requestLifetime).ConfigureAwait(false);
-                if ((ResolvePercentRetarget is not null || TrackNativeAnalogPath) && nodesToRead.Count == 3 &&
+                if ((ResolvePercentRetarget is not null || TrackNativeAnalogPath) &&
+                    nodesToRead.Count == 3 &&
                     nodesToRead[1].AttributeId == Attributes.DataType &&
                     nodesToRead[2].AttributeId == Attributes.Value &&
                     nodesToRead[1].NodeId == nodesToRead[2].NodeId)
@@ -598,8 +602,9 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 for (int i = 0; i < results.Length; i++)
                 {
                     ReadValueId node = nodesToRead[i];
-                    if (node.NodeId == DeniedRangeNode || (DenyAnalogRangeReads &&
-                        node.NodeId == new NodeId(PercentRangeNodeIdentifier, node.NodeId.NamespaceIndex)))
+                    if (node.NodeId == DeniedRangeNode ||
+                        (DenyAnalogRangeReads &&
+                            node.NodeId == new NodeId(PercentRangeNodeIdentifier, node.NodeId.NamespaceIndex)))
                     {
                         Interlocked.Increment(ref m_deniedRangeReads);
                         if (node.AttributeId == Attributes.Value)

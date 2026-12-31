@@ -358,8 +358,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             string value = shape switch
             {
                 "raw" => new string('A', budget + 1),
-                "utf8" => new string('\u00e9', budget / 2 + 1),
-                "escaped" => new string('_', budget / 3 + 1),
+                "utf8" => new string('\u00e9', (budget / 2) + 1),
+                "escaped" => new string('_', (budget / 3) + 1),
                 _ => new string('A', budget)
             };
             fixture.AddProperty(fixture.AddMember("Member"), Variant.From(value), UaDataTypeIds.String);
@@ -377,8 +377,10 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         /// <summary>
         /// Builds one completely translated local match for the fixture.
         /// </summary>
-        private static BrowsePathTarget Complete(NodeId id) =>
-            new() { TargetId = new ExpandedNodeId(id), RemainingPathIndex = uint.MaxValue };
+        private static BrowsePathTarget Complete(NodeId id)
+        {
+            return new() { TargetId = new ExpandedNodeId(id), RemainingPathIndex = uint.MaxValue };
+        }
 
         /// <summary>
         /// Runs the real connector against a controlled UA service backed by an address space and records sink edits.
@@ -471,9 +473,11 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             /// <summary>
             /// Adds a selectable Object to the represented Object or the named container.
             /// </summary>
-            public NodeId AddMember(string name, ushort ns = 0, NodeId parent = default, NodeId id = default) =>
-                Space.AddObject(parent.IsNull ? Owner : parent, name, UaObjectTypeIds.BaseObjectType,
+            public NodeId AddMember(string name, ushort ns = 0, NodeId parent = default, NodeId id = default)
+            {
+                return Space.AddObject(parent.IsNull ? Owner : parent, name, UaObjectTypeIds.BaseObjectType,
                     ReferenceTypeIds.HasComponent, ns, id);
+            }
 
             /// <summary>
             /// Adds a target with explicit independent wire metadata.
@@ -490,13 +494,18 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             /// <summary>
             /// Declares the naming mode on the descriptor.
             /// </summary>
-            public NodeId SetNameSource(string source) => AddDescriptorProperty("TargetPrimNameSource",
+            public NodeId SetNameSource(string source)
+            {
+                return AddDescriptorProperty("TargetPrimNameSource",
                 Variant.From(source));
+            }
 
             /// <summary>
             /// Selects the Rack using Organizes, independently of the member filter.
             /// </summary>
-            public void SetContainerPath() => AddDescriptorProperty("ComponentBrowsePath",
+            public void SetContainerPath()
+            {
+                AddDescriptorProperty("ComponentBrowsePath",
                 Variant.FromStructure(new RelativePath
                 {
                     Elements =
@@ -508,6 +517,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                         }
                     ]
                 }));
+            }
 
             /// <summary>
             /// Controls the Translate response without changing Browse or Read behavior.
@@ -604,8 +614,11 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             /// <summary>
             /// Supplies a real declaration property in the binding namespace.
             /// </summary>
-            private NodeId AddDescriptorProperty(string name, Variant value) =>
-                Space.AddVariable(m_descriptor, name, value, ReferenceTypeIds.HasProperty, Space.OpenUsdNamespaceIndex);
+            private NodeId AddDescriptorProperty(string name, Variant value)
+            {
+                return Space.AddVariable(
+                    m_descriptor, name, value, ReferenceTypeIds.HasProperty, Space.OpenUsdNamespaceIndex);
+            }
 
             /// <summary>
             /// Resolves one named path step against the fixture's actual references.

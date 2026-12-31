@@ -503,7 +503,8 @@ namespace Opc.Ua.Wot
             prefix = string.Empty;
             namespaceIri = string.Empty;
             int colon = name.IndexOf(':', StringComparison.Ordinal);
-            if (colon <= 0 || colon == name.Length - 1 ||
+            if (colon <= 0 ||
+                colon == name.Length - 1 ||
                 name.AsSpan(colon + 1).StartsWith("//".AsSpan(), StringComparison.Ordinal))
             {
                 return false;
@@ -539,10 +540,12 @@ namespace Opc.Ua.Wot
         {
             bool known = WotDocument.TryGetKnownContextPrefix(scope, prefix, out string binding,
                 out bool uncertain, out WotDocument.ContextBindingScope? definitionScope);
-            definedOrUnknown = known || uncertain ||
+            definedOrUnknown = known ||
+                uncertain ||
                 WotDocument.TryGetKnownContextTerm(scope, prefix, out _, out _, out _);
             namespaceIri = string.Empty;
-            return known && TryExpandSemanticIdentity(binding, definitionScope, origin, true, out namespaceIri) &&
+            return known &&
+                TryExpandSemanticIdentity(binding, definitionScope, origin, true, out namespaceIri) &&
                 WotProjection.IsAbsoluteIri(namespaceIri);
         }
 
@@ -554,9 +557,12 @@ namespace Opc.Ua.Wot
             bool hasPrefix = TryExpandVendorPrefix(scope, prefix, source.DocumentHref, out string sourceNamespace,
                 out bool definedOrUnknown);
             bool hasTerm = WotDocument.TryGetKnownContextTerm(scope, member.Name, out _, out bool uncertain, out _);
-            if ((definedOrUnknown && (!hasPrefix || sourceNamespace != namespaceIri)) || uncertain ||
-                (hasTerm && (!TryExpandSemanticIdentity(member.Name, scope, source.DocumentHref, true,
-                    out string expanded) || expanded != namespaceIri + member.Name[(prefix.Length + 1)..])))
+            if ((definedOrUnknown && (!hasPrefix || sourceNamespace != namespaceIri)) ||
+                uncertain ||
+                (hasTerm &&
+                    (!TryExpandSemanticIdentity(member.Name, scope, source.DocumentHref, true,
+                        out string expanded) ||
+                    expanded != namespaceIri + member.Name[(prefix.Length + 1)..])))
             {
                 AddError(diagnostics, WotDiagnosticCode.ProjectionContextConflict,
                     "A vendor annotation would change meaning in the selected affordance's context.", pointer);

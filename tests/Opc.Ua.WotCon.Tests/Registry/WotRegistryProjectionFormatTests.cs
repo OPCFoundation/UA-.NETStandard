@@ -204,7 +204,8 @@ namespace Opc.Ua.WotCon.Tests.Registry
                     [term] = "urn:registry:projection:source",
                     ["forms"] = new JsonArray(new JsonObject
                     {
-                        ["op"] = "subscribeevent", ["href"] = "https://example.test/alarms"
+                        ["op"] = "subscribeevent",
+                        ["href"] = "https://example.test/alarms"
                     })
                 }
             };

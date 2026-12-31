@@ -419,7 +419,7 @@ namespace Opc.Ua.Aot.Tests
                     .ConfigureAwait(false)).Throws<MethodOutputException>() ??
                 throw new InvalidOperationException("The generated proxy accepted an unsigned Enumeration.");
             await Assert.That(exception.StatusCode).IsEqualTo(StatusCodes.BadUnexpectedError);
-            var cause = exception.InnerException as ServiceResultException ??
+            ServiceResultException cause = exception.InnerException as ServiceResultException ??
                 throw new InvalidOperationException("Missing output conversion error.");
             await Assert.That(cause.StatusCode).IsEqualTo(StatusCodes.BadUnexpectedError);
             await Assert.That(cause.Message.Contains("FinishReason", StringComparison.Ordinal)).IsTrue();
@@ -632,7 +632,9 @@ namespace Opc.Ua.Aot.Tests
                 Variant.From(s_modelId),
                 Variant.From(BinaryStructure(48,
                     "0D000000696E7370656374696F6E2D763205000000312E302E30" +
-                    "20000000" + kModelDigest + "070000005348412D32353601000000")),
+                    "20000000" +
+                    kModelDigest +
+                    "070000005348412D32353601000000")),
                 Variant.From(false),
                 Variant.From(s_resultTimestamp),
                 Variant.From(

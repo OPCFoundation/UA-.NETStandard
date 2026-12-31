@@ -282,7 +282,9 @@ namespace Opc.Ua.WotCon.Server.Materialization
         private readonly Func<string, NodeId, bool>? m_containsSourceNode;
         private readonly Func<string, NodeId, bool>? m_containsEventType;
 
-        /// <summary>Resolves actual converted identities without relying on root identifier layout.</summary>
+        /// <summary>
+        /// Resolves actual converted identities without relying on root identifier layout.
+        /// </summary>
         private readonly Func<string, WotAffordanceKind, string, ExpandedNodeId>? m_resolveAffordance;
     }
 }

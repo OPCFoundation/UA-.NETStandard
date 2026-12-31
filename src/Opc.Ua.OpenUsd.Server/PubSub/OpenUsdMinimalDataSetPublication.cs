@@ -62,8 +62,10 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             }
             cancellationToken.ThrowIfCancellationRequested();
             ValidateContext(protocolVersion, messageId);
-            if (!HasPublisherIdentity(PublisherId) || DataSetWriterId is 0 or > 32767 ||
-                frame.PublisherId != PublisherId || frame.DataSetWriterId != DataSetWriterId)
+            if (!HasPublisherIdentity(PublisherId) ||
+                DataSetWriterId is 0 or > 32767 ||
+                frame.PublisherId != PublisherId ||
+                frame.DataSetWriterId != DataSetWriterId)
             {
                 throw new ArgumentException("The frame must match the selected typed publisher and writer.",
                     nameof(frame));
@@ -132,7 +134,8 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             {
                 throw new NotSupportedException("JSON-Minimal CloudEvents require MQTT 5.");
             }
-            if (!IsMqttString(Topic) || Topic.AsSpan().IndexOfAny('+', '#') >= 0 ||
+            if (!IsMqttString(Topic) ||
+                Topic.AsSpan().IndexOfAny('+', '#') >= 0 ||
                 Qos is < MqttQualityOfService.AtMostOnce or > MqttQualityOfService.ExactlyOnce)
             {
                 throw new ArgumentException("The selected form must supply a concrete MQTT topic and valid QoS.");
@@ -141,10 +144,14 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             {
                 throw new ArgumentException("An authored CloudEvents message ID is required.", nameof(messageId));
             }
-            if (!IsMqttString(Source) || !Uri.IsWellFormedUriString(Source, UriKind.RelativeOrAbsolute) ||
-                !IsMqttString(SemanticType) || !IsSemanticType(SemanticType) ||
-                !IsMqttString(DescriptorUrl) || !IsDescriptorUrl(DescriptorUrl) ||
-                !IsMqttString(MessageSchema) || !Uri.IsWellFormedUriString(MessageSchema, UriKind.Absolute) ||
+            if (!IsMqttString(Source) ||
+                !Uri.IsWellFormedUriString(Source, UriKind.RelativeOrAbsolute) ||
+                !IsMqttString(SemanticType) ||
+                !IsSemanticType(SemanticType) ||
+                !IsMqttString(DescriptorUrl) ||
+                !IsDescriptorUrl(DescriptorUrl) ||
+                !IsMqttString(MessageSchema) ||
+                !Uri.IsWellFormedUriString(MessageSchema, UriKind.Absolute) ||
                 (Subject is not null && !IsMqttString(Subject)))
             {
                 throw new ArgumentException("The selected publication has invalid CloudEvents context.");
@@ -154,13 +161,15 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
         private static ArrayOf<DataSetField> PrepareFields(PubSubJsonDataSetMessage frame)
         {
             var names = new HashSet<string>(StringComparer.Ordinal);
-            var fields = frame.Fields.Span;
+            ReadOnlySpan<DataSetField> fields = frame.Fields.Span;
             DataSetField[]? prepared = null;
             for (int i = 0; i < fields.Length; i++)
             {
                 DataSetField field = fields[i];
-                if (field is null || field.Encoding != PubSubFieldEncoding.RawData ||
-                    string.IsNullOrEmpty(field.Name) || !names.Add(field.Name))
+                if (field is null ||
+                    field.Encoding != PubSubFieldEncoding.RawData ||
+                    string.IsNullOrEmpty(field.Name) ||
+                    !names.Add(field.Name))
                 {
                     throw new ArgumentException("JSON-Minimal requires uniquely named RawData fields.", nameof(frame));
                 }
@@ -195,8 +204,10 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
         private static bool IsSemanticType(string value)
         {
             int revision = value.AsSpan().LastIndexOf('.');
-            if (revision < 1 || revision + 2 >= value.Length ||
-                value[revision + 1] != 'v' || value[revision + 2] is < '1' or > '9')
+            if (revision < 1 ||
+                revision + 2 >= value.Length ||
+                value[revision + 1] != 'v' ||
+                value[revision + 2] is < '1' or > '9')
             {
                 return false;
             }

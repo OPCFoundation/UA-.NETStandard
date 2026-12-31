@@ -228,9 +228,13 @@ namespace Vision.VisualInspectionAgent
             VisionInspectionResultSnapshot result = await vision.Result(resultNodeId)
                 .ReadInspectionAsync(cancellationToken).ConfigureAwait(false);
             string expectedUri = $"opcua-inline://visual-inspection-cell/fixtures/{fixture}";
-            if (result.ResultId != resultId || result.PipelineId != cell.Pipeline.PipelineNodeId ||
-                result.SensorId != cell.Snapshot.SensorId || result.Frame is not { } frame ||
-                frame.Timestamp != acquisition || frame.Uri != expectedUri || string.IsNullOrEmpty(frame.AcquisitionId))
+            if (result.ResultId != resultId ||
+                result.PipelineId != cell.Pipeline.PipelineNodeId ||
+                result.SensorId != cell.Snapshot.SensorId ||
+                result.Frame is not { } frame ||
+                frame.Timestamp != acquisition ||
+                frame.Uri != expectedUri ||
+                string.IsNullOrEmpty(frame.AcquisitionId))
             {
                 throw new InvalidOperationException("The retained result does not match the fixture acquisition.");
             }
@@ -242,11 +246,16 @@ namespace Vision.VisualInspectionAgent
                 requestInline: true,
                 cancellationToken).ConfigureAwait(false);
 
-            if (!clip.HasInlineImage || clip.Image.Uri != frame.Uri || clip.Image.Timestamp != frame.Timestamp ||
+            if (!clip.HasInlineImage ||
+                clip.Image.Uri != frame.Uri ||
+                clip.Image.Timestamp != frame.Timestamp ||
                 clip.Image.AcquisitionId != frame.AcquisitionId ||
-                clip.Image.Width != frame.Width || clip.Image.Height != frame.Height ||
-                clip.Image.SizeBytes != frame.SizeBytes || (uint)clip.InlineImage.Length != frame.SizeBytes ||
-                clip.Image.Digest != frame.Digest || frame.DigestAlgorithm != "SHA-256" ||
+                clip.Image.Width != frame.Width ||
+                clip.Image.Height != frame.Height ||
+                clip.Image.SizeBytes != frame.SizeBytes ||
+                (uint)clip.InlineImage.Length != frame.SizeBytes ||
+                clip.Image.Digest != frame.Digest ||
+                frame.DigestAlgorithm != "SHA-256" ||
                 !SHA256.HashData(clip.InlineImage.Span).AsSpan().SequenceEqual(frame.Digest.Span))
             {
                 throw new InvalidOperationException("The returned clip does not match the retained result's frame.");
@@ -282,9 +291,12 @@ namespace Vision.VisualInspectionAgent
             }
             DataValue id = await m_sample.Session.ReadValueAsync(result, cancellationToken).ConfigureAwait(false);
             DataValue value = await m_sample.Session.ReadValueAsync(verdict, cancellationToken).ConfigureAwait(false);
-            if (!StatusCode.IsGood(id.StatusCode) || !StatusCode.IsGood(value.StatusCode) ||
-                !id.WrappedValue.TryGetValue(out string? recordedId) || recordedId != resultId ||
-                !value.WrappedValue.TryGetValue(out int recorded) || recorded != (int)evaluation)
+            if (!StatusCode.IsGood(id.StatusCode) ||
+                !StatusCode.IsGood(value.StatusCode) ||
+                !id.WrappedValue.TryGetValue(out string? recordedId) ||
+                recordedId != resultId ||
+                !value.WrappedValue.TryGetValue(out int recorded) ||
+                recorded != (int)evaluation)
             {
                 throw new InvalidOperationException("The reconciliation record does not match the submitted verdict.");
             }
@@ -755,7 +767,7 @@ namespace Vision.VisualInspectionAgent
         {
             // The cell chooses the fixture from the UA timestamp modulo the fixture count.
             DateTimeUtc now = DateTime.UtcNow;
-            long offset = (now.Value % FixtureCount - fixtureIndex + FixtureCount) % FixtureCount;
+            long offset = ((now.Value % FixtureCount) - fixtureIndex + FixtureCount) % FixtureCount;
             return now.Subtract(TimeSpan.FromTicks(offset));
         }
 

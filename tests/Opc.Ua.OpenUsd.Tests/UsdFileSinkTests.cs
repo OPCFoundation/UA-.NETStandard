@@ -91,7 +91,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             string manifest = Path.Combine(AppContext.BaseDirectory, "usd", "plugInfo.json");
             Assert.That(File.Exists(manifest), Is.True, "The bundled OpenUSD core manifest is required.");
             _ = UsdPluginRegistry.Register(manifest);
-            using UsdStage stage = UsdStage.Open(m_path);
+            using var stage = UsdStage.Open(m_path);
             UsdPrimPropertySnapshot snapshot =
                 stage.GetPrimPropertySnapshot("/Pump", null, UsdPropertyInspectionLimits.Default);
             Assert.That(snapshot.Properties.Single(), Is.TypeOf<UsdAttributePropertySnapshot>());

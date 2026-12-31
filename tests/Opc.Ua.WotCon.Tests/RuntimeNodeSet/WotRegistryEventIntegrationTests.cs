@@ -146,7 +146,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         [Test]
         public async Task RefreshCompletedEventDeliversPopulatedSummaryFieldsThroughNotifierChain()
         {
-            var registryNodeId = ExpandedNodeId.ToNodeId(
+            NodeId registryNodeId = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectIds.WoTRegistry, m_server.CurrentInstance.NamespaceUris);
 
             var services = new ServerTestServices(m_server, m_secureChannelContext);
@@ -160,7 +160,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 .RefreshAsync(new WotRefreshRequest { RequestId = RequestId })
                 .ConfigureAwait(false);
 
-            var refreshCompletedType = ExpandedNodeId.ToNodeId(
+            NodeId refreshCompletedType = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectTypeIds.WoTRefreshCompletedEventType, m_server.CurrentInstance.NamespaceUris);
 
             EventFieldList? evt = await CollectEventAsync(
@@ -190,7 +190,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         [Test]
         public async Task SuccessfulActivationRetainsInternalIdentityWithoutAnAbstractWireEvent()
         {
-            var registryNodeId = ExpandedNodeId.ToNodeId(
+            NodeId registryNodeId = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectIds.WoTRegistry, m_server.CurrentInstance.NamespaceUris);
 
             await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest
@@ -215,9 +215,9 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
             };
             await m_coordinator.RefreshAsync(new WotRefreshRequest()).ConfigureAwait(false);
 
-            var resourceType = ExpandedNodeId.ToNodeId(
+            NodeId resourceType = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectTypeIds.WoTResourceEventType, m_server.CurrentInstance.NamespaceUris);
-            var completedType = ExpandedNodeId.ToNodeId(
+            NodeId completedType = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectTypeIds.WoTRefreshCompletedEventType, m_server.CurrentInstance.NamespaceUris);
             var observedTypes = new List<NodeId>();
             EventFieldList? evt = await CollectEventAsync(
@@ -247,7 +247,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         [Test]
         public async Task ValidationFailureEventDeliversValidationOutcomeThroughNotifierChain()
         {
-            var registryNodeId = ExpandedNodeId.ToNodeId(
+            NodeId registryNodeId = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectIds.WoTRegistry, m_server.CurrentInstance.NamespaceUris);
 
             // The selective converter fails conversion for ids containing 'bad',
@@ -266,7 +266,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
 
             await m_coordinator.RefreshAsync(new WotRefreshRequest()).ConfigureAwait(false);
 
-            var validationFailureType = ExpandedNodeId.ToNodeId(
+            NodeId validationFailureType = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectTypeIds.WoTValidationFailureEventType, m_server.CurrentInstance.NamespaceUris);
 
             EventFieldList? evt = await CollectEventAsync(
@@ -292,7 +292,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         [Test]
         public async Task GenericXRegistryAndWotEventsCoexistOnTheRegistryNotifier()
         {
-            var registryNodeId = ExpandedNodeId.ToNodeId(
+            NodeId registryNodeId = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectIds.WoTRegistry, m_server.CurrentInstance.NamespaceUris);
             var services = new ServerTestServices(m_server, m_secureChannelContext);
             EventFilter filter = XRegistryModel.ResourceCreatedEventTypeRecord.EventFilters.Build(
@@ -313,7 +313,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 Content = ByteString.From(SelectiveConverter.ValidTd("generic-event"))
             }).ConfigureAwait(false);
 
-            var resourceCreatedType = ExpandedNodeId.ToNodeId(
+            NodeId resourceCreatedType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.XRegistry.ObjectTypeIds.ResourceCreatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? evt = await CollectEventAsync(
@@ -335,7 +335,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         [Test]
         public async Task StructuralPlaceholderStillEmitsVersionCreatedEvent()
         {
-            var registryNodeId = ExpandedNodeId.ToNodeId(
+            NodeId registryNodeId = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectIds.WoTRegistry, m_server.CurrentInstance.NamespaceUris);
             var services = new ServerTestServices(m_server, m_secureChannelContext);
             EventFilter filter = XRegistryModel.VersionCreatedEventTypeRecord.EventFilters.Build(
@@ -354,7 +354,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 "v1",
                 WoTDocumentKindEnum.ThingDescription).ConfigureAwait(false);
 
-            var versionCreatedType = ExpandedNodeId.ToNodeId(
+            NodeId versionCreatedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.VersionCreatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? evt = await CollectEventAsync(
@@ -386,7 +386,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 }).ConfigureAwait(false);
             Assert.That(v1.Outcome, Is.EqualTo(WoTOutcomeEnum.Success));
 
-            var registryNodeId = ExpandedNodeId.ToNodeId(
+            NodeId registryNodeId = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectIds.WoTRegistry, m_server.CurrentInstance.NamespaceUris);
             var services = new ServerTestServices(m_server, m_secureChannelContext);
             EventFilter versionFilter = XRegistryModel.VersionCreatedEventTypeRecord.EventFilters.Build(
@@ -404,7 +404,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 "placeholder-default",
                 "v2",
                 WoTDocumentKindEnum.ThingDescription).ConfigureAwait(false);
-            var versionCreatedType = ExpandedNodeId.ToNodeId(
+            NodeId versionCreatedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.VersionCreatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? v2Created = await CollectEventAsync(
@@ -439,7 +439,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 "v2",
                 before.MetaEpoch).ConfigureAwait(false);
 
-            var resourceUpdatedType = ExpandedNodeId.ToNodeId(
+            NodeId resourceUpdatedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.ResourceUpdatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? evt = await CollectEventAsync(
@@ -470,7 +470,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
         [Test]
         public async Task ResourceMetadataChangesIncludeNameAndDescription()
         {
-            var registryNodeId = ExpandedNodeId.ToNodeId(
+            NodeId registryNodeId = ExpandedNodeId.ToNodeId(
                 WotConModel.ObjectIds.WoTRegistry,
                 m_server.CurrentInstance.NamespaceUris);
             var services = new ServerTestServices(m_server, m_secureChannelContext);
@@ -493,7 +493,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 Name = "Old name",
                 Description = "Old description"
             }).ConfigureAwait(false);
-            var versionCreatedType = ExpandedNodeId.ToNodeId(
+            NodeId versionCreatedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.VersionCreatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? created = await CollectEventAsync(
@@ -528,7 +528,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                     Description = "New description"
                 }).ConfigureAwait(false);
 
-            var resourceUpdatedType = ExpandedNodeId.ToNodeId(
+            NodeId resourceUpdatedType = ExpandedNodeId.ToNodeId(
                 XRegistryModel.ObjectTypeIds.ResourceUpdatedEventType,
                 m_server.CurrentInstance.NamespaceUris);
             EventFieldList? evt = await CollectEventAsync(

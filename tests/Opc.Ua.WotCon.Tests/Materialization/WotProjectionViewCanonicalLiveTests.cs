@@ -550,7 +550,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 leftWrapper, Ua.ReferenceTypeIds.Organizes).ConfigureAwait(false);
             Assert.That(members.ToArray()!.Select(harness.Target),
                 Is.EquivalentTo(new[] { Ua.VariableIds.Server_ServerStatus_StartTime }));
-            var hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
+            NodeId hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
             ArrayOf<ReferenceDescription> correlation = await harness.BrowseAsync(
                 child, hasProjection, BrowseDirection.Inverse).ConfigureAwait(false);
             Assert.That(correlation.ToArray()!.Select(harness.Target),
@@ -602,7 +602,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             DataValue sourceAfter = await harness.Session.ReadValueAsync(reading).ConfigureAwait(false);
             Assert.That(sourceAfter.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(sourceAfter.WrappedValue, Is.EqualTo(sourceBefore.WrappedValue));
-            var hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
+            NodeId hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
             ArrayOf<ReferenceDescription> correlation = await harness.BrowseAsync(
                 harness.ResourceNodeId("child"), hasProjection).ConfigureAwait(false);
             Assert.That(correlation.ToArray()!.Select(harness.Target), Is.EquivalentTo(new[] { child }));

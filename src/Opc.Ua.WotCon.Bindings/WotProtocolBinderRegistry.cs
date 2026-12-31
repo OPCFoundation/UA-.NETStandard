@@ -120,7 +120,8 @@ namespace Opc.Ua.WotCon.Bindings
             }
             if (request.Forms.IsEmpty)
             {
-                return request.ProjectedAffordances.IsEmpty && !request.IsDeclarationContext &&
+                return request.ProjectedAffordances.IsEmpty &&
+                    !request.IsDeclarationContext &&
                     request.RevisionDiagnostic is null ? WotBindingPlan.Empty :
                     new WotBindingPlan(request.ResourceXid, [], [], [],
                         request.RevisionDiagnostic is { } warning ? [warning] : [])

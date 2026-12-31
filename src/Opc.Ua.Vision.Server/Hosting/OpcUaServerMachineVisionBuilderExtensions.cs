@@ -119,7 +119,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 m_options = options;
                 m_services = services;
-                var rootId = ExpandedNodeId.ToNodeId(
+                NodeId rootId = ExpandedNodeId.ToNodeId(
                     Opc.Ua.Vision.Perception.ObjectIds.Vision, manager.SystemContext.NamespaceUris);
                 m_root = manager.FindPredefinedNode<VisionRootState>(rootId) ??
                     throw ServiceResultException.Create(

@@ -87,15 +87,18 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                         StatusCodes.BadNoData, "The live Percent deadband metadata does not have Good quality.");
                 }
             }
-            if (!response.Results[0].WrappedValue.TryGetValue(out NodeId dataType) || dataType.IsNull ||
+            if (!response.Results[0].WrappedValue.TryGetValue(out NodeId dataType) ||
+                dataType.IsNull ||
                 !await m_session.NodeCache.IsTypeOfAsync(
                     dataType, Types.DataTypeIds.Number, cancellationToken).ConfigureAwait(false) ||
                 !response.Results[1].WrappedValue.TryGetValue(out NodeId rangeType) ||
                 rangeType != Ua.DataTypeIds.Range ||
                 !response.Results[2].WrappedValue.TryGetStructure<Range>(state.CreateContext(), out Range? range) ||
                 range is null ||
-                double.IsNaN(range.Low) || double.IsInfinity(range.Low) ||
-                double.IsNaN(range.High) || double.IsInfinity(range.High) ||
+                double.IsNaN(range.Low) ||
+                double.IsInfinity(range.Low) ||
+                double.IsNaN(range.High) ||
+                double.IsInfinity(range.High) ||
                 range.Low > range.High)
             {
                 throw new ServiceResultException(
@@ -140,9 +143,12 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                 {
                     continue;
                 }
-                NodeId candidate = ExpandedNodeId.ToNodeId(reference.NodeId, state.NamespaceUris);
-                if (!reference.IsForward || reference.NodeClass != nodeClass || reference.NodeId.ServerIndex != 0 ||
-                    candidate.IsNull || !found.IsNull)
+                var candidate = ExpandedNodeId.ToNodeId(reference.NodeId, state.NamespaceUris);
+                if (!reference.IsForward ||
+                    reference.NodeClass != nodeClass ||
+                    reference.NodeId.ServerIndex != 0 ||
+                    candidate.IsNull ||
+                    !found.IsNull)
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadDeadbandFilterInvalid, "Percent deadband metadata must be unique and local.");

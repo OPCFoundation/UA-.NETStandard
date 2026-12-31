@@ -11,10 +11,10 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.OpenUsd.Client;
-using Microsoft.Extensions.Options;
 using Opc.Ua.OpenUsd.Server;
 
 namespace Opc.Ua.OpenUsd.Tests.Generator
@@ -241,7 +241,8 @@ namespace Opc.Ua.OpenUsd.Tests.Generator
 
         private static ServedAsset LoadEmbeddedAsset(string name, OpenUsdAssetKindEnum kind)
         {
-            using Stream layer = typeof(global::Generators.GeneratorNodeManager).Assembly.GetManifestResourceStream(name)
+            using Stream layer = typeof(global::Generators.GeneratorNodeManager)
+                .Assembly.GetManifestResourceStream(name)
                 ?? throw new AssertionException($"The Generator sample does not embed '{name}'.");
             using var bytes = new MemoryStream();
             layer.CopyTo(bytes);

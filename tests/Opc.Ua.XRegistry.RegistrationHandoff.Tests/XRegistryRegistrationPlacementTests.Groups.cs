@@ -26,7 +26,8 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
         {
             XRegistryProxyBinding proxy = ExpectedBinding("opc.tcp://remote:4840");
             XRegistryGroupBinding pump = ExpectedGroup();
-            var other = new XRegistryGroupBinding(XRegistryEntityKey.CreateGroup(GroupCollectionKey, "Valve"), "group;b");
+            var other =
+                new XRegistryGroupBinding(XRegistryEntityKey.CreateGroup(GroupCollectionKey, "Valve"), "group;b");
 
             ByteString encoded = XRegistryProxyBindingCodec.Encode(s_registry, [pump, other], [proxy]);
             ArrayOf<XRegistryGroupBinding> groups = XRegistryProxyBindingCodec.DecodeGroups(s_registry, encoded);
@@ -337,7 +338,8 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
 
         private static XRegistryGroupBinding ExpectedGroup()
         {
-            return new XRegistryGroupBinding(XRegistryEntityKey.CreateGroup(GroupCollectionKey, "Pump"), kGroupAuthority);
+            return new XRegistryGroupBinding(
+                XRegistryEntityKey.CreateGroup(GroupCollectionKey, "Pump"), kGroupAuthority);
         }
 
         private static string? FindIdentifier(
@@ -443,7 +445,8 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             }
         }
 
-        private static XRegistryCollectionKey GroupCollectionKey => XRegistryCollectionKey.ForGroups(s_registry, "devices");
+        private static XRegistryCollectionKey GroupCollectionKey =>
+            XRegistryCollectionKey.ForGroups(s_registry, "devices");
 
         private const string kGroupAuthority = "group:local:Pump";
     }

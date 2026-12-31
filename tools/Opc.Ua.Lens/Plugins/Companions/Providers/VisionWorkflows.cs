@@ -90,7 +90,8 @@ namespace UaLens.Plugins.Companions.Providers
                     case "run-continuous-window":
                         return await RunWindowAsync(context, client, task, values, token).ConfigureAwait(false);
                     case "submit-inspection":
-                        NodeId reconciliation = await client.Feedback(task.Binding.Component).SubmitInspectionResultAsync(
+                        NodeId reconciliation =
+                            await client.Feedback(task.Binding.Component).SubmitInspectionResultAsync(
                             VisionWorkflowAccess.Text(values[0].Value),
                             VisionWorkflowAccess.EnumValue<VisionResultEvaluationEnum>(values[1].Value),
                             VisionWorkflowValues.Structures<VisionCharacteristicDataType>(context, values[2].Value),

@@ -91,7 +91,8 @@ namespace Vision.VisualInspectionCell
             string path = Path.Combine(m_analysis.FixtureDirectory, fixture);
             var png = ByteString.From(File.ReadAllBytes(path));
             if (retainedFrame is not null &&
-                ((uint)png.Length != retainedFrame.SizeBytes || retainedFrame.DigestAlgorithm != "SHA-256" ||
+                ((uint)png.Length != retainedFrame.SizeBytes ||
+                    retainedFrame.DigestAlgorithm != "SHA-256" ||
                     !retainedFrame.Digest.Span.SequenceEqual(SHA256.HashData(png.Span))))
             {
                 return ValueTask.FromResult(new VisionClipResult(

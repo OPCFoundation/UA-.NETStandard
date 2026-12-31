@@ -1592,7 +1592,8 @@ namespace Opc.Ua.Wot
 
         private static bool RejectInvalidOrdinaryDocument(WotDocument document, List<WotDiagnostic> diagnostics)
         {
-            if (WotProjection.IsProjection(document) || WotProjection.HasRetiredControls(document) ||
+            if (WotProjection.IsProjection(document) ||
+                WotProjection.HasRetiredControls(document) ||
                 (document.RootElement.ValueKind == JsonValueKind.Object &&
                     document.RootElement.TryGetProperty("wot:projects", out _)))
             {

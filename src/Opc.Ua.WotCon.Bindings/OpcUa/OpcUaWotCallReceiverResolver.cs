@@ -120,7 +120,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                         throw new ServiceResultException(
                             StatusCodes.BadNodeIdInvalid, "A browse-path target must be complete and local.");
                     }
-                    var target = ExpandedNodeId.ToNodeId(candidate.TargetId, namespaceUris);
+                    NodeId target = ExpandedNodeId.ToNodeId(candidate.TargetId, namespaceUris);
                     if (target.IsNull || (!method.IsNull && method != target))
                     {
                         throw new ServiceResultException(

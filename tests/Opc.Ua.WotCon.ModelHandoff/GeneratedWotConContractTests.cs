@@ -29,9 +29,9 @@ namespace Opc.Ua.WotCon.ModelHandoff
         [Test]
         public void CurrentAllocationMatchesTheNodeSetAndReservedIdentifiers()
         {
-            XElement model = XElement.Load(Input("Opc.Ua.WotCon.NodeSet2.xml"));
+            var model = XElement.Load(Input("Opc.Ua.WotCon.NodeSet2.xml"));
             var allocation = ReadAllocation("Opc.Ua.WotCon.NodeSet2.csv").ToDictionary(row => row.Id);
-            Dictionary<uint, string> declarations = model.Elements().Where(e => e.Attribute("NodeId") != null)
+            var declarations = model.Elements().Where(e => e.Attribute("NodeId") != null)
                 .ToDictionary(e => ModelId(Attr(e, "NodeId")), e => e.Name.LocalName[2..]);
 
             Assert.That(model.Element(s_nodes + "NamespaceUris")!.Elements().Select(e => e.Value),
@@ -272,7 +272,8 @@ namespace Opc.Ua.WotCon.ModelHandoff
             string json = """{"BindingUri":"urn:fixture:binding",""" +
                 (hasTitle ? """
                 "Title":{"Locale":"en-US","Text":"binding"},
-                """ : string.Empty) + tail;
+                """ : string.Empty) +
+                tail;
             CheckWire(value, 196, 221, json, writer =>
             {
                 WriteString(writer, "urn:fixture:binding");
@@ -349,7 +350,7 @@ namespace Opc.Ua.WotCon.ModelHandoff
         private static (SystemContext Context, ushort WotIndex, ushort CloudIndex, Dictionary<NodeId, NodeState> Nodes)
             LoadGeneratedModel()
         {
-            var factory = EncodeableFactory.Create();
+            IEncodeableFactory factory = EncodeableFactory.Create();
             factory.Builder.AddOpcUaWotCon().Commit();
             var context = new SystemContext(new ProbeTelemetry())
             {
@@ -393,7 +394,7 @@ namespace Opc.Ua.WotCon.ModelHandoff
 
         private static NodeId RemapId(string id, ushort wot, ushort cloud)
         {
-            NodeId parsed = NodeId.Parse(id);
+            var parsed = NodeId.Parse(id);
             return parsed.NamespaceIndex switch
             {
                 1 => parsed.WithNamespaceIndex(cloud),
@@ -417,7 +418,7 @@ namespace Opc.Ua.WotCon.ModelHandoff
             T value, uint dataType, uint binaryId, string json, Action<BinaryWriter> write,
             Action<T> check) where T : IEncodeable, new()
         {
-            var factory = EncodeableFactory.Create();
+            IEncodeableFactory factory = EncodeableFactory.Create();
             factory.Builder.AddOpcUaWotCon().Commit();
             var context = new ServiceMessageContext(new ProbeTelemetry(), factory);
             context.NamespaceUris.Append("urn:fixture:one");
@@ -482,7 +483,7 @@ namespace Opc.Ua.WotCon.ModelHandoff
 
         private static void CheckBindingXml(WoTBindingCapabilityDataType value)
         {
-            XElement expected = XElement.Parse("""
+            var expected = XElement.Parse("""
                 <WoTBindingCapabilityDataType xmlns="http://opcfoundation.org/UA/WoT-Con/"
                     xmlns:ua="http://opcfoundation.org/UA/2008/02/Types.xsd">
                   <BindingUri>urn:fixture:binding</BindingUri>
@@ -501,7 +502,7 @@ namespace Opc.Ua.WotCon.ModelHandoff
                 value.Encode(encoder);
                 encoder.Close();
             }
-            XElement actual = XElement.Parse(buffer.ToString());
+            var actual = XElement.Parse(buffer.ToString());
             Assert.That(ElementsAndLeaves(actual), Is.EqualTo(ElementsAndLeaves(expected)));
 
             using XmlReader reader = expected.CreateReader();

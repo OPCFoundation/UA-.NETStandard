@@ -28,8 +28,10 @@ namespace Robotics
         /// <summary>
         /// Adds the sample's Registry and hosted stage.
         /// </summary>
-        public static IOpcUaServerBuilder AddRobotOpenUsd(this IOpcUaServerBuilder builder) =>
-            Stage.Register(builder);
+        public static IOpcUaServerBuilder AddRobotOpenUsd(this IOpcUaServerBuilder builder)
+        {
+            return Stage.Register(builder);
+        }
     }
 
     /// <summary>

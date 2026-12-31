@@ -2583,8 +2583,9 @@ namespace Opc.Ua.XRegistry.Tests
                     var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                     policy.Setup(p => p.AuthorizeAsync(It.IsAny<ISystemContext>(),
-                        It.Is<ServerAuthorizationRequest>(r => r.Decision == ServerAuthorizationDecision.XRegistryWrite
-                            && r.ApplicationId == labelsId), It.IsAny<CancellationToken>()))
+                        It.Is<ServerAuthorizationRequest>(r =>
+                            r.Decision == ServerAuthorizationDecision.XRegistryWrite &&
+                            r.ApplicationId == labelsId), It.IsAny<CancellationToken>()))
                         .Returns(async (ISystemContext context, ServerAuthorizationRequest request,
                             CancellationToken cancellationToken) =>
                         {
@@ -3433,6 +3434,7 @@ namespace Opc.Ua.XRegistry.Tests
                 XRegistryObjectTypeIds.VersionUpdatedEventType,
                 XRegistryObjectTypeIds.ResourceUpdatedEventType
             ];
+
             private readonly Dictionary<NodeId, ArrayOf<Variant>> m_fields = [];
             private readonly HashSet<string> m_transactions = new(StringComparer.OrdinalIgnoreCase);
             private ArrayOf<SubscriptionAcknowledgement> m_acknowledgements;
@@ -3441,6 +3443,5 @@ namespace Opc.Ua.XRegistry.Tests
             private uint m_subscription;
             private int m_sequence;
         }
-
     }
 }

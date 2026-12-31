@@ -59,7 +59,8 @@ namespace Opc.Ua.Wot
             foreach (UANode node in SelectRootNodes(source))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (node is UAType type && ToPortableNodeId(type.NodeId, source.NamespaceUris) is { } id &&
+                if (node is UAType type &&
+                    ToPortableNodeId(type.NodeId, source.NamespaceUris) is { } id &&
                     !roots.TryAdd(id, type))
                 {
                     diagnostics.Add(new WotDiagnostic(WotDiagnosticSeverity.Error, WotDiagnosticCode.ValidationError,

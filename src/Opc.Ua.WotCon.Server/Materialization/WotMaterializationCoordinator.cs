@@ -279,7 +279,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
             declarationContext.AddAvailableNativePartitions(
                 contentCache, m_converterOptions, cancellationToken);
 
-            uint newGeneration = m_preparing?.RecoveryGeneration ?? m_generation + 1;
+            uint newGeneration = m_preparing?.RecoveryGeneration ?? (m_generation + 1);
             ImmutableArray<WoTResourceLoadResultDataType>.Builder results =
                 ImmutableArray.CreateBuilder<WoTResourceLoadResultDataType>();
             var projections = new List<WotResourceProjection>();

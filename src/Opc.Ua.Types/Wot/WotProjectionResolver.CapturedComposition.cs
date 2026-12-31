@@ -38,36 +38,45 @@ namespace Opc.Ua.Wot
             cancellationToken.ThrowIfCancellationRequested();
             var diagnostics = new List<WotDiagnostic>();
             JsonElement root = document.RootElement;
-            if (!WotProjection.IsProjection(document) || !HasOnlyCapturedMembers(root, s_capturedPlanTerms) ||
-                !HasCapturedContext(root) || !HasCapturedSecurity(root) || !HasCapturedPlanType(root))
+            if (!WotProjection.IsProjection(document) ||
+                !HasOnlyCapturedMembers(root, s_capturedPlanTerms) ||
+                !HasCapturedContext(root) ||
+                !HasCapturedSecurity(root) ||
+                !HasCapturedPlanType(root))
             {
                 return Fail(WotDiagnosticCode.UnsupportedSchema, "Captured composition requires a canonical TD plan.");
             }
-            WotProjection? projection = WotProjection.Parse(document, diagnostics);
+            var projection = WotProjection.Parse(document, diagnostics);
             if (projection is null || HasErrors(diagnostics))
             {
                 return new WotConversionResult<WotDocument>(null, diagnostics);
             }
-            if (projection.ResultKind != WotDocumentKind.ThingDescription || projection.References.Count != 0 ||
+            if (projection.ResultKind != WotDocumentKind.ThingDescription ||
+                projection.References.Count != 0 ||
                 projection.LocalAffordances.Count != 1 ||
                 projection.LocalAffordances[0].AffordanceKind != WotAffordanceKind.Property ||
                 !HasCapturedString(root, "base", out string hostBase) ||
                 !Uri.TryCreate(hostBase, UriKind.Absolute, out Uri? host) ||
-                host.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(host.UserInfo) ||
+                host.Scheme is not ("http" or "https") ||
+                !string.IsNullOrEmpty(host.UserInfo) ||
                 !root.TryGetProperty("wot:projects", out JsonElement manifest) ||
-                manifest.ValueKind != JsonValueKind.Array || manifest.GetArrayLength() != projection.Sources.Count)
+                manifest.ValueKind != JsonValueKind.Array ||
+                manifest.GetArrayLength() != projection.Sources.Count)
             {
                 return Fail(WotDiagnosticCode.UnsupportedSchema,
                     "Captured composition requires one read-only object and a declared HTTP(S) host base.");
             }
             WotProjectionLocalAffordance owner = projection.LocalAffordances[0];
             JsonElement schema = owner.Definition;
-            if (!HasOnlyCapturedMembers(schema, s_capturedObjectTerms) || !HasCapturedValue(schema, "type", "object") ||
+            if (!HasOnlyCapturedMembers(schema, s_capturedObjectTerms) ||
+                !HasCapturedValue(schema, "type", "object") ||
                 !schema.TryGetProperty("readOnly", out JsonElement readOnly) ||
                 readOnly.ValueKind != JsonValueKind.True ||
                 !schema.TryGetProperty("properties", out JsonElement fields) ||
-                !HasOnlyCapturedMembers(fields) || !schema.TryGetProperty("forms", out JsonElement forms) ||
-                forms.ValueKind != JsonValueKind.Array || forms.GetArrayLength() != 1 ||
+                !HasOnlyCapturedMembers(fields) ||
+                !schema.TryGetProperty("forms", out JsonElement forms) ||
+                forms.ValueKind != JsonValueKind.Array ||
+                forms.GetArrayLength() != 1 ||
                 !HasOnlyCapturedMembers(forms[0], s_capturedFormTerms) ||
                 !HasCapturedString(forms[0], "href", out string formPath) ||
                 !formPath.All(value =>
@@ -89,9 +98,11 @@ namespace Opc.Ua.Wot
             long remainingBytes = m_options.MaxResolverTotalBytes;
             foreach (WotCapturedProjectionSource capture in captures)
             {
-                if (capture is null || !WotProjection.IsAbsoluteIri(capture.Location) ||
+                if (capture is null ||
+                    !WotProjection.IsAbsoluteIri(capture.Location) ||
                     capture.Location.Contains('#', StringComparison.Ordinal) ||
-                    capture.Captured.ThingId is not string identity || !identities.Add(identity) ||
+                    capture.Captured.ThingId is not string identity ||
+                    !identities.Add(identity) ||
                     !byUri.TryAdd(capture.Location, capture))
                 {
                     return Fail(WotDiagnosticCode.ProjectionSourceUnresolved,
@@ -115,7 +126,8 @@ namespace Opc.Ua.Wot
                 WotProjectionManifestSource source = projection.Sources[index];
                 JsonElement entry = manifest[index];
                 if (!HasOnlyCapturedMembers(entry, s_capturedManifestTerms) ||
-                    source.MediaType != "application/td+json" || source.SourceDigest is not string digest ||
+                    source.MediaType != "application/td+json" ||
+                    source.SourceDigest is not string digest ||
                     !manifestLocations.Add(source.Href) ||
                     !byUri.TryGetValue(source.Href, out WotCapturedProjectionSource? capture))
                 {
@@ -137,8 +149,10 @@ namespace Opc.Ua.Wot
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 JsonElement binding = field.Value;
-                string destination = "/properties/" + EscapePointer(owner.Name) +
-                    "/properties/" + EscapePointer(field.Name);
+                string destination = "/properties/" +
+                    EscapePointer(owner.Name) +
+                    "/properties/" +
+                    EscapePointer(field.Name);
                 if (!HasOnlyCapturedMembers(binding, s_capturedBindingTerms))
                 {
                     return Fail(WotDiagnosticCode.UnsupportedSchema,
@@ -189,7 +203,9 @@ namespace Opc.Ua.Wot
             {
                 links.Add(new JsonObject
                 {
-                    ["rel"] = "wot:resolvedSource", ["href"] = location, ["wot:sourceDigest"] = digest
+                    ["rel"] = "wot:resolvedSource",
+                    ["href"] = location,
+                    ["wot:sourceDigest"] = digest
                 });
             }
             view["links"] = links;
@@ -334,7 +350,8 @@ namespace Opc.Ua.Wot
         {
             return root.TryGetProperty("@context", out JsonElement context) &&
                 ((context.ValueKind == JsonValueKind.String && context.GetString() == WotVocabulary.CommonContext) ||
-                    (context.ValueKind == JsonValueKind.Array && context.GetArrayLength() == 2 &&
+                    (context.ValueKind == JsonValueKind.Array &&
+                        context.GetArrayLength() == 2 &&
                         context[0].ValueKind == JsonValueKind.String &&
                         context[0].GetString() == WotVocabulary.WotContext &&
                         HasOnlyCapturedMembers(context[1], s_capturedContextTerms) &&
@@ -347,9 +364,11 @@ namespace Opc.Ua.Wot
         {
             return HasCapturedString(root, "security", out string name) &&
                 root.TryGetProperty("securityDefinitions", out JsonElement definitions) &&
-                HasOnlyCapturedMembers(definitions) && definitions.EnumerateObject().Count() == 1 &&
+                HasOnlyCapturedMembers(definitions) &&
+                definitions.EnumerateObject().Count() == 1 &&
                 definitions.TryGetProperty(name, out JsonElement scheme) &&
-                HasOnlyCapturedMembers(scheme, s_capturedSchemeTerms) && HasCapturedValue(scheme, "scheme", "nosec");
+                HasOnlyCapturedMembers(scheme, s_capturedSchemeTerms) &&
+                HasCapturedValue(scheme, "scheme", "nosec");
         }
 
         private static bool HasOnlyCapturedMembers(JsonElement value, string[]? allowed = null)
@@ -372,7 +391,8 @@ namespace Opc.Ua.Wot
         private static bool HasCapturedString(JsonElement owner, string term, out string text)
         {
             text = string.Empty;
-            if (owner.TryGetProperty(term, out JsonElement value) && value.ValueKind == JsonValueKind.String &&
+            if (owner.TryGetProperty(term, out JsonElement value) &&
+                value.ValueKind == JsonValueKind.String &&
                 value.GetString() is { Length: > 0 } candidate)
             {
                 text = candidate;
@@ -419,8 +439,10 @@ namespace Opc.Ua.Wot
             var names = new HashSet<string>(StringComparer.Ordinal);
             foreach (JsonElement element in required.EnumerateArray())
             {
-                if (element.ValueKind != JsonValueKind.String || element.GetString() is not string name ||
-                    !names.Add(name) || !fields.TryGetProperty(name, out _))
+                if (element.ValueKind != JsonValueKind.String ||
+                    element.GetString() is not string name ||
+                    !names.Add(name) ||
+                    !fields.TryGetProperty(name, out _))
                 {
                     return false;
                 }
@@ -463,20 +485,27 @@ namespace Opc.Ua.Wot
         private static readonly string[] s_capturedPlanTerms =
             ["@context", "@type", "id", "title", "description", "base", "security", "securityDefinitions", "properties",
                 "wot:projects", "wot:scenario"];
+
         private static readonly string[] s_capturedManifestTerms =
             ["wot:sourceName", "href", "type", "wot:sourceDigest", "wot:compatibilityLine", "wot:minVersion"];
+
         private static readonly string[] s_capturedImageTerms =
             ["@context", "@type", "id", "title", "description", "base", "version", "properties",
                 "security", "securityDefinitions", "links"];
+
         private static readonly string[] s_capturedNestedTerms =
             ["@context", "@type", "id", "title", "description", "base", "version", "properties",
                 "security", "securityDefinitions", "wot:projects", "wot:scenario"];
+
         private static readonly string[] s_capturedObjectTerms =
             ["type", "readOnly", "properties", "required", "forms", "wot:sourceName", "title", "description"];
+
         private static readonly string[] s_capturedBindingTerms =
             ["type", "const", "wot:sourceName", "wot:sourceProperty", "title", "description"];
+
         private static readonly string[] s_capturedScalarTerms =
             ["type", "const", "readOnly", "title", "description", "wot:resolvedFrom"];
+
         private static readonly string[] s_capturedFormTerms = ["href", "op", "contentType"];
         private static readonly string[] s_capturedContextTerms = ["wot", "uav"];
         private static readonly string[] s_capturedSchemeTerms = ["scheme"];

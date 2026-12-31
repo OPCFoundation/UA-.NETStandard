@@ -564,7 +564,7 @@ namespace Opc.Ua.Client.Subscriptions
         [TestCase(2)]
         public async Task SubscriptionStateStreamOfTheCurrentFormatCarriesTheVersionAsync(int version)
         {
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(m_telemetry);
+            var messageContext = ServiceMessageContext.Create(m_telemetry);
             var items = new Mock<IMonitoredItemCollection>();
 
             var session = new FakeSubscriptionManagerContext
@@ -628,7 +628,7 @@ namespace Opc.Ua.Client.Subscriptions
                     .ConfigureAwait(false);
 
                 Assert.That(restored, Has.Count.EqualTo(1));
-                TimeSpan expected = TimeSpan.FromTicks(version == 1 ? 230_000 : 5_000);
+                var expected = TimeSpan.FromTicks(version == 1 ? 230_000 : 5_000);
                 items.Verify(collection => collection.TryAdd(
                     "sensor",
                     It.Is<IOptionsMonitor<MonitoredItems.MonitoredItemOptions>>(

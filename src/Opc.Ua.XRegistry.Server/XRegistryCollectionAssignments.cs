@@ -56,7 +56,8 @@ namespace Opc.Ua.XRegistry.Server
             var occupied = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (XRegistrySourceAssignment assignment in assignments)
             {
-                if (assignment is null || m_assignments.ContainsKey(assignment.AuthorityKey) ||
+                if (assignment is null ||
+                    m_assignments.ContainsKey(assignment.AuthorityKey) ||
                     !occupied.Add(assignment.Identifier))
                 {
                     throw new ArgumentException("Recovered authority keys and identifiers must be unique.",

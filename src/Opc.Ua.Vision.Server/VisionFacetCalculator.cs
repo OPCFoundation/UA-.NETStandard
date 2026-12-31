@@ -62,7 +62,7 @@ namespace Opc.Ua.Vision.Server
                     baselineQualified = false;
                 }
             }
-            var profiles = baselineQualified && sensorIds.Count > 0
+            List<string> profiles = baselineQualified && sensorIds.Count > 0
                 ? new List<string>(s_baseline.ToArray() ?? [])
                 : [];
             foreach (PipelineRegistration pipeline in registry.Pipelines.Values)
@@ -196,9 +196,11 @@ namespace Opc.Ua.Vision.Server
             return false;
         }
 
-        private static bool IsServing(MediaEndpointState endpoint) =>
-            endpoint.State?.Value is VisionEndpointStateEnum.Ready or VisionEndpointStateEnum.Active
+        private static bool IsServing(MediaEndpointState endpoint)
+        {
+            return endpoint.State?.Value is VisionEndpointStateEnum.Ready or VisionEndpointStateEnum.Active
                 or VisionEndpointStateEnum.Degraded;
+        }
 
         private static readonly ArrayOf<string> s_baseline =
         [

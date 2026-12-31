@@ -332,19 +332,29 @@ namespace Opc.Ua.XRegistry.Server
     /// </summary>
     public interface IXRegistryProjectionResourceMeta
     {
-        /// <summary>Gets the logical Resource Meta epoch.</summary>
+        /// <summary>
+        /// Gets the logical Resource Meta epoch.
+        /// </summary>
         long MetaEpoch { get; }
 
-        /// <summary>Gets the logical Resource Meta labels.</summary>
+        /// <summary>
+        /// Gets the logical Resource Meta labels.
+        /// </summary>
         ImmutableSortedDictionary<string, string> MetaLabels { get; }
 
-        /// <summary>Gets the logical Resource Meta creation time.</summary>
+        /// <summary>
+        /// Gets the logical Resource Meta creation time.
+        /// </summary>
         DateTime MetaCreatedAt { get; }
 
-        /// <summary>Gets the logical Resource Meta modification time.</summary>
+        /// <summary>
+        /// Gets the logical Resource Meta modification time.
+        /// </summary>
         DateTime MetaModifiedAt { get; }
 
-        /// <summary>Gets whether this Version is the committed default Version.</summary>
+        /// <summary>
+        /// Gets whether this Version is the committed default Version.
+        /// </summary>
         bool IsDefaultVersion { get; }
     }
 
@@ -375,10 +385,14 @@ namespace Opc.Ua.XRegistry.Server
         bool Deprecated,
         ImmutableArray<XRegistryProjectionEventResource> Resources)
     {
-        /// <summary>Gets the materialized group node used as the event source.</summary>
+        /// <summary>
+        /// Gets the materialized group node used as the event source.
+        /// </summary>
         public NodeId SourceNodeId { get; init; }
 
-        /// <summary>Gets the source name retained for deleted events.</summary>
+        /// <summary>
+        /// Gets the source name retained for deleted events.
+        /// </summary>
         public string? SourceName { get; init; }
 
         /// <summary>
@@ -402,10 +416,14 @@ namespace Opc.Ua.XRegistry.Server
         string? DefaultVersionId,
         ImmutableArray<XRegistryProjectionEventVersion> Versions)
     {
-        /// <summary>Gets the default Version file used as the Resource event source.</summary>
+        /// <summary>
+        /// Gets the default Version file used as the Resource event source.
+        /// </summary>
         public NodeId SourceNodeId { get; init; }
 
-        /// <summary>Gets the source name retained for deleted events.</summary>
+        /// <summary>
+        /// Gets the source name retained for deleted events.
+        /// </summary>
         public string? SourceName { get; init; }
 
         /// <summary>
@@ -418,10 +436,14 @@ namespace Opc.Ua.XRegistry.Server
         /// </summary>
         public string? Description { get; init; }
 
-        /// <summary>Gets the Resource Meta creation time.</summary>
+        /// <summary>
+        /// Gets the Resource Meta creation time.
+        /// </summary>
         public DateTime MetaCreatedAt { get; init; }
 
-        /// <summary>Gets the Resource Meta modification time.</summary>
+        /// <summary>
+        /// Gets the Resource Meta modification time.
+        /// </summary>
         public DateTime MetaModifiedAt { get; init; }
 
         /// <summary>
@@ -440,20 +462,30 @@ namespace Opc.Ua.XRegistry.Server
         uint Epoch,
         ImmutableSortedDictionary<string, string> Attributes)
     {
-        /// <summary>Gets the materialized Version file used as the event source.</summary>
+        /// <summary>
+        /// Gets the materialized Version file used as the event source.
+        /// </summary>
         public NodeId SourceNodeId { get; init; }
 
-        /// <summary>Gets the source name retained for deleted events.</summary>
+        /// <summary>
+        /// Gets the source name retained for deleted events.
+        /// </summary>
         public string? SourceName { get; init; }
 
-        /// <summary>Gets the Version labels.</summary>
+        /// <summary>
+        /// Gets the Version labels.
+        /// </summary>
         public ImmutableSortedDictionary<string, string> Labels { get; init; } =
             ImmutableSortedDictionary<string, string>.Empty;
 
-        /// <summary>Gets the Version creation time.</summary>
+        /// <summary>
+        /// Gets the Version creation time.
+        /// </summary>
         public DateTime CreatedAt { get; init; }
 
-        /// <summary>Gets the Version modification time.</summary>
+        /// <summary>
+        /// Gets the Version modification time.
+        /// </summary>
         public DateTime ModifiedAt { get; init; }
     }
 
@@ -642,14 +674,18 @@ namespace Opc.Ua.XRegistry.Server
     /// </summary>
     public interface IXRegistryVersionedProjectionStrategy : IXRegistryProjectionStrategy
     {
-        /// <summary>Creates an explicit or server-assigned Version.</summary>
+        /// <summary>
+        /// Creates an explicit or server-assigned Version.
+        /// </summary>
         ValueTask<IXRegistryProjectionResource?> CreateResourceAsync(
             string groupId,
             string resourceId,
             string versionId,
             CancellationToken ct);
 
-        /// <summary>Gets or creates an explicit or server-assigned Version.</summary>
+        /// <summary>
+        /// Gets or creates an explicit or server-assigned Version.
+        /// </summary>
         ValueTask<(IXRegistryProjectionResource Resource, bool Created)> GetOrCreateResourceAsync(
             string groupId,
             string resourceId,
@@ -668,7 +704,9 @@ namespace Opc.Ua.XRegistry.Server
             long? epoch,
             CancellationToken ct);
 
-        /// <summary>Adds or replaces a Version label.</summary>
+        /// <summary>
+        /// Adds or replaces a Version label.
+        /// </summary>
         ValueTask<ServiceResult> AddVersionLabelAsync(
             string groupId,
             string resourceId,
@@ -678,7 +716,9 @@ namespace Opc.Ua.XRegistry.Server
             long? epoch,
             CancellationToken ct);
 
-        /// <summary>Removes a Version label.</summary>
+        /// <summary>
+        /// Removes a Version label.
+        /// </summary>
         ValueTask<ServiceResult> RemoveVersionLabelAsync(
             string groupId,
             string resourceId,
@@ -687,7 +727,9 @@ namespace Opc.Ua.XRegistry.Server
             long? epoch,
             CancellationToken ct);
 
-        /// <summary>Adds or replaces a Resource Meta label.</summary>
+        /// <summary>
+        /// Adds or replaces a Resource Meta label.
+        /// </summary>
         ValueTask<ServiceResult> AddResourceMetaLabelAsync(
             string groupId,
             string resourceId,
@@ -696,7 +738,9 @@ namespace Opc.Ua.XRegistry.Server
             long? epoch,
             CancellationToken ct);
 
-        /// <summary>Removes a Resource Meta label.</summary>
+        /// <summary>
+        /// Removes a Resource Meta label.
+        /// </summary>
         ValueTask<ServiceResult> RemoveResourceMetaLabelAsync(
             string groupId,
             string resourceId,

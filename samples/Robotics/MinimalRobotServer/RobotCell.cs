@@ -95,7 +95,8 @@ namespace Robotics
         /// robot.
         /// </remarks>
         public RobotCell(
-            ILogger<RobotCell> logger, CellChoreographer choreographer, IOpenUsdHostedStageProvider? openUsdMounts = null)
+            ILogger<RobotCell> logger, CellChoreographer choreographer,
+                IOpenUsdHostedStageProvider? openUsdMounts = null)
         {
             m_logger = logger ?? throw new ArgumentNullException(nameof(logger));
             m_choreographer = choreographer ??

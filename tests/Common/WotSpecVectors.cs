@@ -29,7 +29,7 @@ namespace Opc.Ua.SpecTraceability
             }
 
             stream.Position = 0;
-            using JsonDocument document = JsonDocument.Parse(stream);
+            using var document = JsonDocument.Parse(stream);
             JsonElement root = document.RootElement;
             if (root.GetProperty("contract").GetString() != "WOT-CONTEXT-FIXTURE" ||
                 root.GetProperty("revision").GetString() != revision)

@@ -49,7 +49,9 @@ namespace Opc.Ua.AI.Server
 
             bool primaryAllowed = await CanCallAsync(primary, method).ConfigureAwait(false);
             CheckInlineOperation(operation, ct);
-            if (!primaryAllowed || !HasCurrentCaller() || !HasExactFallbackLink(primary, target) ||
+            if (!primaryAllowed ||
+                !HasCurrentCaller() ||
+                !HasExactFallbackLink(primary, target) ||
                 RemainingTime() <= 0)
             {
                 return RefuseHandoff();
@@ -64,8 +66,10 @@ namespace Opc.Ua.AI.Server
                     .ConfigureAwait(false);
             }
 
-            if (target.Invoke is not { } targetMethod || !CanHandoff(targetMethod) ||
-                !await CanCallBothAsync(targetMethod).ConfigureAwait(false) || !CanHandoff(targetMethod))
+            if (target.Invoke is not { } targetMethod ||
+                !CanHandoff(targetMethod) ||
+                !await CanCallBothAsync(targetMethod).ConfigureAwait(false) ||
+                !CanHandoff(targetMethod))
             {
                 return RefuseHandoff();
             }
@@ -87,8 +91,10 @@ namespace Opc.Ua.AI.Server
                 }));
             CheckInlineOperation(operation, ct);
             // The provider ran a contract check. Do not carry the earlier permission decision across it.
-            if (validation is null || !ServiceResult.IsGood(validation) ||
-                !CanHandoff(targetMethod) || !await CanCallBothAsync(targetMethod).ConfigureAwait(false) ||
+            if (validation is null ||
+                !ServiceResult.IsGood(validation) ||
+                !CanHandoff(targetMethod) ||
+                !await CanCallBothAsync(targetMethod).ConfigureAwait(false) ||
                 !CanHandoff(targetMethod))
             {
                 return RefuseHandoff();
@@ -122,8 +128,10 @@ namespace Opc.Ua.AI.Server
             {
                 CheckInlineOperation(operation, ct);
                 return HasExactFallbackLink(primary, target) &&
-                    ReferenceEquals(primary.Invoke, method) && ReferenceEquals(target.Invoke, targetMethod) &&
-                    HasCurrentCaller() && RemainingTime() > 0;
+                    ReferenceEquals(primary.Invoke, method) &&
+                    ReferenceEquals(target.Invoke, targetMethod) &&
+                    HasCurrentCaller() &&
+                    RemainingTime() > 0;
             }
 
             async ValueTask<bool> CanCallAsync(DeploymentState deployment, MethodState call)
@@ -197,7 +205,8 @@ namespace Opc.Ua.AI.Server
 
         private bool IsCurrentFallbackSession(OperationContext operation)
         {
-            return HasCurrentInlineIdentity(operation) && operation.Session is { HasExpired: false } session &&
+            return HasCurrentInlineIdentity(operation) &&
+                operation.Session is { HasExpired: false } session &&
                 SessionManager.ContainsRegisteredSession(Context.Services.SessionManager, session);
         }
 
@@ -209,7 +218,8 @@ namespace Opc.Ua.AI.Server
                 target.FallbackPolicy?.Value != FallbackPolicyEnum.Fail ||
                 !MatchesFallbackDeclarations(primary, m_definition.Primary) ||
                 !MatchesFallbackDeclarations(target, m_definition.Fallback!) ||
-                m_primaryModel is not { } primaryModel || m_fallbackModel is not { } targetModel ||
+                m_primaryModel is not { } primaryModel ||
+                m_fallbackModel is not { } targetModel ||
                 !ReferenceEquals(FindPredefinedNode<ModelState>(primaryModel.NodeId), primaryModel) ||
                 !ReferenceEquals(FindPredefinedNode<ModelState>(targetModel.NodeId), targetModel))
             {
@@ -218,7 +228,8 @@ namespace Opc.Ua.AI.Server
 
             NodeId link = RefType(Opc.Ua.AI.ReferenceTypeIds.FallsBackTo);
             NodeId uses = RefType(Opc.Ua.AI.ReferenceTypeIds.UsesModel);
-            return !link.IsNull && !uses.IsNull &&
+            return !link.IsNull &&
+                !uses.IsNull &&
                 MatchesExactReference(primary, link, inverse: false, target.NodeId) &&
                 MatchesExactReference(target, link, inverse: true, primary.NodeId) &&
                 MatchesExactReference(target, link, inverse: false, NodeId.Null) &&
@@ -229,9 +240,11 @@ namespace Opc.Ua.AI.Server
         private static bool MatchesFallbackDeclarations(DeploymentState node, AIInferenceBinding binding)
         {
             return ServiceResult.IsGood(CheckPayloadDispatch(node, binding)) &&
-                binding.Provider.Site == InferenceSite.OnServer && node.DeploymentId?.Value == binding.DeploymentId &&
+                binding.Provider.Site == InferenceSite.OnServer &&
+                node.DeploymentId?.Value == binding.DeploymentId &&
                 node.InferenceLocation?.Value == InferenceLocationEnum.OnServer &&
-                node.EgressPermitted?.Value == false && node.RetainsInput?.Value == binding.Options.RetainsInput &&
+                node.EgressPermitted?.Value == false &&
+                node.RetainsInput?.Value == binding.Options.RetainsInput &&
                 string.Equals(node.DataJurisdiction?.Value, binding.Options.DataJurisdiction,
                     StringComparison.Ordinal) &&
                 node.VersionBinding?.Value == VersionBindingEnum.Pinned &&
@@ -250,7 +263,9 @@ namespace Opc.Ua.AI.Server
                 {
                     continue;
                 }
-                if (matched || target.IsNull || reference.ReferenceTypeId != type ||
+                if (matched ||
+                    target.IsNull ||
+                    reference.ReferenceTypeId != type ||
                     reference.TargetId != (ExpandedNodeId)target)
                 {
                     return false;

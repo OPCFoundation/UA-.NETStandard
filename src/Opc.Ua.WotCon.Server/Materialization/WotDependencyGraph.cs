@@ -995,9 +995,11 @@ namespace Opc.Ua.WotCon.Server.Materialization
                             $"Unresolved {edge.RefType} dependency '{edge.TargetHref}' " +
                             $"referenced by '{edge.SourceXid}'.");
                     }
-                    else if (edge.TargetXid is not null && memberXids.Contains(edge.TargetXid) &&
+                    else if (edge.TargetXid is not null &&
+                        memberXids.Contains(edge.TargetXid) &&
                         (IsOrderingReference(edge.RefType) ||
-                            (edge.RefType == "ua:Organizes" && projections.Contains(member.Xid) &&
+                            (edge.RefType == "ua:Organizes" &&
+                                projections.Contains(member.Xid) &&
                                 projections.Contains(edge.TargetXid))) &&
                         (edge.TargetXid != member.Xid || edge.RefType != "uav:dataTypeSubtypeOf"))
                     {
@@ -1254,7 +1256,8 @@ namespace Opc.Ua.WotCon.Server.Materialization
             WotResource source, string href, string relation, WotResource? target)
         {
             int fragment = href.IndexOf('#', StringComparison.Ordinal);
-            return fragment >= 0 && fragment + 1 < href.Length &&
+            return fragment >= 0 &&
+                fragment + 1 < href.Length &&
                 relation is "tm:ref" or "wot:ref" or EventTypeRefType or EventSelectClauseRefType &&
                 (fragment == 0 || target?.Xid == source.Xid);
         }

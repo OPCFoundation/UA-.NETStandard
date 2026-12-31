@@ -190,8 +190,10 @@ namespace Opc.Ua.Vision.Server
                     "Coordinate frames '{0}' and '{1}' do not share a common ancestor.",
                     sourceFrameId, targetFrameId);
             }
-            while (sourceEdge >= 0 && targetEdge >= 0 && string.Equals(
-                sourceToRoot[sourceEdge].FrameId, targetToRoot[targetEdge].FrameId, StringComparison.Ordinal))
+            while (sourceEdge >= 0 &&
+                targetEdge >= 0 &&
+                string.Equals(
+                    sourceToRoot[sourceEdge].FrameId, targetToRoot[targetEdge].FrameId, StringComparison.Ordinal))
             {
                 sourceEdge--;
                 targetEdge--;

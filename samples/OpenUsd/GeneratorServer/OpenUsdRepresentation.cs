@@ -31,8 +31,10 @@ namespace Generators
         /// <summary>
         /// Adds the sample's Registry and hosted stage.
         /// </summary>
-        public static IOpcUaServerBuilder AddGeneratorOpenUsd(this IOpcUaServerBuilder builder) =>
-            Stage.Register(builder);
+        public static IOpcUaServerBuilder AddGeneratorOpenUsd(this IOpcUaServerBuilder builder)
+        {
+            return Stage.Register(builder);
+        }
     }
 
     /// <summary>

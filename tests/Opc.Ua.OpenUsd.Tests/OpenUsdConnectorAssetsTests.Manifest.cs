@@ -70,11 +70,12 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             else
             {
                 var read = (MethodState)exact.Read!;
-                var originalRead = read.OnCall!;
+                MethodCallHandler originalRead = read.OnCall!;
                 read.OnCall = async (context, call) =>
                 {
                     ServiceResult status = await originalRead(context, call).ConfigureAwait(false);
-                    if (ServiceResult.IsGood(status) && call.OutputArguments[0].TryGetValue(out ByteString chunk) &&
+                    if (ServiceResult.IsGood(status) &&
+                        call.OutputArguments[0].TryGetValue(out ByteString chunk) &&
                         !chunk.IsEmpty)
                     {
                         byte[] changed = chunk.ToArray()!;
@@ -169,7 +170,9 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 await ExpectRefusalAsync(() => connector.FetchServedAssetsAsync(m_cacheDir, CancellationToken.None));
                 await ExpectRefusalAsync(() => connector.StartAsync(CancellationToken.None));
                 Assert.That(await ReadMarkerAsync(session, stage), Is.EqualTo(marker));
-                Assert.That(Directory.GetFiles(m_cacheDir, "*", SearchOption.AllDirectories), Is.EqualTo(new[] { cached }));
+                Assert.That(
+                    Directory.GetFiles(m_cacheDir, "*", SearchOption.AllDirectories),
+                    Is.EqualTo(new[] { cached }));
                 Assert.That(File.ReadAllBytes(cached), Is.EqualTo(prior));
                 Assert.That(sink.ComposedPrimCount, Is.Zero);
                 Assert.That(sink.TotalWrites, Is.Zero);
@@ -234,7 +237,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                         root.Digest.Value = digest;
                         root.DependsOn.Value = paths;
                         root.DependencyTargets.Value = targets;
-                    });
+                    }
+                    );
                 case "missing":
                     manifest.RemoveChild(leaf);
                     return ("one manifest entry", () => manifest.AddChild(leaf));
@@ -273,9 +277,10 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         {
             OpenUsdStageState stage = host.Stages.Single();
             var facility = (OpenUsdRootState)((FolderState)stage.Parent!).Parent!;
-            var registry = XRegistryEntityKey.CreateRegistry(facility.Artifacts!.RegistryId!.Value);
+            XRegistryEntityKey registry = XRegistryEntityKey.CreateRegistry(facility.Artifacts!.RegistryId!.Value);
             var groups = XRegistryCollectionKey.ForGroups(registry, "usdassetgroups");
-            var mount = new OpenUsdHostedStageMount(host.Owner, stage, new XRegistryLocalGroupRequest(groups, "fixture-0"));
+            var mount =
+                new OpenUsdHostedStageMount(host.Owner, stage, new XRegistryLocalGroupRequest(groups, "fixture-0"));
             await OpenUsdHostedStageBootstrap.PublishAsync(mount, definition.Root!, definition.Assets,
                 [(definition.Root!, ["./parts/rotor.usda"])]);
             return stage;
@@ -292,7 +297,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 ReferenceTypeId = Ua.ReferenceTypeIds.HasComponent
             };
             rep.Parent!.AddChild(component);
-            OpenUsdRepresentationState child = context.CreateRepresentation(component, stage.NodeId, "/Fixture/Rotor", ns);
+            OpenUsdRepresentationState child =
+                context.CreateRepresentation(component, stage.NodeId, "/Fixture/Rotor", ns);
             context.AssignInstanceNodeId(component);
             context.AssignInstanceChildNodeIds(component);
             rep.AddComponentBinding(context, ns, "RotorBinding", Guid.NewGuid(), OpenUsdCardinalityEnum.One,

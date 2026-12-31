@@ -104,11 +104,13 @@ namespace Opc.Ua.Tools.Tests
                 string diagnostics = await output.ConfigureAwait(false) + await error.ConfigureAwait(false);
                 Assert.That(process.ExitCode, Is.Zero, diagnostics);
 
-                string expected = "LD_LIBRARY_PATH=" + string.Join(":", nativeProjects.Select(name =>
-                {
-                    string directory = $"/work/checkout with spaces/tests/{name}/bin/{configuration}/{framework}";
-                    return $"{directory}:{directory}/runtimes/linux-x64/native";
-                }));
+                string expected = "LD_LIBRARY_PATH=" +
+                    string.Join(":", nativeProjects.Select(name =>
+                        {
+                            string directory =
+                                $"/work/checkout with spaces/tests/{name}/bin/{configuration}/{framework}";
+                            return $"{directory}:{directory}/runtimes/linux-x64/native";
+                        }));
                 if (!string.IsNullOrEmpty(inheritedPath))
                 {
                     expected += ":" + inheritedPath;

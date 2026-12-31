@@ -27,7 +27,7 @@ namespace Opc.Ua.Robotics.Tests
         public void SetUp()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(true);
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             messageContext.NamespaceUris.Append("urn:tests:robot-intent:instance");
             messageContext.NamespaceUris.Append(RiNamespaces.RobotIntent);
             m_context = new SystemContext(telemetry)

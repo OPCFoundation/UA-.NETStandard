@@ -186,7 +186,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             List<(UsdAttributeState Node, UsdAttribute Source)> pending,
             Dictionary<string, UsdAttributeState> attributes)
         {
-            NodeId connectionTypeId = ExpandedNodeId.ToNodeId(
+            var connectionTypeId = ExpandedNodeId.ToNodeId(
                 ConnectionReferenceType, context.NamespaceUris);
             foreach ((UsdAttributeState node, UsdAttribute source) in pending)
             {
@@ -526,7 +526,6 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             FolderState folder = primNode.CreateOrReplaceAppliedSchemas(context, null!);
             EnsureNodeId(context, folder);
 
-
             foreach (UsdApiSchema schema in prim.ApiSchemas)
             {
                 string browseName = string.IsNullOrEmpty(schema.InstanceName)
@@ -555,13 +554,11 @@ namespace Opc.Ua.OpenUsd.Server.Scene
 
                 Attach(context, folder, node, Opc.Ua.ReferenceTypeIds.HasAddIn);
                 node.CreateOrReplaceSchemaName(context, null!).Value = schema.SchemaName;
-
             }
 
             // Vendor attributes remain available. Coordinates alone do not establish the
             // RC2 governing CRS, height convention, or tangent plane.
         }
-
 
         private static bool TryReadAnchor(
             UsdPrim prim, out double latitude, out double longitude, out double height)
@@ -660,7 +657,6 @@ namespace Opc.Ua.OpenUsd.Server.Scene
     {
         private readonly Dictionary<UsdAttributeState, IReadOnlyList<UsdTimeSample>> _samplesByNode =
             new();
-
 
         private readonly Dictionary<UsdAttributeState, IReadOnlyList<string>> _connectionsByNode =
             new();

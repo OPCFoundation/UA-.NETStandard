@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -40,7 +41,9 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     foreach (XRegistryLocalPayloadSelection receipt in receipts)
                     {
-                        if (receipt is null || !m_mountedPayloads.TryGetValue(receipt.ExactVersion, out var mounted) ||
+                        if (receipt is null ||
+                            !m_mountedPayloads.TryGetValue(receipt.ExactVersion,
+                                out XRegistryLocalPayloadSelection? mounted) ||
                             mounted != receipt ||
                             !lease.Checkpoint.TryGetPayload(receipt.ExactVersion, out var payload) ||
                             payload != receipt.Payload ||
@@ -86,8 +89,10 @@ namespace Opc.Ua.XRegistry.Server
                 return new(StatusCodes.BadNotSupported);
             }
             if (request.Collection?.Owner is not { Role: XRegistryEntityRole.Group } groupKey ||
-                groupKey.Registry != m_registryKey || string.IsNullOrEmpty(request.SourceIdentity) ||
-                string.IsNullOrEmpty(request.ContentType) || request.Content.IsNull)
+                groupKey.Registry != m_registryKey ||
+                string.IsNullOrEmpty(request.SourceIdentity) ||
+                string.IsNullOrEmpty(request.ContentType) ||
+                request.Content.IsNull)
             {
                 return new(StatusCodes.BadInvalidArgument);
             }
@@ -101,11 +106,12 @@ namespace Opc.Ua.XRegistry.Server
             {
                 IXRegistryStateRevisionLease lease = await store.CaptureAsync(m_registryKey,
                     cancellationToken).ConfigureAwait(false);
-                await using var releaseLease = lease.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable releaseLease = lease.ConfigureAwait(false);
                 XRegistryStateCheckpoint current = lease.Checkpoint;
                 XRegistryLocalPayloadGrant? grant = await domain.AuthorizeAsync(current.Revision, request,
                     cancellationToken).ConfigureAwait(false);
-                if (grant is null || string.IsNullOrEmpty(grant.SourceAuthorityKey) ||
+                if (grant is null ||
+                    string.IsNullOrEmpty(grant.SourceAuthorityKey) ||
                     string.IsNullOrEmpty(grant.ViewKey))
                 {
                     return new(StatusCodes.BadUserAccessDenied);
@@ -142,7 +148,7 @@ namespace Opc.Ua.XRegistry.Server
                 string identifier = assigned ?? resources.AllocateIdentifier(request.SourceIdentity, string.Empty);
                 var logical = XRegistryEntityKey.CreateResource(request.Collection, identifier);
                 var exact = XRegistryEntityKey.CreateVersion(logical, "1");
-                ByteString digest = ByteString.From(XRegistryCheckpointCodec.Hash(request.Content.Span));
+                var digest = ByteString.From(XRegistryCheckpointCodec.Hash(request.Content.Span));
                 XRegistryResourcePlacement placement = domain.GetPlacement(request.Collection);
                 if (placement.Collection != request.Collection ||
                     placement.LogicalRole != XRegistryEntityRole.LogicalResource)
@@ -153,7 +159,9 @@ namespace Opc.Ua.XRegistry.Server
                 XRegistryStateDecision? decision = null;
                 if (current.TryGetPayload(exact, out XRegistryPayloadReference? retained))
                 {
-                    if (assigned is null || retained.Length != request.Content.Length || retained.Sha256 != digest ||
+                    if (assigned is null ||
+                        retained.Length != request.Content.Length ||
+                        retained.Sha256 != digest ||
                         !domain.MatchesManifest(current, request, retained))
                     {
                         return new(StatusCodes.BadNodeIdExists);
@@ -209,7 +217,7 @@ namespace Opc.Ua.XRegistry.Server
                     {
                         IXRegistryStateRevisionLease selected = await store.CaptureAsync(
                             m_registryKey, cancellationToken).ConfigureAwait(false);
-                        await using var releaseSelected = selected.ConfigureAwait(false);
+                        await using ConfiguredAsyncDisposable releaseSelected = selected.ConfigureAwait(false);
                         if (decision.CommittedCheckpoint is not { } committed ||
                             !committed.Matches(selected.Checkpoint) ||
                             !selected.Checkpoint.TryGetPayload(exact, out retained))
@@ -252,11 +260,15 @@ namespace Opc.Ua.XRegistry.Server
                 (ushort)SystemContext.NamespaceUris.GetIndex(XRegistryWellKnown.XRegistryNamespaceUri));
             var resourceName = new QualifiedName(key.Name, registry.BrowseName.NamespaceIndex);
             return groupCollection.FindChild(SystemContext, groupName) is GroupState group &&
-                ReferenceEquals(group.Parent, groupCollection) && group.BrowseName == groupName &&
-                group.Xid?.Value == key.Owner.Xid && ReferenceEquals(Find(group.NodeId), group) &&
+                ReferenceEquals(group.Parent, groupCollection) &&
+                group.BrowseName == groupName &&
+                group.Xid?.Value == key.Owner.Xid &&
+                ReferenceEquals(Find(group.NodeId), group) &&
                 group.FindChild(SystemContext, resourceName) is ResourceCollectionState resources &&
-                ReferenceEquals(resources.Parent, group) && resources.BrowseName == resourceName &&
-                resources.CollectionName?.Value == key.Name && ReferenceEquals(Find(resources.NodeId), resources)
+                ReferenceEquals(resources.Parent, group) &&
+                resources.BrowseName == resourceName &&
+                resources.CollectionName?.Value == key.Name &&
+                ReferenceEquals(Find(resources.NodeId), resources)
                 ? resources
                 : null;
         }
@@ -295,7 +307,8 @@ namespace Opc.Ua.XRegistry.Server
             }
             ByteString bytes = await store.ReadAsync(payload.ResourceStoreKey, 0, checked((int)payload.Length), ct)
                 .ConfigureAwait(false);
-            if (bytes.IsNull || bytes.Length != payload.Length ||
+            if (bytes.IsNull ||
+                bytes.Length != payload.Length ||
                 !payload.Sha256.Span.SequenceEqual(XRegistryCheckpointCodec.Hash(bytes.Span)))
             {
                 throw new ServiceResultException(
@@ -312,7 +325,9 @@ namespace Opc.Ua.XRegistry.Server
             try
             {
                 if (result.ResolveExisting(XRegistryVersionSelection.ForExact(logicalKey, exact.Identifier),
-                    out ResourceState? version) != StatusCodes.Good || version is null || version.NodeId != exactId)
+                    out ResourceState? version) != StatusCodes.Good ||
+                    version is null ||
+                    version.NodeId != exactId)
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState, "The exact asset Version is absent.");
                 }
@@ -335,8 +350,10 @@ namespace Opc.Ua.XRegistry.Server
             {
                 ResourceState file = domain.CreateResource(SystemContext, parent, request, payload, bytes);
                 if (file.GetType() == typeof(ResourceState) ||
-                    file.Writable?.Value != false || file.UserWritable?.Value != false ||
-                    ((MethodState?)file.Open)?.OnCall is null || ((MethodState?)file.Read)?.OnCall is null)
+                    file.Writable?.Value != false ||
+                    file.UserWritable?.Value != false ||
+                    ((MethodState?)file.Open)?.OnCall is null ||
+                    ((MethodState?)file.Read)?.OnCall is null)
                 {
                     throw new ServiceResultException(StatusCodes.BadConfigurationError,
                         "The domain must bind a generated read-only asset File.");

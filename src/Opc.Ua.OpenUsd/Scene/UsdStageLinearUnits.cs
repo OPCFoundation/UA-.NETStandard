@@ -40,19 +40,27 @@ namespace Opc.Ua.OpenUsd.Scene
         /// <summary>
         /// Records an explicit finite positive scale.
         /// </summary>
-        public static UsdStageLinearUnits Authored(double value) => IsValid(value)
+        public static UsdStageLinearUnits Authored(double value)
+        {
+            return IsValid(value)
             ? new(value, value, true)
             : throw new ArgumentOutOfRangeException(nameof(value), "Stage linear scale must be finite and positive.");
+        }
 
         /// <summary>
         /// Records an observed scale without inferring an authored opinion.
         /// </summary>
-        public static UsdStageLinearUnits Uninspected(double? value) =>
-            new(value is double scale && IsValid(scale) ? scale : null, null, false);
+        public static UsdStageLinearUnits Uninspected(double? value)
+        {
+            return new(value is double scale && IsValid(scale) ? scale : null, null, false);
+        }
 
         /// <summary>
         /// Determines whether the scale is finite and positive.
         /// </summary>
-        internal static bool IsValid(double value) => value > 0 && value < double.PositiveInfinity;
+        internal static bool IsValid(double value)
+        {
+            return value > 0 && value < double.PositiveInfinity;
+        }
     }
 }

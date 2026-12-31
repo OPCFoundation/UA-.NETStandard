@@ -522,8 +522,11 @@ namespace Opc.Ua.Types.Tests.Wot
                     (low == "NaN" ? "{}" : "{\"minimum\":0.5}");
             using WotDocument original = ParseThingModel(
                 "\"properties\":{\"speed\":{\"type\":\"integer\",\"uav:id\":\"nsu=urn:test:pump;i=1002\"," +
-                range + ",\"uav:instrumentRange\":{\"minimum\":-50,\"maximum\":4200}}," +
-                "\"other\":{\"type\":\"number\"," + range + "}," +
+                range +
+                ",\"uav:instrumentRange\":{\"minimum\":-50,\"maximum\":4200}}," +
+                "\"other\":{\"type\":\"number\"," +
+                range +
+                "}," +
                 "\"EURange\":{\"type\":\"object\",\"uav:browseName\":\"ua:EURange\"," +
                 "\"uav:mapToType\":\"i=884\",\"uav:componentOf\":[\"nsu=urn:test:pump;i=1002\"]," +
                 "\"links\":[{\"rel\":\"ua:HasTypeDefinition\",\"href\":\"i=68\"}]}}");
@@ -577,7 +580,8 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             using WotDocument original = ParseThingModel(
                 (revision is null ? string.Empty : $"\"uav:bindingVersion\":\"{revision}\",") +
-                "\"properties\":{\"marked\":{\"type\":\"number\",\"@type\":" + type +
+                "\"properties\":{\"marked\":{\"type\":\"number\",\"@type\":" +
+                type +
                 ",\"@context\":{\"alt\":\"http://opcfoundation.org/UA/WoT-Binding/\"}," +
                 "\"minimum\":0,\"maximum\":100,\"uav:instrumentRange\":{\"minimum\":10,\"maximum\":90}}," +
                 "\"legacy\":{\"type\":\"number\",\"@type\":\"urn:example:Unknown\",\"minimum\":0,\"maximum\":100}}");
@@ -838,8 +842,11 @@ namespace Opc.Ua.Types.Tests.Wot
         public void FullWidthPayloadBoundsRemainExact(string minimum, string maximum)
         {
             using WotDocument document = ParseThingModel(
-                "\"properties\":{\"count\":{\"type\":\"integer\",\"minimum\":" + minimum +
-                ",\"maximum\":" + maximum + "}}");
+                "\"properties\":{\"count\":{\"type\":\"integer\",\"minimum\":" +
+                minimum +
+                ",\"maximum\":" +
+                maximum +
+                "}}");
             WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
 
             Assert.That(result.Success, Is.True, WotAnalogTestData.Describe(result.Diagnostics));
@@ -925,7 +932,9 @@ namespace Opc.Ua.Types.Tests.Wot
             WotConversionResult<UANodeSet> result = Convert(
                 "\"properties\":{\"speed\":{\"type\":\"number\",\"@type\":\"uav:separateEngineeringRange\"," +
                 "\"minimum\":0,\"maximum\":100,\"uav:instrumentRange\":{\"minimum\":0,\"maximum\":100}," +
-                "\"uav:euRange\":" + annotation + "}}");
+                "\"uav:euRange\":" +
+                annotation +
+                "}}");
 
             Assert.That(result.Success, Is.False);
             Assert.That(result.Diagnostics.Any(diagnostic => diagnostic.Code == WotDiagnosticCode.InvalidRangeValue &&

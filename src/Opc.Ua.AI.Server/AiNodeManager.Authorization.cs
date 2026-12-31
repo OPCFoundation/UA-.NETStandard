@@ -158,7 +158,8 @@ namespace Opc.Ua.AI.Server
                 {
                     OperationContext: { Session: { } session, UserIdentity: { } identity } operation
                 } ||
-                session.IsClosing || session.HasExpired ||
+                session.IsClosing ||
+                session.HasExpired ||
                 !ReferenceEquals(identity, session.EffectiveIdentity) ||
                 (!m_options.AllowAnonymousInference && identity.TokenType == UserTokenType.Anonymous) ||
                 (operation.NotificationAuthorization != null &&
@@ -281,13 +282,17 @@ namespace Opc.Ua.AI.Server
             public bool SessionBound { get; }
         }
 
-        /// <summary>Nonempty permissions that grant nothing, including to administrator roles.</summary>
+        /// <summary>
+        /// Nonempty permissions that grant nothing, including to administrator roles.
+        /// </summary>
         private static readonly ArrayOf<RolePermissionType> s_deniedPermissions =
         [
             new RolePermissionType { RoleId = Ua.ObjectIds.WellKnownRole_Anonymous, Permissions = 0 }
         ];
 
-        /// <summary>Owner associations that do not retain reclaimed jobs or transfers.</summary>
+        /// <summary>
+        /// Owner associations that do not retain reclaimed jobs or transfers.
+        /// </summary>
         private readonly ConditionalWeakTable<NodeState, InferenceOwner> m_nodeOwners = [];
     }
 }

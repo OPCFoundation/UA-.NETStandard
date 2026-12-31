@@ -185,7 +185,7 @@ namespace Opc.Ua.XRegistry.Tests
             uint? observedEpoch = null;
             RegistryState? registry = null;
             using var cancellation = new CancellationTokenSource();
-            var harness = ProjectionHarness.Create(
+            ProjectionHarness harness = ProjectionHarness.Create(
                 onAdd: (node, ct) =>
                 {
                     if (rejectGroup && node is GroupState)
@@ -4110,7 +4110,6 @@ namespace Opc.Ua.XRegistry.Tests
             public DateTime MetaModifiedAt => s_unixEpoch;
             public bool IsDefaultVersion { get; }
         }
-
 
         private static readonly string[] s_expectedCreatedResourceSubjects =
         [

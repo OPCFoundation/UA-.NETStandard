@@ -79,7 +79,8 @@ namespace Opc.Ua.WotCon.Server.Observability
             {
                 throw new ArgumentNullException(nameof(binding));
             }
-            if (publication.RegistryId != m_registryId || !publication.IsCurrent(m_registry.Current) ||
+            if (publication.RegistryId != m_registryId ||
+                !publication.IsCurrent(m_registry.Current) ||
                 !Permits(binding, m_endpoints) ||
                 m_policy.Authorize(publication, binding) is not IWotCredentialProvider credentials)
             {
@@ -97,8 +98,9 @@ namespace Opc.Ua.WotCon.Server.Observability
                 {
                     if (route.Publication.ResourceXid == publication.ResourceXid &&
                         (route.Publication.ViewRevision != publication.ViewRevision ||
-                        !route.Publication.IsCurrent(m_registry.Current) || route.Binding.Name == binding.Name ||
-                        Overlaps(route.Binding, binding)))
+                            !route.Publication.IsCurrent(m_registry.Current) ||
+                            route.Binding.Name == binding.Name ||
+                            Overlaps(route.Binding, binding)))
                     {
                         throw new InvalidOperationException("Retire the conflicting route before activation.");
                     }
@@ -186,6 +188,7 @@ namespace Opc.Ua.WotCon.Server.Observability
 
         private static readonly WotOtlpSignal[] s_services =
             [WotOtlpSignal.Metrics, WotOtlpSignal.Logs, WotOtlpSignal.Traces];
+
         private readonly Lock m_gate = new();
         private readonly string m_registryId;
         private readonly IWotRegistryService m_registry;

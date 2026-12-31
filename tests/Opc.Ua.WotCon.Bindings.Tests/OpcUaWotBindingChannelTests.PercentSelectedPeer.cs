@@ -43,7 +43,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             {
                 await secondFixture.StartAsync(pki).ConfigureAwait(false);
                 ArrayOf<EndpointDescription> endpoints = secondFixture.Server.GetEndpoints();
-                var secondUrl = new UriBuilder("opc.tcp", "localhost", secondFixture.Port).Uri;
+                Uri secondUrl = new UriBuilder("opc.tcp", "localhost", secondFixture.Port).Uri;
                 using ISession second = await m_clientFixture.ConnectAsync(
                     secondUrl, SecurityPolicies.Basic256Sha256, endpoints).ConfigureAwait(false);
                 try
@@ -265,7 +265,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
         private static bool SameEndpoint(EndpointDescription approved, EndpointDescription selected)
         {
-            return IsPercentPeer(selected) && !approved.ServerCertificate.IsEmpty &&
+            return IsPercentPeer(selected) &&
+                !approved.ServerCertificate.IsEmpty &&
                 new Uri(approved.EndpointUrl!) == new Uri(selected.EndpointUrl!) &&
                 approved.Server.ApplicationUri == selected.Server.ApplicationUri &&
                 approved.ServerCertificate == selected.ServerCertificate;

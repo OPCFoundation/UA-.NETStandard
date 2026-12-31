@@ -91,8 +91,8 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(provider.GetRequiredService<IRobotIntentModelProvider>(), Is.SameAs(family.Object));
                 Assert.That(manager.FindPredefinedNode<NodeState>(new NodeId(
                     "NeutralProvider",
-                    manager.SystemContext.NamespaceUris.GetIndexOrAppend(RecordingDiProvider.NamespaceUri)))
-                    ?.SymbolicName, Is.Null);
+                    manager.SystemContext.NamespaceUris.GetIndexOrAppend(RecordingDiProvider.NamespaceUri)))?
+                    .SymbolicName, Is.Null);
             });
             family.Verify(model => model.AddPredefinedNodes(
                 It.IsAny<NodeStateCollection>(), It.IsAny<ISystemContext>()), Times.Once);
@@ -779,7 +779,7 @@ namespace Opc.Ua.Robotics.Tests
             var full = (IIntentControllerBuilder)runner.Results![0];
             var minimal = (IIntentControllerBuilder)runner.Results[1];
             IntentControllerState state = full.State;
-            var frameParent = NodeId.Create(
+            NodeId frameParent = NodeId.Create(
                 global::Opc.Ua.RobotIntent.ReferenceTypes.HasFrameParent,
                 global::Opc.Ua.RobotIntent.Namespaces.RobotIntent,
                 fixture.Manager.SystemContext.NamespaceUris);
@@ -974,7 +974,8 @@ namespace Opc.Ua.Robotics.Tests
             if (scenario == "UnfencedChannel")
             {
                 controller.Accepts<WaitIntentDataType>();
-                controller.AddRealTimeChannel("Unfenced", "unfenced", RealTimeTransportEnum.OpcUaFx, "urn:test:channel");
+                controller.AddRealTimeChannel(
+                    "Unfenced", "unfenced", RealTimeTransportEnum.OpcUaFx, "urn:test:channel");
                 return;
             }
             if (scenario == "HorizonWithoutMissions")

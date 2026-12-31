@@ -359,7 +359,6 @@ namespace Opc.Ua.OpenUsd.Client
             }
         }
 
-        // ---- browse helpers -------------------------------------------------
 
         private async Task<NodeId> ParentAsync(NodeId node, CancellationToken ct)
         {

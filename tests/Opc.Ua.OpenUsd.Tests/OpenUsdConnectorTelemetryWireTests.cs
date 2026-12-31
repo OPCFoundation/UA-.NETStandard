@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
@@ -77,7 +78,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             using ILoggerFactory loggers = LoggerFactory.Create(builder => builder.AddProvider(logs));
             var sink = new MockUsdSink();
             string path = Path.Combine(directory, "telemetry.usda");
-            await using var connector = CreateConnector(session, sink, path, loggers);
+            await using OpenUsdConnector connector = CreateConnector(session, sink, path, loggers);
             var representations = await connector.DiscoverAllRepresentationsAsync(ct);
             var bindings = representations.Single().Bindings.ToDictionary(b => b.PropertyName!, StringComparer.Ordinal);
             string[] accepted = ["reading", "zero", "decoys"];
@@ -123,20 +124,22 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         }
 
         private static OpenUsdConnector CreateConnector(
-            ClientSession session, MockUsdSink sink, string path, ILoggerFactory loggers) =>
-            new(session, new CompositeUsdSink(new UsdFileSink(path), sink), new OpenUsdConnectorOptions
+            ClientSession session, MockUsdSink sink, string path, ILoggerFactory loggers)
+        {
+            return new(session, new CompositeUsdSink(new UsdFileSink(path), sink), new OpenUsdConnectorOptions
             {
                 PublishingIntervalMilliseconds = 50,
                 SamplingIntervalMilliseconds = 20
             }, new FixtureTelemetry(loggers));
+        }
 
         private static void AssertMonitored(
             StandardServer server, ClientSession session, NodeId sourceId, string[] expected)
         {
-            var clientSubscription = session.Subscriptions.Single(s => s.Created);
+            Ua.Client.Subscription clientSubscription = session.Subscriptions.Single(s => s.Created);
             Assert.That(clientSubscription.MonitoredItems.Select(item => item.DisplayName), Is.EquivalentTo(expected));
             Assert.That(clientSubscription.MonitoredItems.Select(item => item.StartNodeId), Is.All.EqualTo(sourceId));
-            var serverSubscription = server.CurrentInstance.SubscriptionManager.GetSubscriptions().Single();
+            ISubscription serverSubscription = server.CurrentInstance.SubscriptionManager.GetSubscriptions().Single();
             Assert.That(serverSubscription.Id, Is.EqualTo(clientSubscription.Id));
             serverSubscription.GetMonitoredItems(out ArrayOf<uint> ids, out _);
             Assert.That(ids.Count, Is.EqualTo(expected.Length));
@@ -168,7 +171,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 SecurityNone = false
             };
             byte[] credential = new byte[32];
-            using (RandomNumberGenerator random = RandomNumberGenerator.Create())
+            using (var random = RandomNumberGenerator.Create())
             {
                 random.GetBytes(credential);
             }
@@ -188,7 +191,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 StandardServer server = await host.StartAsync(directory);
                 server.CurrentInstance.IdentityRegistry.Register(new UserNamePasswordAuthenticator((token, _) =>
                 {
-                    if (token.UserName != login || token.DecryptedPassword is not byte[] supplied ||
+                    if (token.UserName != login ||
+                        token.DecryptedPassword is not byte[] supplied ||
                         !CryptoUtils.FixedTimeEquals(credential, supplied))
                     {
                         throw new ServiceResultException(StatusCodes.BadIdentityTokenRejected);
@@ -299,31 +303,47 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 metadata);
         }
 
-        private static XElement Property(string owner, string id, string name, string type, XElement value) =>
-            Variable($"{owner}-{id}", name, $"ns=1;s={owner}", type, value, ReferenceTypeIds.HasProperty, "i=68");
+        private static XElement Property(string owner, string id, string name, string type, XElement value)
+        {
+            return Variable(
+                $"{owner}-{id}", name, $"ns=1;s={owner}", type, value, ReferenceTypeIds.HasProperty, "i=68");
+        }
 
         private static XElement Variable(
-            string id, string name, string parent, string dataType, XElement value, NodeId edge, string type) =>
-            new(s_model + "UAVariable", new XAttribute("NodeId", $"ns=1;s={id}"), new XAttribute("BrowseName", name),
+            string id, string name, string parent, string dataType, XElement value, NodeId edge, string type)
+        {
+            return new(
+                s_model + "UAVariable", new XAttribute("NodeId", $"ns=1;s={id}"), new XAttribute("BrowseName", name),
                 new XAttribute("DataType", dataType), new XAttribute("ValueRank", "-1"),
                 new XAttribute("AccessLevel", "1"), new XAttribute("UserAccessLevel", "1"),
                 new XElement(s_model + "References", Reference(edge, parent),
                     Reference(ReferenceTypeIds.HasTypeDefinition, type, inverse: false)),
                 new XElement(s_model + "Value", value));
+        }
 
-        private static XElement Object(string id, string name, NodeId edge, string parent, string? type = null) =>
-            new(s_model + (type == null ? "UAObjectType" : "UAObject"),
+        private static XElement Object(string id, string name, NodeId edge, string parent, string? type = null)
+        {
+            return new(s_model + (type == null ? "UAObjectType" : "UAObject"),
                 new XAttribute("NodeId", $"ns=1;{id}"), new XAttribute("BrowseName", name),
                 new XElement(s_model + "References", Reference(edge, parent),
                     type == null ? null : Reference(ReferenceTypeIds.HasTypeDefinition, type, inverse: false)));
+        }
 
-        private static XElement Reference(NodeId edge, string target, bool inverse = true) =>
-            new(s_model + "Reference", new XAttribute("ReferenceType", edge.ToString()),
+        private static XElement Reference(NodeId edge, string target, bool inverse = true)
+        {
+            return new(s_model + "Reference", new XAttribute("ReferenceType", edge.ToString()),
                 inverse ? new XAttribute("IsForward", "false") : null, target);
+        }
 
-        private static XElement Scalar(string type, string value) => new(s_types + type, value);
+        private static XElement Scalar(string type, string value)
+        {
+            return new(s_types + type, value);
+        }
 
-        private static string ModelTypeId(uint value) => FormattableString.Invariant($"i={value}");
+        private static string ModelTypeId(uint value)
+        {
+            return FormattableString.Invariant($"i={value}");
+        }
 
         private sealed class FixtureTelemetry(ILoggerFactory loggers) : TelemetryContextBase(loggers);
 
@@ -338,9 +358,15 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
             public NodeId SourceId => m_source.NodeId;
 
-            public NodeId Id(string name) => new(name, m_builder.DefaultNamespaceIndex);
+            public NodeId Id(string name)
+            {
+                return new(name, m_builder.DefaultNamespaceIndex);
+            }
 
-            public BaseVariableState Variable(string name) => m_builder.Node<BaseVariableState>(Id(name)).Node;
+            public BaseVariableState Variable(string name)
+            {
+                return m_builder.Node<BaseVariableState>(Id(name)).Node;
+            }
 
             public void SetSource(double value)
             {

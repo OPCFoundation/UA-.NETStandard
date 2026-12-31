@@ -296,7 +296,8 @@ namespace Opc.Ua.AI.Server
                 result.InputArgumentResults.Count > parametersIndex)
             {
                 if (StatusCode.IsGood(result.InputArgumentResults[0]) &&
-                    methodToCall.InputArguments[0].TryGetValue(out ByteString payload) && !payload.IsNull &&
+                    methodToCall.InputArguments[0].TryGetValue(out ByteString payload) &&
+                    !payload.IsNull &&
                     FindDeployment(methodToCall.ObjectId) is { } deployment &&
                     ExceedsInlineLimit(BindingFor(deployment), payload))
                 {

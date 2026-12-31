@@ -32,6 +32,7 @@ namespace Opc.Ua.Vision.Tests
         /// <summary>
         /// Invokes an observation on the signed session, with the independently configured fixture context.
         /// </summary>
+        /// <typeparam name="T">The fixture state shared by the setup and observation callbacks.</typeparam>
         internal static async Task WithSessionAsync<T>(
             Func<IVisionBuildContext, T> configure,
             Func<ManagedSession, T, CancellationToken, Task> observe,

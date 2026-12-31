@@ -142,9 +142,10 @@ namespace Opc.Ua.AI.Server
             BackendModel[] models = filter.Length == 0
                 ? ordered
                 : [.. ordered.Where(m => m.Name.Contains(filter, StringComparison.Ordinal))];
-            if (offset != 0 && (offset >= models.Length ||
-                !CryptographicOperations.FixedTimeEquals(continuationPoint.Memory.Span,
-                    CreateCataloguePoint(ordered, filter, offset).Memory.Span)))
+            if (offset != 0 &&
+                (offset >= models.Length ||
+                    !CryptographicOperations.FixedTimeEquals(continuationPoint.Memory.Span,
+                        CreateCataloguePoint(ordered, filter, offset).Memory.Span)))
             {
                 return InvalidPoint();
             }

@@ -39,8 +39,11 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             {
                 throw new ArgumentNullException(nameof(selection));
             }
-            if (native.Id == Uuid.Empty || native.BuiltInType != BuiltInType.Double || native.Variable.IsNull ||
-                selection.Publication.IsNull || string.IsNullOrEmpty(selection.CloudEventType) ||
+            if (native.Id == Uuid.Empty ||
+                native.BuiltInType != BuiltInType.Double ||
+                native.Variable.IsNull ||
+                selection.Publication.IsNull ||
+                string.IsNullOrEmpty(selection.CloudEventType) ||
                 !Uri.IsWellFormedUriString(selection.ThingId, UriKind.Absolute) ||
                 string.IsNullOrEmpty(selection.ThingVersion) ||
                 !Uri.IsWellFormedUriString(selection.SourceThingId, UriKind.Absolute) ||
@@ -64,7 +67,8 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
                 selection.DataSchema != selection.Schema.Location.OriginalString ||
                 Text(description, "url") != selection.View.Location.OriginalString ||
                 Text(description, "affordanceselector") != selection.Affordance ||
-                Text(writer, "opcuapublisherid") != publisher || !MatchesWriter(writer, "opcuadatasetwriterid", native))
+                Text(writer, "opcuapublisherid") != publisher ||
+                !MatchesWriter(writer, "opcuadatasetwriterid", native))
             {
                 throw new InvalidOperationException(
                     "The Descriptor does not match the selected view, schema or writer.");
@@ -88,7 +92,8 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
                 !MatchesWriter(form, "uav:dataSetWriterId", native) ||
                 Text(form, "uav:messageSchema") != selection.Schema.Location.OriginalString ||
                 Text(form, "uav:headerLayoutUri") != "http://opcfoundation.org/UA/PubSub-Layouts/JSON-Minimal" ||
-                Text(form, "uav:fieldEncoding") != "RawData" || Text(form, "contentType") != "application/json" ||
+                Text(form, "uav:fieldEncoding") != "RawData" ||
+                Text(form, "contentType") != "application/json" ||
                 ArrayText(Property(form, "op")) != "observeproperty")
             {
                 throw new InvalidOperationException("The resolved TD has no exact cyclic JSON-Minimal form.");
@@ -105,7 +110,8 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
                 !ExpandedNodeId.TryParse(Text(member, "sourceNode") ?? string.Empty, out ExpandedNodeId variable) ||
                 variable != native.Variable ||
                 !Guid.TryParseExact(Text(member, "dataSetFieldId"), "D", out Guid fieldId) ||
-                new Uuid(fieldId) != native.Id || from != selection.Source.Location.OriginalString +
+                new Uuid(fieldId) != native.Id ||
+                from != selection.Source.Location.OriginalString +
                     selection.SourceFragment)
             {
                 throw new InvalidOperationException(
@@ -205,9 +211,11 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
                 !WotDocument.TryEvaluatePointer(
                     source, selection.SourceFragment.Substring(1), out JsonElement property) ||
                 !ExpandedNodeId.TryParse(Text(property, "uav:id") ?? string.Empty, out ExpandedNodeId variable) ||
-                variable != native.Variable || Property(property, "readOnly").ValueKind != JsonValueKind.True ||
+                variable != native.Variable ||
+                Property(property, "readOnly").ValueKind != JsonValueKind.True ||
                 !NodeId.TryParse(Text(property, "uav:dataTypeId") ?? string.Empty, out NodeId dataType) ||
-                dataType != native.DataType || Text(property, "type") != "number" ||
+                dataType != native.DataType ||
+                Text(property, "type") != "number" ||
                 Text(field, "type") != "number")
             {
                 throw new InvalidOperationException("The view does not preserve the exact pinned source declaration.");
@@ -261,7 +269,8 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
         {
             if (pin?.Location is not { IsAbsoluteUri: true } ||
                 supplied.Location?.OriginalString != pin.Location.OriginalString ||
-                supplied.Bytes.IsEmpty || supplied.Bytes.Length > new WotResolverOptions().MaxDocumentBytes)
+                supplied.Bytes.IsEmpty ||
+                supplied.Bytes.Length > new WotResolverOptions().MaxDocumentBytes)
             {
                 throw new InvalidOperationException("The exact processing document location or bytes are unavailable.");
             }
@@ -280,7 +289,7 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
         {
             if (entries.ValueKind == JsonValueKind.Object)
             {
-                var members = entries.EnumerateObject();
+                JsonElement.ObjectEnumerator members = entries.EnumerateObject();
                 if (members.MoveNext() && members.Current.Name.Length > 0)
                 {
                     JsonElement value = members.Current.Value;
@@ -304,19 +313,27 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             JsonElement field)
         {
             JsonElement asset = selection.Name == null ? SelectSoleEntry(assets) : Property(assets, selection.Name);
-            if (selection.Name is { Length: 0 } || selection.Location is not { IsAbsoluteUri: true } url ||
-                url.Scheme is not ("https" or "http") || url.Host.Length == 0 || url.Fragment.Length != 0 ||
-                !url.IsWellFormedOriginalString() || Text(asset, "url") != url.OriginalString)
+            if (selection.Name is { Length: 0 } ||
+                selection.Location is not { IsAbsoluteUri: true } url ||
+                url.Scheme is not ("https" or "http") ||
+                url.Host.Length == 0 ||
+                url.Fragment.Length != 0 ||
+                !url.IsWellFormedOriginalString() ||
+                Text(asset, "url") != url.OriginalString)
             {
                 throw new InvalidOperationException("The required USD asset is missing, ambiguous or invalid.");
             }
             string? anchor = Text(asset, "primpath");
             JsonElement mapping = OnlyArrayItem(Property(asset, "fieldmappings"));
             string? descendant = Text(mapping, "prim");
-            string pointer = "/" + fieldName.Replace("~", "~0", StringComparison.Ordinal)
-                .Replace("/", "~1", StringComparison.Ordinal);
-            if (Text(mapping, "field") != pointer || anchor is not { Length: > 1 } || anchor[0] != '/' ||
-                descendant is not { Length: > 0 } || descendant[0] == '/' ||
+            string pointer = "/" +
+                fieldName.Replace("~", "~0", StringComparison.Ordinal)
+                    .Replace("/", "~1", StringComparison.Ordinal);
+            if (Text(mapping, "field") != pointer ||
+                anchor is not { Length: > 1 } ||
+                anchor[0] != '/' ||
+                descendant is not { Length: > 0 } ||
+                descendant[0] == '/' ||
                 anchor + "/" + descendant != selection.TargetPrimPath ||
                 selection.TargetPrimPath.Contains("//", StringComparison.Ordinal) ||
                 selection.TargetPrimPath.IndexOfAny(['.', '{', '}', '[', ']']) >= 0 ||
@@ -332,7 +349,8 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             JsonElement value, string key, OpenUsdCyclicNativeDeclaration.Field native)
         {
             JsonElement writerId = Property(value, key);
-            return writerId.ValueKind == JsonValueKind.Number && writerId.TryGetUInt16(out ushort id) &&
+            return writerId.ValueKind == JsonValueKind.Number &&
+                writerId.TryGetUInt16(out ushort id) &&
                 id == native.Writer.DataSetWriterId;
         }
 
@@ -340,7 +358,7 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
         {
             if (value.ValueKind == JsonValueKind.Object)
             {
-                var members = value.EnumerateObject();
+                JsonElement.ObjectEnumerator members = value.EnumerateObject();
                 if (members.MoveNext() && members.Current.NameEquals(name))
                 {
                     JsonElement member = members.Current.Value;

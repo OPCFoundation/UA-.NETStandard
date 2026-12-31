@@ -813,12 +813,16 @@ namespace Opc.Ua.Wot
                 return true;
             }
             if (value.ValueKind != JsonValueKind.Number ||
-                !value.TryGetDouble(out double number) || double.IsNaN(number) || double.IsInfinity(number) ||
+                !value.TryGetDouble(out double number) ||
+                double.IsNaN(number) ||
+                double.IsInfinity(number) ||
                 !WotJsonNumberComparer.TryDecompose(
                     value.GetRawText(), out bool negative, out string digits, out long exponent) ||
                 !WotJsonNumberComparer.TryDecompose(number.ToString("R", CultureInfo.InvariantCulture),
                     out bool nativeNegative, out string nativeDigits, out long nativeExponent) ||
-                negative != nativeNegative || digits != nativeDigits || exponent != nativeExponent)
+                negative != nativeNegative ||
+                digits != nativeDigits ||
+                exponent != nativeExponent)
             {
                 return false;
             }
@@ -1416,7 +1420,8 @@ namespace Opc.Ua.Wot
                     return;
                 }
                 string scope = affordance.TryGetProperty(EuRangeTerm, out JsonElement declared) &&
-                    declared.ValueKind == JsonValueKind.Object && declared.TryGetProperty(endpoint, out _)
+                    declared.ValueKind == JsonValueKind.Object &&
+                    declared.TryGetProperty(endpoint, out _)
                     ? "/" + EuRangeTerm
                     : string.Empty;
                 ReportArchiveConflict(pointer + scope + "/" + endpoint, EuRangeBrowseName, diagnostics);

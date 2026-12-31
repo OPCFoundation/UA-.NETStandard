@@ -311,7 +311,7 @@ namespace Opc.Ua.XRegistry.Tests
             await fixture.StagePayloadAsync().ConfigureAwait(false);
             XRegistryStateCheckpoint original = fixture.Checkpoint(0);
             XRegistryStateCheckpoint current = stale ? fixture.Checkpoint(1) : original;
-            ByteString bytes = ByteString.From(20, 30);
+            var bytes = ByteString.From(20, 30);
             XRegistryStateCheckpoint candidate = AddPayload(current, 2, fixture.NewVersion, "inline", bytes);
             long journalLength;
             using (FileXRegistryStateStore store = fixture.Open())
@@ -365,7 +365,7 @@ namespace Opc.Ua.XRegistry.Tests
             using var fixture = new JournalFixture();
             await fixture.StagePayloadAsync().ConfigureAwait(false);
             XRegistryStateCheckpoint original = fixture.Checkpoint(0);
-            ByteString bytes = ByteString.From(20, 30);
+            var bytes = ByteString.From(20, 30);
             XRegistryStateCheckpoint candidate = AddPayload(original, 1, fixture.NewVersion, "inline", bytes);
             using (FileXRegistryStateStore store = fixture.Open(at =>
             {
@@ -418,7 +418,7 @@ namespace Opc.Ua.XRegistry.Tests
             using var fixture = new JournalFixture();
             await fixture.StagePayloadAsync().ConfigureAwait(false);
             XRegistryStateCheckpoint original = fixture.Checkpoint(0);
-            ByteString bytes = ByteString.From(20, 30);
+            var bytes = ByteString.From(20, 30);
             XRegistryStateCheckpoint first = AddPayload(original, 1, fixture.NewVersion, "retained", bytes);
             XRegistryStateCheckpoint current = fixture.Checkpoint(2);
             using (FileXRegistryStateStore store = fixture.Open())
@@ -433,7 +433,7 @@ namespace Opc.Ua.XRegistry.Tests
             XRegistryEntityKey version = reuseKey
                 ? XRegistryEntityKey.CreateVersion(fixture.NewVersion.Parent!, "Another")
                 : fixture.NewVersion;
-            ByteString replacement = ByteString.From(90);
+            var replacement = ByteString.From(90);
             XRegistryStateCheckpoint attempt = AddPayload(
                 current, 3, version, reuseKey ? "retained" : "another", replacement);
             _ = await Assert.ThrowsAsync<InvalidDataException>(() => reopened.PublishWithPayloadAsync(
@@ -505,7 +505,8 @@ namespace Opc.Ua.XRegistry.Tests
             await using IXRegistryStateRevisionLease lease = await reopened.CaptureAsync(fixture.Registry)
                 .ConfigureAwait(false);
             Assert.That(lease.Checkpoint.Matches(original), Is.True);
-            ByteString unreferenced = await reopened.PayloadStore.ReadAsync("unreferenced", 0, 20).ConfigureAwait(false);
+            ByteString unreferenced = await reopened.PayloadStore.ReadAsync("unreferenced", 0, 20)
+                .ConfigureAwait(false);
             Assert.That(unreferenced.IsNull, Is.True);
         }
 
@@ -584,7 +585,8 @@ namespace Opc.Ua.XRegistry.Tests
                     Registry, JournalPath, Path.Combine(m_path, alternateOwner ? "other" : "payloads"),
                     checkpoint =>
                     {
-                        if (invalidateModel || checkpoint.Manifest.Length != 1 ||
+                        if (invalidateModel ||
+                            checkpoint.Manifest.Length != 1 ||
                             Assignment(checkpoint, Groups, "Source") is null)
                         {
                             throw new InvalidDataException("Checkpoint did not match fixture model.");

@@ -120,7 +120,7 @@ namespace Opc.Ua.AI.Tests
                         Assert.That(reference.ReferenceTypeId, Is.EqualTo(Opc.Ua.ReferenceTypeIds.HasSubtype));
                         Assert.That(reference.IsForward, Is.True);
                         Assert.That(reference.NodeClass, Is.EqualTo(NodeClass.DataType));
-                        NodeId id = ExpandedNodeId.ToNodeId(reference.NodeId, namespaces);
+                        var id = ExpandedNodeId.ToNodeId(reference.NodeId, namespaces);
                         Assert.That(id.IsNull, Is.False);
                         if (id.NamespaceIndex == aiIndex)
                         {
@@ -204,7 +204,7 @@ namespace Opc.Ua.AI.Tests
                 .Select(type =>
                 {
                     ModelId id = resolve(Required(type, "NodeId"));
-                    QualifiedName name = QualifiedName.Parse(Required(type, "BrowseName"));
+                    var name = QualifiedName.Parse(Required(type, "BrowseName"));
                     Assert.That(namespaces.GetString(name.NamespaceIndex), Is.EqualTo(id.NamespaceUri));
                     XElement[] members = type.Elements(ns + "Definition").Single().Elements(ns + "Field").ToArray();
                     Field[] fields = members
@@ -237,7 +237,7 @@ namespace Opc.Ua.AI.Tests
             {
                 namespaces.GetIndexOrAppend(uri.Value);
             }
-            Dictionary<string, string> aliases = root.Elements(ns + "Aliases").Elements(ns + "Alias")
+            var aliases = root.Elements(ns + "Aliases").Elements(ns + "Alias")
                 .ToDictionary(alias => Required(alias, "Alias"), alias => alias.Value, StringComparer.Ordinal);
             ModelId Resolve(string id) =>
                 Qualify(NodeId.Parse(aliases.TryGetValue(id, out string? target) ? target : id), namespaces);
@@ -263,12 +263,17 @@ namespace Opc.Ua.AI.Tests
             return new ModelId(uri, id.WithNamespaceIndex(0));
         }
 
-        private static ModelId Core(uint id) => new(Opc.Ua.Namespaces.OpcUa, new NodeId(id));
+        private static ModelId Core(uint id)
+        {
+            return new(Opc.Ua.Namespaces.OpcUa, new NodeId(id));
+        }
 
         private const string kAiUri = "http://opcfoundation.org/UA/AI/";
         private const string kFrozenSha256 = "BEF02D5ED158E10D03D92E9F27961169A2DC08E2C0314918D17ED0DC9393E6A4";
+
         private static readonly string[] kIdentityFields =
             ["ModelId", "Version", "Digest", "DigestAlgorithm", "DigestProvenance"];
+
         private static readonly string[] kStructureNames =
         [
             "TensorSignatureDataType", "ModelReferenceDataType", "UsageDataType", "CapabilityDataType",

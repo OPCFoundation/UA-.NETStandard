@@ -166,7 +166,7 @@ namespace Opc.Ua.WotCon.Tests
         {
             public ScopedPolicy(XRegistryServerOptions options)
             {
-                XRegistryEntityKey group = XRegistryEntityKey.CreateGroup(
+                var group = XRegistryEntityKey.CreateGroup(
                     XRegistryCollectionKey.ForGroups(s_registry, "groups"), options.FederationProxyGroupId);
                 Key = XRegistryEntityKey.CreateResource(
                     XRegistryCollectionKey.ForResources(group, "resources"), options.FederationProxyResourceId);
@@ -187,21 +187,30 @@ namespace Opc.Ua.WotCon.Tests
             {
                 ct.ThrowIfCancellationRequested();
                 string? endpoint = admission.IsRelocation ? Volatile.Read(ref m_relocation) : m_endpoint;
-                bool allowed = revision.Registry == s_registry && admission.Proxy == Key &&
-                    !admission.IsRestoration && ReferenceEquals(admission.Request.Target, m_target) &&
+                bool allowed = revision.Registry == s_registry &&
+                    admission.Proxy == Key &&
+                    !admission.IsRestoration &&
+                    ReferenceEquals(admission.Request.Target, m_target) &&
                     string.Equals(admission.Request.Format, m_format, StringComparison.Ordinal) &&
                     string.Equals(admission.Request.EndpointUrl, endpoint, StringComparison.Ordinal);
                 return new ValueTask<string?>(allowed ? "wot-federation-fixture" : null);
             }
 
-            public string GetSourceAuthorityKey(XRegistryProxyAdmission admission) => m_target.ResourceXid;
+            public string GetSourceAuthorityKey(XRegistryProxyAdmission admission)
+            {
+                return m_target.ResourceXid;
+            }
 
             public ByteString ComposeManifest(XRegistryStateCheckpoint current, XRegistryProxyBinding binding)
-                => XRegistryProxyBindingCodec.Encode(
-                    s_registry, XRegistryProxyBindingCodec.With(ReadProxyBindings(current), binding));
+            {
+                return XRegistryProxyBindingCodec.Encode(
+                                s_registry, XRegistryProxyBindingCodec.With(ReadProxyBindings(current), binding));
+            }
 
             public ArrayOf<XRegistryProxyBinding> ReadProxyBindings(XRegistryStateCheckpoint checkpoint)
-                => XRegistryProxyBindingCodec.Decode(s_registry, checkpoint.Manifest);
+            {
+                return XRegistryProxyBindingCodec.Decode(s_registry, checkpoint.Manifest);
+            }
 
             private readonly XRegistryFederationTarget m_target;
             private readonly string m_endpoint;

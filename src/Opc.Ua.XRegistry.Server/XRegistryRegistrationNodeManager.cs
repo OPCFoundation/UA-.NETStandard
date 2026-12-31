@@ -639,7 +639,8 @@ namespace Opc.Ua.XRegistry.Server
                     string assigned = versionId;
                     if (string.IsNullOrEmpty(assigned))
                     {
-                        if (getOrCreate && m_logicalResources.ContainsKey(logicalKey) &&
+                        if (getOrCreate &&
+                            m_logicalResources.ContainsKey(logicalKey) &&
                             DefaultVersionFileLocked(logicalKey) is null)
                         {
                             return Failed(StatusCodes.BadNotFound);
@@ -1815,7 +1816,8 @@ namespace Opc.Ua.XRegistry.Server
             await using (await EnterGateAsync(CancellationToken.None).ConfigureAwait(false))
             {
                 if (!TryGetResourceKeyLocked(resource, out ResourceKey baselineKey) ||
-                    resource.Epoch is null || !resource.Epoch.WrappedValue.TryGetValue(out uint current))
+                    resource.Epoch is null ||
+                    !resource.Epoch.WrappedValue.TryGetValue(out uint current))
                 {
                     return new CloseMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
                 }
@@ -1960,9 +1962,11 @@ namespace Opc.Ua.XRegistry.Server
 
         private bool IsLastVersionEpochReservedLocked(PropertyState<uint> epoch, uint current)
         {
-            return current == uint.MaxValue - 1 && epoch.Parent is ResourceState version &&
+            return current == uint.MaxValue - 1 &&
+                epoch.Parent is ResourceState version &&
                 m_writeHandlesByResource.TryGetValue(version.NodeId, out uint writer) &&
-                m_fileHandles.TryGetValue(writer, out ResourceFileHandle? handle) && handle.Committing;
+                m_fileHandles.TryGetValue(writer, out ResourceFileHandle? handle) &&
+                handle.Committing;
         }
 
         /// <summary>
@@ -3652,7 +3656,8 @@ namespace Opc.Ua.XRegistry.Server
             out uint current)
         {
             current = 0;
-            return epoch is not null && epoch.WrappedValue.TryGetValue(out current) &&
+            return epoch is not null &&
+                epoch.WrappedValue.TryGetValue(out current) &&
                 (expectedEpoch == 0 || current == expectedEpoch);
         }
 
@@ -3705,7 +3710,7 @@ namespace Opc.Ua.XRegistry.Server
                 }
                 return;
             }
-            var attribute = PropertyState<string>.With<VariantBuilder>(labels, value);
+            PropertyState<string> attribute = PropertyState<string>.With<VariantBuilder>(labels, value);
             attribute.NodeId = new NodeId(m_nextInstanceId++, ns);
             attribute.BrowseName = browseName;
             attribute.DisplayName = new LocalizedText(key);

@@ -112,7 +112,8 @@ namespace Opc.Ua.OpenUsd.Client
                     continue;
                 }
                 NodeId candidate = ToLocalComponentId(reference.NodeId);
-                if (reference.NodeClass != NodeClass.Variable || candidate.IsNull ||
+                if (reference.NodeClass != NodeClass.Variable ||
+                    candidate.IsNull ||
                     (!property.IsNull && candidate != property))
                 {
                     throw new ServiceResultException(StatusCodes.BadConfigurationError);
@@ -145,8 +146,10 @@ namespace Opc.Ua.OpenUsd.Client
         /// <summary>
         /// Resolves only NodeIds belonging to the current Session's Server.
         /// </summary>
-        private NodeId ToLocalComponentId(ExpandedNodeId id) =>
-            id.ServerIndex == 0 ? ExpandedNodeId.ToNodeId(id, m_session.NamespaceUris) : NodeId.Null;
+        private NodeId ToLocalComponentId(ExpandedNodeId id)
+        {
+            return id.ServerIndex == 0 ? ExpandedNodeId.ToNodeId(id, m_session.NamespaceUris) : NodeId.Null;
+        }
 
         /// <summary>
         /// Rejects invalid local declarations without allowing unresolved selectors to reach the sink.

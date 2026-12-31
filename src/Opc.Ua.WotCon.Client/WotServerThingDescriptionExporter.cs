@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
 using System.Threading;
@@ -53,8 +54,9 @@ namespace Opc.Ua.WotCon.Client
             var otherApplicationUris = new string[otherServers.Count];
             for (int i = 0; i < otherServers.Count; i++)
             {
-                ISessionBindingProvider provider = otherServers[i] ?? throw new ArgumentException(
-                    "Other Server binding providers must not be null.", nameof(otherServers));
+                ISessionBindingProvider provider = otherServers[i] ??
+                    throw new ArgumentException(
+                        "Other Server binding providers must not be null.", nameof(otherServers));
                 using ISessionClient peer = await provider.CreateBindingAsync(ct).ConfigureAwait(false);
                 otherApplicationUris[i] = await ReadApplicationUriAsync(RequireCurrentBinding(peer), ct)
                     .ConfigureAwait(false);
@@ -114,7 +116,7 @@ namespace Opc.Ua.WotCon.Client
             }
 
             using var certificate = Certificate.FromRawData(peerCertificate);
-            var certificateUris = X509Utils.GetApplicationUrisFromCertificate(certificate);
+            IReadOnlyList<string> certificateUris = X509Utils.GetApplicationUrisFromCertificate(certificate);
             if (certificateUris.Count == 0)
             {
                 throw new ServiceResultException(

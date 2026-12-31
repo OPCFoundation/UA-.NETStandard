@@ -16,7 +16,9 @@ namespace Opc.Ua.AI.Server
     /// </remarks>
     public sealed class AIOptions
     {
-        /// <summary>Configuration section this binds from.</summary>
+        /// <summary>
+        /// Configuration section this binds from.
+        /// </summary>
         public const string SectionName = "AiModelManagement";
 
         /// <summary>

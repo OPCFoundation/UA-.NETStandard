@@ -12,6 +12,7 @@ using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.OpenUsd.Client;
 using Opc.Ua.OpenUsd.Server;
+using Opc.Ua.XRegistry.Server;
 using Pumps;
 
 namespace Opc.Ua.Di.Tests
@@ -251,7 +252,7 @@ namespace Opc.Ua.Di.Tests
             Assert.That(provider.FindMount("robots"), Is.Null);
             OpenUsdHostedStageMount mount = provider.FindMount("pumps")!;
             Assert.That(mount.Stage.ClosureId!.Value, Is.Not.Empty);
-            var group = await mount.Owner.AdmitLocalGroupAsync(mount.Group).ConfigureAwait(false);
+            XRegistryLocalGroupResult group = await mount.Owner.AdmitLocalGroupAsync(mount.Group).ConfigureAwait(false);
             var replacement = new XRegistry.Server.XRegistryLocalPayloadRequest(
                 group.Selection!.ResourceCollections[0], "Plant.usda", "model/vnd.usda", ByteString.From("changed"u8))
             {
@@ -273,7 +274,7 @@ namespace Opc.Ua.Di.Tests
             // Resolved from the generated symbolic constant (an ExpandedNodeId carrying
             // the namespace URI) rather than a numeric literal, so a model renumbering
             // can never silently invalidate this assertion.
-            var repType = ExpandedNodeId.ToNodeId(
+            NodeId repType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdRepresentationType, m_session!.NamespaceUris);
             var connector = new OpenUsdConnector(m_session!, new MockUsdSink());
             string bn = connector.ReadBrowseNameAsync(repType, CancellationToken.None)
@@ -310,7 +311,7 @@ namespace Opc.Ua.Di.Tests
                     Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdRootType, m_session.NamespaceUris)));
 
             // ... and Representations is reachable one hop below it.
-            NodeId openUsdId = ExpandedNodeId.ToNodeId(openUsd.NodeId, m_session.NamespaceUris);
+            var openUsdId = ExpandedNodeId.ToNodeId(openUsd.NodeId, m_session.NamespaceUris);
             var browseRoot = new BrowseDescription
             {
                 NodeId = openUsdId,
@@ -356,7 +357,7 @@ namespace Opc.Ua.Di.Tests
             var connector = new OpenUsdConnector(m_session, new MockUsdSink());
             OpenUsdConnector.RepresentationInfo? representation = await PumpRepAsync(connector).ConfigureAwait(false);
             Assert.That(representation, Is.Not.Null);
-            var stageId = ExpandedNodeId.ToNodeId(
+            NodeId stageId = ExpandedNodeId.ToNodeId(
                 stageChildren.Results[0].References[0].NodeId, m_session.NamespaceUris);
             Assert.That(stageId, Is.EqualTo(representation!.StageNodeId),
                 "The registered stage must match the representation's Stage value.");
@@ -386,7 +387,7 @@ namespace Opc.Ua.Di.Tests
             Assert.That(ExpandedNodeId.ToNodeId(groups[0].TypeDefinition, m_session.NamespaceUris),
                 Is.EqualTo(ExpandedNodeId.ToNodeId(
                     Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdAssetGroupType, m_session.NamespaceUris)));
-            NodeId groupId = ExpandedNodeId.ToNodeId(groups[0].NodeId, m_session.NamespaceUris);
+            var groupId = ExpandedNodeId.ToNodeId(groups[0].NodeId, m_session.NamespaceUris);
             ArrayOf<ReferenceDescription> assetCollections = await BrowseObjectsAsync(
                 groupId, Opc.Ua.ReferenceTypeIds.Organizes).ConfigureAwait(false);
             Assert.That(assetCollections, Has.Count.EqualTo(1));
@@ -612,7 +613,8 @@ namespace Opc.Ua.Di.Tests
             System.Collections.Generic.List<OpenUsdConnector.RepresentationInfo> reps =
                 await connector.DiscoverAllRepresentationsAsync(CancellationToken.None).ConfigureAwait(false);
             NodeId[] targets = reps.SelectMany(r => r.Bindings)
-                .Where(b => b.Enabled && b.Intent == OpenUsdIntentProfile.UsdToUaCommand &&
+                .Where(b => b.Enabled &&
+                    b.Intent == OpenUsdIntentProfile.UsdToUaCommand &&
                     b.SignalRole == OpenUsdSignalRole.Controllable)
                 .Select(b => b.CommandTargetNodeId)
                 .ToArray();
@@ -640,7 +642,7 @@ namespace Opc.Ua.Di.Tests
                 for (int i = 0; i < targets.Length; i++)
                 {
                     DataValue value = response.Results[i * 2];
-                    DataValue access = response.Results[i * 2 + 1];
+                    DataValue access = response.Results[(i * 2) + 1];
                     Assert.That(StatusCode.IsGood(value.StatusCode), Is.True, targets[i].ToString());
                     Assert.That(value.WrappedValue.TryGetValue(out values[i]), Is.True, targets[i].ToString());
                     Assert.That(StatusCode.IsGood(access.StatusCode), Is.True, targets[i].ToString());
@@ -790,7 +792,7 @@ namespace Opc.Ua.Di.Tests
             });
 
             ReferenceDescription owner = await BrowseRepresentationOwnerAsync(plant!).ConfigureAwait(false);
-            NodeId ownerId = ExpandedNodeId.ToNodeId(owner.NodeId, m_session!.NamespaceUris);
+            var ownerId = ExpandedNodeId.ToNodeId(owner.NodeId, m_session!.NamespaceUris);
             ArrayOf<ReferenceDescription> members = await BrowseObjectsAsync(
                 ownerId, Opc.Ua.ReferenceTypeIds.HasComponent, BrowseDirection.Forward).ConfigureAwait(false);
             Assert.That(members.ToList()
@@ -816,7 +818,8 @@ namespace Opc.Ua.Di.Tests
                     .ConfigureAwait(false);
 
             System.Collections.Generic.List<OpenUsdConnector.RepresentationInfo> pumps = reps.FindAll(
-                r => r.PrimPath != null && r.PrimPath.StartsWith(PumpScope, StringComparison.Ordinal) &&
+                r => r.PrimPath != null &&
+                    r.PrimPath.StartsWith(PumpScope, StringComparison.Ordinal) &&
                     r.PrimPath.AsSpan(PumpScope.Length).IndexOf('/') < 0);
 
             Assert.Multiple(() =>
@@ -850,7 +853,8 @@ namespace Opc.Ua.Di.Tests
                     owner.BrowseName.Name!.Replace("_", "_5F", StringComparison.Ordinal)));
                 OpenUsdConnector.BindingInfo shaft = pump.Bindings.Single(
                     b => b.Intent == OpenUsdIntentProfile.UaToUsdTelemetry &&
-                        b.PropertyName == "xformOp:rotateZ" && b.PrimPath == pump.PrimPath + "/Impeller");
+                        b.PropertyName == "xformOp:rotateZ" &&
+                        b.PrimPath == pump.PrimPath + "/Impeller");
                 Assert.That(shaft.SourceNodeId.IsNull, Is.False, pump.PrimPath + " did not resolve its shaft source.");
                 Assert.That(shaft.SourceSemanticId, Is.Null.Or.Empty);
                 Assert.That(shaftNodes.Add(shaft.SourceNodeId), Is.True, "Two pumps share the same shaft Variable.");

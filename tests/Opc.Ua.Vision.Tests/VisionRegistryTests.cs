@@ -82,7 +82,6 @@ namespace Opc.Ua.Vision.Tests
             Assert.That(registry.TryGetPipeline(nullId, out _), Is.False);
         }
 
-
         [Test]
         public void AddFrameMakesItLookupableByBrowseNameAndFrameId()
         {

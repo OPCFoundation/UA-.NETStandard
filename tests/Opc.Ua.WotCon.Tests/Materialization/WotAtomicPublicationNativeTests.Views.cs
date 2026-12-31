@@ -334,9 +334,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 .ConfigureAwait(false);
             var rightBefore = await BrowseStockAsync(StockView("right"), Ua.ReferenceTypeIds.Organizes)
                 .ConfigureAwait(false);
-            var leftWrapper = ExpandedNodeId.ToNodeId(
+            NodeId leftWrapper = ExpandedNodeId.ToNodeId(
                 leftBefore.Single().NodeId, m_server.CurrentInstance.NamespaceUris);
-            var rightWrapper = ExpandedNodeId.ToNodeId(
+            NodeId rightWrapper = ExpandedNodeId.ToNodeId(
                 rightBefore.Single().NodeId, m_server.CurrentInstance.NamespaceUris);
             Assert.That(leftWrapper, Is.Not.EqualTo(rightWrapper));
             Assert.That(leftBefore.Single().NodeClass, Is.EqualTo(NodeClass.Object));

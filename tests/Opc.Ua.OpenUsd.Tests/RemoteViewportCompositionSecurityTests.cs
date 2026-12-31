@@ -17,9 +17,9 @@ using Opc.Ua.Client;
 using Opc.Ua.OpenUsd.Connector.Viewer;
 using Opc.Ua.OpenUsd.Scene;
 using Opc.Ua.OpenUsd.Scene.Conversion;
-using Opc.Ua.Tests;
 using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.OpenUsd.Tests;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.OpenUsd.Client.Tests
 {
@@ -186,7 +186,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         {
             ushort ns = rep.BrowseName.NamespaceIndex;
             rep.PrimPath!.Value = "/World/Target";
-            var source = BaseDataVariableState<double>.With<VariantBuilder>(rep.Parent!);
+            BaseDataVariableState<double> source = BaseDataVariableState<double>.With<VariantBuilder>(rep.Parent!);
             source.Value = 42.0;
             source.NodeId = new NodeId("ViewportSource", ns);
             source.BrowseName = new QualifiedName("Speed", ns);

@@ -61,15 +61,17 @@ namespace Opc.Ua.Wot
             }
             using var document = WotDocument.Parse(image.PlanBytes, m_options);
             int errors = CountErrors(diagnostics);
-            WotProjection? nested = WotProjection.Parse(document, diagnostics);
+            var nested = WotProjection.Parse(document, diagnostics);
             if (nested is null || CountErrors(diagnostics) != errors)
             {
                 return false;
             }
             if (nested.ResultKind != WotDocumentKind.ThingDescription ||
-                nested.LocalAffordances.Count != 0 || nested.References.Count == 0 ||
+                nested.LocalAffordances.Count != 0 ||
+                nested.References.Count == 0 ||
                 !image.Root.TryGetProperty("wot:projects", out JsonElement manifest) ||
-                manifest.ValueKind != JsonValueKind.Array || manifest.GetArrayLength() != nested.Sources.Count)
+                manifest.ValueKind != JsonValueKind.Array ||
+                manifest.GetArrayLength() != nested.Sources.Count)
             {
                 return Fail(WotDiagnosticCode.UnsupportedSchema,
                     "A nested capture must enumerate properties from its exact captured manifest.");
@@ -108,7 +110,8 @@ namespace Opc.Ua.Wot
                 JsonElement entry = manifest[i];
                 string location = ResolveHref(image.Location, source.Href);
                 if (!HasOnlyCapturedMembers(entry, s_capturedManifestTerms) ||
-                    source.MediaType != "application/td+json" || !manifestLocations.Add(location))
+                    source.MediaType != "application/td+json" ||
+                    !manifestLocations.Add(location))
                 {
                     return Fail(WotDiagnosticCode.UnsupportedSchema,
                         "A nested captured manifest must name distinct TDs and only supported manifest fields.");
@@ -157,8 +160,9 @@ namespace Opc.Ua.Wot
                 }
                 selection.Remove(location);
             }
-            return selection.Count == 0 || Fail(WotDiagnosticCode.ProjectionSourceUnresolved,
-                "A nested captured selector must target exactly one manifest source.");
+            return selection.Count == 0 ||
+                Fail(WotDiagnosticCode.ProjectionSourceUnresolved,
+                    "A nested captured selector must target exactly one manifest source.");
 
             bool Fail(WotDiagnosticCode code, string message)
             {
@@ -194,7 +198,8 @@ namespace Opc.Ua.Wot
             {
                 string? reference = provenance.ValueKind == JsonValueKind.String ? provenance.GetString() : null;
                 string fragment = reference is null ? string.Empty : SplitPointer(reference);
-                if (reference is null || ResolveHref(image.Location, SplitDocumentPart(reference)) != image.Location ||
+                if (reference is null ||
+                    ResolveHref(image.Location, SplitDocumentPart(reference)) != image.Location ||
                     !IsProvenancePointer(fragment) ||
                     !TryReadCapturedPropertyPointer(Uri.UnescapeDataString(fragment), out originalName) ||
                     !image.Properties.TryGetProperty(originalName, out JsonElement original) ||
@@ -246,7 +251,8 @@ namespace Opc.Ua.Wot
                         "An inherited pin revisits a captured document.", location);
                     return false;
                 }
-                if (!WotProjection.IsAbsoluteIri(location) || location.Contains('#', StringComparison.Ordinal) ||
+                if (!WotProjection.IsAbsoluteIri(location) ||
+                    location.Contains('#', StringComparison.Ordinal) ||
                     !closure.Captures.TryGetValue(location, out WotCapturedProjectionSource? capture))
                 {
                     AddError(diagnostics, WotDiagnosticCode.ProjectionSourceUnresolved,
@@ -276,10 +282,13 @@ namespace Opc.Ua.Wot
         {
             WotCapturedThingPin expected = capture.Captured;
             WotCapturedThingPin supplied = capture.Supplied;
-            if (expected.Source is not string source || expected.ThingId is not string identity ||
-                expected.VersionId is not string revision || string.IsNullOrWhiteSpace(revision) ||
+            if (expected.Source is not string source ||
+                expected.ThingId is not string identity ||
+                expected.VersionId is not string revision ||
+                string.IsNullOrWhiteSpace(revision) ||
                 expected.ContentDigest.Length != 32 ||
-                supplied.Source is not string suppliedSource || supplied.ThingId is not string suppliedIdentity)
+                supplied.Source is not string suppliedSource ||
+                supplied.ThingId is not string suppliedIdentity)
             {
                 return Fail(WotDiagnosticCode.ProjectionSourceUnresolved,
                     "The inherited capture does not identify an independently authenticated revision.");
@@ -334,20 +343,25 @@ namespace Opc.Ua.Wot
             return document.Kind == WotDocumentKind.ThingDescription &&
                 (nested ? HasCapturedPlanType(root) : HasCapturedValue(root, "@type", "Thing")) &&
                 HasOnlyCapturedMembers(root, nested ? s_capturedNestedTerms : s_capturedImageTerms) &&
-                HasCapturedContext(root) && HasCapturedSecurity(root) && HasCapturedString(root, "title", out _) &&
+                HasCapturedContext(root) &&
+                HasCapturedSecurity(root) &&
+                HasCapturedString(root, "title", out _) &&
                 result.ContentType is null or "application/td+json" &&
                 HasCapturedValue(root, "id", capture.Captured.ThingId) &&
                 root.TryGetProperty("version", out JsonElement version) &&
                 HasOnlyCapturedMembers(version, s_capturedVersionTerms) &&
                 HasCapturedValue(version, "instance", capture.Captured.VersionId) &&
-                root.TryGetProperty("properties", out JsonElement properties) && HasOnlyCapturedMembers(properties) &&
+                root.TryGetProperty("properties", out JsonElement properties) &&
+                HasOnlyCapturedMembers(properties) &&
                 (!root.TryGetProperty("links", out JsonElement links) || links.ValueKind == JsonValueKind.Array);
         }
 
         private static bool HasCapturedPlanType(JsonElement root)
         {
-            return root.TryGetProperty("@type", out JsonElement types) && types.ValueKind == JsonValueKind.Array &&
-                types.GetArrayLength() == 2 && types[0].ValueKind == JsonValueKind.String &&
+            return root.TryGetProperty("@type", out JsonElement types) &&
+                types.ValueKind == JsonValueKind.Array &&
+                types.GetArrayLength() == 2 &&
+                types[0].ValueKind == JsonValueKind.String &&
                 types[1].ValueKind == JsonValueKind.String &&
                 ((types[0].GetString() == "Thing" && WotProjection.IsProjectionType(types[1])) ||
                     (WotProjection.IsProjectionType(types[0]) && types[1].GetString() == "Thing"));
@@ -381,8 +395,10 @@ namespace Opc.Ua.Wot
             public HashSet<string> UsedLocations { get; } = new(StringComparer.Ordinal);
             public HashSet<string> VerifiedOwners { get; } = new(StringComparer.Ordinal);
             public HashSet<(string Location, string Digest)> VerifiedReplay { get; } = [];
+
             public Dictionary<string, Dictionary<string, CapturedScalar>> NestedMembers { get; } =
                 new(StringComparer.Ordinal);
+
             public SortedDictionary<string, string> Links { get; } = new(WotCodePointComparer.Instance);
         }
 

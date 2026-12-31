@@ -92,7 +92,7 @@ namespace Opc.Ua.XRegistry.Tests
         {
             ITelemetryContext telemetry = DefaultTelemetry.Create(_ => { });
             using var ownedTelemetry = telemetry as IDisposable;
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(telemetry);
+            var context = ServiceMessageContext.CreateEmpty(telemetry);
             context.NamespaceUris.Append(kNamespace);
             context.Factory.EnsureXRegistryTypes();
             byte[] binary = CoreUtils.FromHexString(hex.Replace(" ", string.Empty, StringComparison.Ordinal));

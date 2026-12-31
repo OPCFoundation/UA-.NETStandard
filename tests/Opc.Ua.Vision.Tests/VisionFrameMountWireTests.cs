@@ -22,8 +22,9 @@ namespace Opc.Ua.Vision.Tests
     public sealed class VisionFrameMountWireTests
     {
         [Test]
-        public Task StaticTransformIsAScalarVisionPoseOnTheWire() =>
-            WithSessionAsync(ConfigureNodes, async (session, nodes, ct) =>
+        public Task StaticTransformIsAScalarVisionPoseOnTheWire()
+        {
+            return WithSessionAsync(ConfigureNodes, async (session, nodes, ct) =>
             {
                 ushort vision = VisionNamespaceIndex(session);
                 var browser = new Browser(session)
@@ -36,7 +37,7 @@ namespace Opc.Ua.Vision.Tests
                     .ConfigureAwait(false);
                 ReferenceDescription transform = children.ToArray()!.Single(reference =>
                     reference.BrowseName == new QualifiedName("Transform", vision));
-                NodeId transformId = ExpandedNodeId.ToNodeId(transform.NodeId, session.NamespaceUris);
+                var transformId = ExpandedNodeId.ToNodeId(transform.NodeId, session.NamespaceUris);
                 ReadResponse response = await session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                     [
                         new ReadValueId { NodeId = transformId, AttributeId = Attributes.DataType },
@@ -54,11 +55,13 @@ namespace Opc.Ua.Vision.Tests
                     Assert.That(rank, Is.EqualTo(ValueRanks.Scalar));
                 });
             });
+        }
 
         [TestCase(false)]
         [TestCase(true)]
-        public Task MountedSensorHasOneReciprocalFrameReference(bool explicitMount) =>
-            WithSessionAsync(ConfigureNodes, async (session, nodes, ct) =>
+        public Task MountedSensorHasOneReciprocalFrameReference(bool explicitMount)
+        {
+            return WithSessionAsync(ConfigureNodes, async (session, nodes, ct) =>
             {
                 NodeId sensor = explicitMount ? nodes.ExplicitSensor : nodes.InferredSensor;
                 NodeId frame = explicitMount ? nodes.MountB : nodes.MountA;
@@ -97,6 +100,7 @@ namespace Opc.Ua.Vision.Tests
                     .ConfigureAwait(false);
                 Assert.That(afterDeletion.Count, Is.Zero);
             });
+        }
 
         private static ConfiguredNodes ConfigureNodes(IVisionBuildContext context)
         {

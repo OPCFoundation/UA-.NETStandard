@@ -387,8 +387,12 @@ namespace Opc.Ua.Wot
                 _ when identifier.TryGetValue(out ByteString bytes) => ('b', Convert.ToBase64String(bytes.ToArray())),
                 _ => throw new ArgumentException("The type must have a concrete native identifier.", nameof(identifier))
             };
-            return "urn:opcua:wot:model:" + EncodeDocumentIdComponent(modelUri) +
-                ":" + kind + "=" + EncodeDocumentIdComponent(value);
+            return "urn:opcua:wot:model:" +
+                EncodeDocumentIdComponent(modelUri) +
+                ":" +
+                kind +
+                "=" +
+                EncodeDocumentIdComponent(value);
         }
 
         /// <summary>
@@ -639,7 +643,9 @@ namespace Opc.Ua.Wot
             return builder.ToString();
         }
 
-        /// <summary>Strict UTF-8 prevents lossy identities for malformed strings.</summary>
+        /// <summary>
+        /// Strict UTF-8 prevents lossy identities for malformed strings.
+        /// </summary>
         private static readonly UTF8Encoding s_documentIdEncoding = new(false, true);
     }
 }

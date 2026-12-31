@@ -36,7 +36,10 @@ namespace Opc.Ua.OpenUsd.Tests
             instrument.ApiSchemas.Add(new UsdApiSchema("CesiumGlobeAnchorSchemaAPI"));
             instrument.ApiSchemas.Add(new UsdApiSchema("CollectionAPI:components") { ExpansionRule = "explicitOnly" });
             instrument.Attributes.Add(new UsdAttribute("calibration:bias", "double") { Value = UsdValue.From(-0.125) });
-            instrument.Attributes.Add(new UsdAttribute("cesium:anchor:height", "double") { Value = UsdValue.From(62.75) });
+            instrument.Attributes.Add(new UsdAttribute("cesium:anchor:height", "double")
+            {
+                Value = UsdValue.From(62.75)
+            });
             instrument.Attributes.Add(new UsdAttribute("collection:components:expansionRule", "token")
             {
                 Value = UsdValue.FromToken("explicitOnly")
@@ -49,8 +52,11 @@ namespace Opc.Ua.OpenUsd.Tests
             });
 
             MaterializedScene scene = MaterializationHarness.Materialize(stage);
-            UsdPrimState frame = MaterializationHarness.ChildrenOfType<UsdPrimState>(scene.Context, scene.Stage).Single();
-            Assert.That(frame.TypeDefinitionId, Is.EqualTo(new NodeId(Scene.ObjectTypes.UsdGeomXformType, scene.Namespace)));
+            UsdPrimState frame =
+                MaterializationHarness.ChildrenOfType<UsdPrimState>(scene.Context, scene.Stage).Single();
+            Assert.That(
+                frame.TypeDefinitionId,
+                Is.EqualTo(new NodeId(Scene.ObjectTypes.UsdGeomXformType, scene.Namespace)));
             Assert.That(frame.TypeName!.Value, Is.EqualTo("Xform"));
             Assert.That(frame.Specifier!.Value, Is.EqualTo(UsdSpecifierEnum.Over));
             Assert.That(frame.Kind!.Value, Is.EqualTo(UsdPrimKindEnum.Assembly));
@@ -68,12 +74,14 @@ namespace Opc.Ua.OpenUsd.Tests
             foreach (UsdAttributeState value in values)
             {
                 Assert.That(value.ReferenceTypeId, Is.EqualTo(Ua.ReferenceTypeIds.HasComponent));
-                Assert.That(value.TypeDefinitionId, Is.EqualTo(new NodeId(Scene.VariableTypes.UsdAttributeType, scene.Namespace)));
+                Assert.That(
+                    value.TypeDefinitionId,
+                    Is.EqualTo(new NodeId(Scene.VariableTypes.UsdAttributeType, scene.Namespace)));
                 Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
             }
             Assert.That(scene.Attr("/Frame/Probe.calibration:bias").Value, Is.EqualTo(Variant.From(-0.125)));
             Assert.That(scene.Attr("/Frame/Probe.cesium:anchor:height").Value, Is.EqualTo(Variant.From(62.75)));
-            var schemas = scene.AppliedSchemas<UsdApiSchemaState>("/Frame/Probe");
+            List<UsdApiSchemaState> schemas = scene.AppliedSchemas<UsdApiSchemaState>("/Frame/Probe");
             string[] tokens = ["CalibrationAPI", "CesiumGlobeAnchorSchemaAPI", "CollectionAPI:components"];
             Assert.That(schemas.Select(s => s.SchemaName!.Value), Is.EquivalentTo(tokens));
             foreach (UsdApiSchemaState schema in schemas)
@@ -88,7 +96,9 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(scene.Attr("/Frame/Probe.collection:components:expansionRule").Value,
                 Is.EqualTo(Variant.From(collection.ExpansionRule.Value)));
             UsdCompositionArcState payload = scene.CompositionArcs("/Frame/Probe").Single();
-            Assert.That(payload.TypeDefinitionId, Is.EqualTo(new NodeId(Scene.ObjectTypes.UsdCompositionArcType, scene.Namespace)));
+            Assert.That(
+                payload.TypeDefinitionId,
+                Is.EqualTo(new NodeId(Scene.ObjectTypes.UsdCompositionArcType, scene.Namespace)));
             Assert.That(payload.ArcKind!.Value, Is.EqualTo(UsdArcKindEnum.Payload));
             Assert.That(payload.ListPosition!.Value, Is.EqualTo(UsdListOpTypeEnum.Prepend));
             Assert.That(payload.AssetPath!.Value, Is.EqualTo("instruments/probe.usda"));
@@ -104,7 +114,8 @@ namespace Opc.Ua.OpenUsd.Tests
         [NonParallelizable]
         public void NativeStagesAgreeOnMeshTopologyDefaultsAndOrderedPathsAfterExport()
         {
-            const string input = "#usda 1.0\n" + """
+            const string input = "#usda 1.0\n" +
+                """
                 (
                     defaultPrim = "Bench"
                     upAxis = "Z"
@@ -128,7 +139,9 @@ namespace Opc.Ua.OpenUsd.Tests
             string[] targets = ["/Bench.drive", "/Unloaded", "/Bench"];
             MaterializedScene scene = MaterializationHarness.Materialize(UsdaReader.Parse(input, "CuttingTable"));
             UsdPrimState mesh = scene.Prim("/Bench/Blade");
-            Assert.That(mesh.TypeDefinitionId, Is.EqualTo(new NodeId(Scene.ObjectTypes.UsdGeomMeshType, scene.Namespace)));
+            Assert.That(
+                mesh.TypeDefinitionId,
+                Is.EqualTo(new NodeId(Scene.ObjectTypes.UsdGeomMeshType, scene.Namespace)));
             UsdAttributeState points = scene.Attr("/Bench/Blade.points");
             Assert.That(points.UsdTypeName!.Value, Is.EqualTo("point3f[]"));
             Assert.That(points.ValueRank, Is.EqualTo(ValueRanks.TwoDimensions));
@@ -137,7 +150,9 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(vertices.Dimensions, Has.Length.EqualTo(2).And.All.EqualTo(3));
             Assert.That(vertices.Span.ToArray(), Is.EqualTo(new float[] { 0, 0, 0, 2, 0, 0, 0, 3, 1 }));
             Assert.That(scene.Attr("/Bench/Blade.faceVertexCounts").Value, Is.EqualTo(Variant.From((ArrayOf<int>)[3])));
-            Assert.That(scene.Attr("/Bench/Blade.faceVertexIndices").Value, Is.EqualTo(Variant.From((ArrayOf<int>)[2, 0, 1])));
+            Assert.That(
+                scene.Attr("/Bench/Blade.faceVertexIndices").Value,
+                Is.EqualTo(Variant.From((ArrayOf<int>)[2, 0, 1])));
             UsdAttributeState bias = scene.Attr("/Bench/Blade.bias");
             Assert.That(bias.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(bias.Value, Is.EqualTo(Variant.From(0.625)));
@@ -149,7 +164,9 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(relation.TargetPaths!.Value.ToArray(), Is.EqualTo(targets));
             NodeId bench = scene.Prim("/Bench").NodeId;
             Assert.That(relation.Targets!.Value.ToArray(), Is.EqualTo(new[] { drive, NodeId.Null, bench }));
-            Assert.That(Edges(relation, Scene.ReferenceTypeIds.HasUsdRelationshipTarget), Is.EquivalentTo(new[] { drive, bench }));
+            Assert.That(
+                Edges(relation, Scene.ReferenceTypeIds.HasUsdRelationshipTarget),
+                Is.EquivalentTo(new[] { drive, bench }));
             Assert.That(Edges(mesh, Scene.ReferenceTypeIds.HasUsdRelationshipTarget), Is.Empty);
 
             string directory = Directory.CreateTempSubdirectory("usd-mesh-").FullName;
@@ -162,10 +179,10 @@ namespace Opc.Ua.OpenUsd.Tests
                 _ = Native.UsdPluginRegistry.Register(Path.Combine(AppContext.BaseDirectory, "usd", "plugInfo.json"));
                 Assert.That(Native.OpenUsdInfo.Version, Is.Not.Empty);
                 TestContext.Out.WriteLine("OpenUSD SDK: " + Native.OpenUsdInfo.Version);
-                using Native.UsdStage source = Native.UsdStage.Open(original);
-                using Native.UsdStage destination = Native.UsdStage.Open(output);
-                var before = Inspect(source);
-                var after = Inspect(destination);
+                using var source = Native.UsdStage.Open(original);
+                using var destination = Native.UsdStage.Open(output);
+                Dictionary<string, Native.UsdAttributePropertySnapshot> before = Inspect(source);
+                Dictionary<string, Native.UsdAttributePropertySnapshot> after = Inspect(destination);
                 Assert.That(after.Keys, Is.EquivalentTo(before.Keys));
                 foreach ((string name, Native.UsdAttributePropertySnapshot expected) in before)
                 {
@@ -184,7 +201,8 @@ namespace Opc.Ua.OpenUsd.Tests
             NodeId[] Edges(NodeState owner, ExpandedNodeId type)
             {
                 var edges = new List<IReference>();
-                owner.GetReferences(scene.Context, edges, ExpandedNodeId.ToNodeId(type, scene.Context.NamespaceUris), false);
+                owner.GetReferences(
+                    scene.Context, edges, ExpandedNodeId.ToNodeId(type, scene.Context.NamespaceUris), false);
                 return edges.Select(e => ExpandedNodeId.ToNodeId(e.TargetId, scene.Context.NamespaceUris)).ToArray();
             }
 
@@ -200,9 +218,10 @@ namespace Opc.Ua.OpenUsd.Tests
                 Assert.That(units.UpAxis, Is.EqualTo(Native.UsdStageUpAxis.Z));
                 Assert.That(units.IsMetersPerUnitAuthored, Is.True);
                 Assert.That(units.MetersPerUnit, Is.EqualTo(0.125));
-                var snapshot = stage.GetPrimPropertySnapshot("/Bench/Blade", null, Native.UsdPropertyInspectionLimits.Default);
+                var snapshot = stage
+                    .GetPrimPropertySnapshot("/Bench/Blade", null, Native.UsdPropertyInspectionLimits.Default);
                 Assert.That(snapshot.IsComplete, Is.True);
-                var authored = snapshot.Properties.Where(p => p.IsAuthored).ToArray();
+                Native.UsdPropertySnapshot[] authored = snapshot.Properties.Where(p => p.IsAuthored).ToArray();
                 var attrs = authored.OfType<Native.UsdAttributePropertySnapshot>().ToDictionary(a => a.Name);
                 string[] names = ["points", "faceVertexCounts", "faceVertexIndices", "bias"];
                 Assert.That(attrs.Keys, Is.EquivalentTo(names));

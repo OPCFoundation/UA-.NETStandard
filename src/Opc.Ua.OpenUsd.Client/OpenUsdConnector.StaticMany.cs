@@ -42,9 +42,11 @@ namespace Opc.Ua.OpenUsd.Client
                 {
                     ReferenceDescription edge = edges[i];
                     NodeId member = ToLocalComponentId(edge.NodeId);
-                    if (edge.NodeClass != NodeClass.Object || member.IsNull ||
+                    if (edge.NodeClass != NodeClass.Object ||
+                        member.IsNull ||
                         !await IsComponentTypeOfAsync(ToLocalComponentId(edge.TypeDefinition),
-                            component.ComponentTypeDefinition, ct).ConfigureAwait(false) || !seen.Add(member))
+                            component.ComponentTypeDefinition, ct).ConfigureAwait(false) ||
+                        !seen.Add(member))
                     {
                         continue;
                     }
@@ -195,7 +197,9 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 ReferenceDescription addIn = addIns[i];
                 NodeId id = ToLocalComponentId(addIn.NodeId);
-                if (addIn.NodeClass != NodeClass.Object || id.IsNull || id == first ||
+                if (addIn.NodeClass != NodeClass.Object ||
+                    id.IsNull ||
+                    id == first ||
                     !await IsComponentTypeOfAsync(ToLocalComponentId(addIn.TypeDefinition),
                         m_representationTypeId, ct).ConfigureAwait(false))
                 {
@@ -215,8 +219,9 @@ namespace Opc.Ua.OpenUsd.Client
         /// </summary>
         private async ValueTask<bool> IsComponentTypeOfAsync(NodeId actual, NodeId expected, CancellationToken ct)
         {
-            return !actual.IsNull && (actual == expected ||
-                await m_session.NodeCache.IsTypeOfAsync(actual, expected, ct).ConfigureAwait(false));
+            return !actual.IsNull &&
+                (actual == expected ||
+                    await m_session.NodeCache.IsTypeOfAsync(actual, expected, ct).ConfigureAwait(false));
         }
 
         /// <summary>
@@ -224,7 +229,9 @@ namespace Opc.Ua.OpenUsd.Client
         /// </summary>
         private static void ValidateStaticManyScope(string scope)
         {
-            if (scope.Length < 2 || scope[0] != '/' || scope.Length >= UsdFileSink.MaxPrimPathLength - 1 ||
+            if (scope.Length < 2 ||
+                scope[0] != '/' ||
+                scope.Length >= UsdFileSink.MaxPrimPathLength - 1 ||
                 !UsdFileSink.IsValidPrimPath(scope))
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError);
@@ -232,8 +239,10 @@ namespace Opc.Ua.OpenUsd.Client
             int depth = 0;
             for (int i = 0; i < scope.Length; i++)
             {
-                if (scope[i] == '/' && (++depth >= UsdFileSink.MaxPrimPathDepth ||
-                    i + 1 == scope.Length || scope[i + 1] == '/'))
+                if (scope[i] == '/' &&
+                    (++depth >= UsdFileSink.MaxPrimPathDepth ||
+                        i + 1 == scope.Length ||
+                    scope[i + 1] == '/'))
                 {
                     throw new ServiceResultException(StatusCodes.BadConfigurationError);
                 }

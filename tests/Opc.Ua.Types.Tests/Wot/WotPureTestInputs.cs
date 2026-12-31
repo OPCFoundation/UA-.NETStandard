@@ -153,22 +153,34 @@ namespace Opc.Ua.Types.Tests.Wot
             return new JsonObject { ["anonymous"] = new JsonObject { ["scheme"] = "nosec" } };
         }
 
-        /// <summary>The captured Thing's logical identifier.</summary>
+        /// <summary>
+        /// The captured Thing's logical identifier.
+        /// </summary>
         internal const string SourceThingId = "urn:fixture:captured-source";
 
-        /// <summary>The captured Thing's document location.</summary>
+        /// <summary>
+        /// The captured Thing's document location.
+        /// </summary>
         internal const string SourceLocation = "https://capture.invalid/doc/source.td.json";
 
-        /// <summary>The selected nested leaf's original document location.</summary>
+        /// <summary>
+        /// The selected nested leaf's original document location.
+        /// </summary>
         internal const string NestedLeafLocation = "https://capture.invalid/leaf/state.td.json";
 
-        /// <summary>The expected Incremental compatibility line.</summary>
+        /// <summary>
+        /// The expected Incremental compatibility line.
+        /// </summary>
         internal const string Line = "urn:fixture:compatibility-line";
 
-        /// <summary>The property name named by the member's binding.</summary>
+        /// <summary>
+        /// The property name named by the member's binding.
+        /// </summary>
         internal const string SelectedName = "selected/state";
 
-        /// <summary>The original property whose pointer must survive composition.</summary>
+        /// <summary>
+        /// The original property whose pointer must survive composition.
+        /// </summary>
         internal const string OriginalName = "original/state~%";
     }
 }

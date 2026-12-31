@@ -48,7 +48,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             await graph.RequireTypeAsync(descriptor, 27);
             Assert.That(descriptor, Is.EqualTo(stage.NodeId));
             string marker = await ReadMarkerAsync(session, stage);
-            var stageFields = await graph.FieldsAsync(descriptor);
+            Dictionary<QualifiedName, NodeId> stageFields = await graph.FieldsAsync(descriptor);
             Assert.That(stageFields.ContainsKey(graph.Binding("SessionLayerIdentifier")), Is.False);
             Assert.That(await ValueAsync(session, stageFields[graph.Binding("RootLayerIdentifier")]),
                 Is.EqualTo(Variant.From("assembly.usda")));
@@ -87,7 +87,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             foreach (NodeId entry in entries)
             {
                 await graph.RequireTypeAsync(entry, 183);
-                var fields = await graph.FieldsAsync(entry);
+                Dictionary<QualifiedName, NodeId> fields = await graph.FieldsAsync(entry);
                 Assert.That(fields.ContainsKey(graph.Binding("OriginResourceXid")), Is.False);
                 Variant selected = await ValueAsync(session, fields[graph.Binding("AssetNodeId")]);
                 Assert.That(selected.TryGetValue(out NodeId logical), Is.True);
@@ -110,7 +110,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     Is.EqualTo(Variant.From(1)));
                 foreach (NodeId file in new[] { logical, exact })
                 {
-                    var metadata = await graph.FieldsAsync(file);
+                    Dictionary<QualifiedName, NodeId> metadata = await graph.FieldsAsync(file);
                     Assert.That(await ValueAsync(session, metadata[graph.Binding("AssetIdentifier")]),
                         Is.EqualTo(Variant.From(expected.Identifier)));
                     Assert.That(await ValueAsync(session, metadata[graph.Binding("Digest")]), Is.EqualTo(digest));
@@ -121,7 +121,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     Assert.That(await ValueAsync(session, metadata[graph.Cloud("ContentType")]),
                         Is.EqualTo(Variant.From(expected.MediaType)));
                 }
-                var properties = await graph.FieldsAsync(exact);
+                Dictionary<QualifiedName, NodeId> properties = await graph.FieldsAsync(exact);
                 Variant length = await ValueAsync(session, properties[new QualifiedName("Size")]);
                 Assert.That(length.TryGetValue(out ulong bytes), Is.True);
                 Assert.That(bytes, Is.EqualTo((ulong)expected.Bytes.Length));
@@ -199,7 +199,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             Assert.That(entries, Has.Length.EqualTo(2));
             foreach (NodeId entry in entries)
             {
-                var fields = await graph.FieldsAsync(entry);
+                Dictionary<QualifiedName, NodeId> fields = await graph.FieldsAsync(entry);
                 Assert.That(fields, Has.Count.EqualTo(6));
                 var writes = new List<WriteValue>();
                 var original = new Dictionary<NodeId, Variant>();
@@ -230,7 +230,9 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 Assert.That(response.Results.Count, Is.EqualTo(writes.Count));
                 for (int i = 0; i < writes.Count; i++)
                 {
-                    Assert.That(response.Results[i], Is.EqualTo(StatusCodes.BadNotWritable), writes[i].NodeId.ToString());
+                    Assert.That(
+                        response.Results[i],
+                        Is.EqualTo(StatusCodes.BadNotWritable), writes[i].NodeId.ToString());
                     Assert.That(await ValueAsync(session, writes[i].NodeId), Is.EqualTo(original[writes[i].NodeId]));
                 }
             }
@@ -282,13 +284,20 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
         internal sealed class Inventory(ISession session)
         {
-            public QualifiedName Binding(string name) => new(name, m_binding);
-            public QualifiedName Cloud(string name) => new(name, m_cloud);
+            public QualifiedName Binding(string name)
+            {
+                return new(name, m_binding);
+            }
+
+            public QualifiedName Cloud(string name)
+            {
+                return new(name, m_cloud);
+            }
 
             public NodeId Local(ReferenceDescription reference)
             {
                 Assert.That(reference.NodeId.ServerIndex, Is.Zero);
-                NodeId id = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
                 Assert.That(id.IsNull, Is.False);
                 return id;
             }
@@ -306,14 +315,22 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 return references;
             }
 
-            public async Task<NodeId[]> MembersAsync(NodeId node) =>
-                (await BrowseAsync(node, Ua.ReferenceTypeIds.Organizes)).Select(Local).ToArray();
+            public async Task<NodeId[]> MembersAsync(NodeId node)
+            {
+                return (await BrowseAsync(node, Ua.ReferenceTypeIds.Organizes)).Select(Local).ToArray();
+            }
 
-            public async Task<NodeId> ComponentAsync(NodeId node, string name) =>
-                Local((await BrowseAsync(node, Ua.ReferenceTypeIds.HasComponent)).Single(r => r.BrowseName == Binding(name)));
+            public async Task<NodeId> ComponentAsync(NodeId node, string name)
+            {
+                return Local((await BrowseAsync(node, Ua.ReferenceTypeIds.HasComponent))
+                    .Single(r => r.BrowseName == Binding(name)));
+            }
 
-            public async Task<Dictionary<QualifiedName, NodeId>> FieldsAsync(NodeId node) =>
-                (await BrowseAsync(node, Ua.ReferenceTypeIds.HasProperty)).ToDictionary(r => r.BrowseName, Local);
+            public async Task<Dictionary<QualifiedName, NodeId>> FieldsAsync(NodeId node)
+            {
+                return (await BrowseAsync(node, Ua.ReferenceTypeIds.HasProperty))
+                    .ToDictionary(r => r.BrowseName, Local);
+            }
 
             public async Task<string> StringAsync(NodeId node, QualifiedName name)
             {
@@ -323,7 +340,10 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 return text;
             }
 
-            public Task RequireTypeAsync(NodeId node, uint expected) => RequireTypeAsync(node, new NodeId(expected, m_binding));
+            public Task RequireTypeAsync(NodeId node, uint expected)
+            {
+                return RequireTypeAsync(node, new NodeId(expected, m_binding));
+            }
 
             public async Task RequireTypeAsync(NodeId node, NodeId expected)
             {
@@ -352,7 +372,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                     .Single()), Is.EqualTo(folder));
                 Assert.That(Local((await BrowseAsync(folder, Ua.ReferenceTypeIds.HasComponent, BrowseDirection.Inverse))
                     .Single()), Is.EqualTo(logical));
-                var fields = await FieldsAsync(exact);
+                Dictionary<QualifiedName, NodeId> fields = await FieldsAsync(exact);
                 Assert.That(fields.ContainsKey(Cloud("ResourceId")), Is.False);
                 Assert.That(fields.ContainsKey(Cloud("VersionId")), Is.False);
                 Assert.That((await BrowseAsync(exact, Ua.ReferenceTypeIds.HasComponent))
@@ -361,6 +381,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             }
 
             private readonly ushort m_binding = checked((ushort)session.NamespaceUris.GetIndex(Namespaces.OpenUSD));
+
             private readonly ushort m_cloud = checked((ushort)session.NamespaceUris.GetIndex(
                 XRegistryWellKnown.XRegistryNamespaceUri));
         }

@@ -217,7 +217,7 @@ namespace Opc.Ua.XRegistry.Tests
             EventFilter filter,
             NamespaceTable namespaceUris)
         {
-            var expected = ExpandedNodeId.ToNodeId(
+            NodeId expected = ExpandedNodeId.ToNodeId(
                 ObjectTypeIds.GroupCreatedEventType,
                 namespaceUris);
             return Field(evt, filter, Ua.BrowseNames.EventType)

@@ -74,7 +74,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             using ICertificateStore trust = receiver.SecurityConfiguration.TrustedPeerCertificates.OpenStore(telemetry);
             foreach (CertificateEntry certificate in certificates)
             {
-                using Certificate publicCertificate = Certificate.FromRawData(certificate.Certificate.RawData);
+                using var publicCertificate = Certificate.FromRawData(certificate.Certificate.RawData);
                 await trust.AddAsync(publicCertificate).ConfigureAwait(false);
             }
             await receiver.CertificateManager!.UpdateAsync(receiver.SecurityConfiguration, receiver.ApplicationUri)
@@ -100,7 +100,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             return channel.EndpointDescription?.SecurityMode == MessageSecurityMode.SignAndEncrypt &&
                 channel.EndpointDescription.SecurityPolicyUri == SecurityPolicies.Basic256Sha256 &&
-                !channel.ClientChannelCertificate.IsEmpty && !header.AuthenticationToken.IsNull;
+                !channel.ClientChannelCertificate.IsEmpty &&
+                !header.AuthenticationToken.IsNull;
         }
 
         private sealed partial class SignedReadServer(ITelemetryContext telemetry) : ReferenceServer(telemetry)
@@ -109,7 +110,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             /// Inspects the stock Read response before encoding and optionally requests a native ServiceFault.
             /// </summary>
             public Func<SecureChannelContext, RequestHeader, ArrayOf<ReadValueId>, ReadResponse, ServiceResult?>?
-                InjectReadResponse { get; set; }
+                InjectReadResponse
+            { get; set; }
 
             public override async ValueTask<ReadResponse> ReadAsync(
                 SecureChannelContext secureChannelContext,

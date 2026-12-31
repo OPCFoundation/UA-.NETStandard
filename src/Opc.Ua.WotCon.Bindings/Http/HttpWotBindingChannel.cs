@@ -750,7 +750,8 @@ namespace Opc.Ua.WotCon.Bindings.Http
                 return [];
             }
             int max = m_context.Bounds.MaxPayloadBytes;
-            if (method != HttpMethod.Head && response.StatusCode != HttpStatusCode.NoContent &&
+            if (method != HttpMethod.Head &&
+                response.StatusCode != HttpStatusCode.NoContent &&
                 content.Headers.ContentLength > max)
             {
                 throw new InvalidOperationException(

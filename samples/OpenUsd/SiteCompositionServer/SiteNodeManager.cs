@@ -31,8 +31,10 @@ namespace SiteComposition
         /// <summary>
         /// Adds the sample's Registry and hosted stage.
         /// </summary>
-        public static IOpcUaServerBuilder AddSiteOpenUsd(this IOpcUaServerBuilder builder) =>
-            Stage.Register(builder);
+        public static IOpcUaServerBuilder AddSiteOpenUsd(this IOpcUaServerBuilder builder)
+        {
+            return Stage.Register(builder);
+        }
     }
 
     /// <summary>
@@ -235,7 +237,6 @@ namespace SiteComposition
             AddSubordinate(site, ns, "Powerhouse", s_generatorComponentId, PowerhousePrimPath,
                 m_options.GeneratorServerUri, m_options.GeneratorComponentId, m_options.GeneratorServerEndpointUrl);
 
-
             // The representation is built after its owner was registered, so it has
             // to register its own subtree - otherwise it browses from nowhere and a
             // connector reports that the server publishes no representation at all.
@@ -274,8 +275,10 @@ namespace SiteComposition
             {
                 return;
             }
-            if (!Uri.TryCreate(serverUri, UriKind.Absolute, out _) || componentId.IsNull ||
-                string.IsNullOrEmpty(componentId.NamespaceUri) || componentId.ServerIndex != 0)
+            if (!Uri.TryCreate(serverUri, UriKind.Absolute, out _) ||
+                componentId.IsNull ||
+                string.IsNullOrEmpty(componentId.NamespaceUri) ||
+                componentId.ServerIndex != 0)
             {
                 throw new InvalidOperationException("Site federation requires an exact application URI and Object ID.");
             }

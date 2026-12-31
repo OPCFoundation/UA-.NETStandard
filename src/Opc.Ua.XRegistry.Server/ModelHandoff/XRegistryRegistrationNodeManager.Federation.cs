@@ -71,8 +71,10 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     return XRegistryProxyAdmissionResult.Denied(StatusCodes.BadInvalidState);
                 }
-                if (!relocation && (m_logicalResources.ContainsKey(new ResourceIdentityKey(group.NodeId,
-                    request.ResourceId)) || HasChildNamed(collection, request.ResourceId)))
+                if (!relocation &&
+                    (m_logicalResources.ContainsKey(new ResourceIdentityKey(group.NodeId,
+                        request.ResourceId)) ||
+                    HasChildNamed(collection, request.ResourceId)))
                 {
                     return XRegistryProxyAdmissionResult.Denied(StatusCodes.BadBrowseNameDuplicated);
                 }
@@ -304,7 +306,7 @@ namespace Opc.Ua.XRegistry.Server
                         return XRegistryProxyAdmissionResult.Denied(StatusCodes.BadUserAccessDenied);
                     }
                     Context.ServerUris.GetIndexOrAppend(binding.Target.ServerUri);
-                    XRegistryStateDecision decision = XRegistryStateDecision.Durable(current);
+                    var decision = XRegistryStateDecision.Durable(current);
                     try
                     {
                         NodeId nodeId = await PlaceProxyLocked(group, collection, key, request, cancellationToken)
@@ -415,7 +417,8 @@ namespace Opc.Ua.XRegistry.Server
             XRegistryProxyBinding binding)
         {
             if (!TryReadBindings(policy, candidate, out ArrayOf<XRegistryProxyBinding> next) ||
-                FindBinding(next, binding.Proxy) is not { } written || !written.Matches(binding))
+                FindBinding(next, binding.Proxy) is not { } written ||
+                !written.Matches(binding))
             {
                 return false;
             }

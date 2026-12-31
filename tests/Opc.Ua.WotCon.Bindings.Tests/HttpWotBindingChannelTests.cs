@@ -224,7 +224,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             using var cancellation = new CancellationTokenSource();
             await using IWotBindingChannel channel = await registry.OpenChannelAsync(form).ConfigureAwait(false);
             Task<WotReadResult> read = channel.ReadAsync(cancellation.Token).AsTask();
-            TimeSpan testLimit = TimeSpan.FromSeconds(10);
+            var testLimit = TimeSpan.FromSeconds(10);
             try
             {
                 await readyForBody.Task.WaitAsync(testLimit).ConfigureAwait(false);

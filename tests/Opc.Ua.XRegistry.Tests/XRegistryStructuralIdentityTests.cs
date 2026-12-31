@@ -168,11 +168,11 @@ namespace Opc.Ua.XRegistry.Tests
             XRegistryCollectionKey first = CreateResourceCollection();
             XRegistryEntityKey group = first.Owner;
             var second = XRegistryCollectionKey.ForResources(group, "manifests");
-            var groupCollection = group.OwningCollection!;
+            XRegistryCollectionKey groupCollection = group.OwningCollection!;
             XRegistryEntityKey root = groupCollection.Owner;
             var otherGroupCollection = XRegistryCollectionKey.ForGroups(root, "sources");
 
-            Assert.That(XRegistryCollectionSelection.SelectImplicit(root, [], out var selected),
+            Assert.That(XRegistryCollectionSelection.SelectImplicit(root, [], out XRegistryCollectionKey? selected),
                 Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
             Assert.That(selected, Is.Null);
             Assert.That(XRegistryCollectionSelection.SelectImplicit(root, [groupCollection], out selected),
@@ -235,7 +235,9 @@ namespace Opc.Ua.XRegistry.Tests
             }
             Assert.That(logical.ResolveExisting(null, out selected), Is.EqualTo((StatusCode)StatusCodes.BadNotFound));
             Assert.That(selected, Is.Null);
-            Assert.That(logical.ResolveExisting(wrongRole, out selected), Is.EqualTo((StatusCode)StatusCodes.BadNotFound));
+            Assert.That(
+                logical.ResolveExisting(wrongRole, out selected),
+                Is.EqualTo((StatusCode)StatusCodes.BadNotFound));
             Assert.That(selected, Is.Null);
             Assert.That(logical.ResolveExisting(first, out selected), Is.EqualTo((StatusCode)StatusCodes.Good));
             Assert.That(selected, Is.EqualTo(first));
@@ -265,8 +267,8 @@ namespace Opc.Ua.XRegistry.Tests
             var metadata = XRegistryResourcePlacement.ForMetadata(collection, metadataType);
             var versioned = XRegistryResourcePlacement.ForVersionedMetadata(
                 collection, versionedMetadataType, metadataFolderType, versionType);
-            var logicalFile = payload.CreateResource("Shared");
-            var logicalMetadata = metadata.CreateResource("Shared");
+            XRegistryEntityKey logicalFile = payload.CreateResource("Shared");
+            XRegistryEntityKey logicalMetadata = metadata.CreateResource("Shared");
             var fileVersion = XRegistryEntityKey.CreateVersion(logicalFile, "Shared");
             var metadataVersion = XRegistryEntityKey.CreateVersion(logicalMetadata, "First");
             var otherCollectionResource = XRegistryEntityKey.CreateResource(
@@ -314,7 +316,8 @@ namespace Opc.Ua.XRegistry.Tests
                 Throws.ArgumentException);
             Assert.That(() => XRegistryEntityKey.CreateVersion(versionOwner, "@First"), Throws.ArgumentException);
             Assert.That(() => XRegistryEntityKey.CreateVersion(versionOwner, "first/second"), Throws.ArgumentException);
-            Assert.That(() => XRegistryEntityKey.CreateVersion(versionOwner, "first%2Fsecond"), Throws.ArgumentException);
+            Assert.That(() => XRegistryEntityKey.CreateVersion(versionOwner, "first%2Fsecond"),
+                Throws.ArgumentException);
             Assert.That(() => XRegistryCollectionKey.ForResources(collection.Owner, "2schemas"),
                 Throws.ArgumentException);
         }

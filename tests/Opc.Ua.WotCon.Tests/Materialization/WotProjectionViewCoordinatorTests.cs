@@ -863,7 +863,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WotResource child = registry.Current.FindResource(WotRegistryGroups.ThingDescriptions, "selector")!;
             Assert.That(committed.Views.ToList().Select(view => view.ResourceXid),
                 Is.EquivalentTo(new[] { parent.Xid, child.Xid }));
-            WotCanonicalViewState graph = WotCanonicalViewState.Parse(
+            var graph = WotCanonicalViewState.Parse(
                 committed.RegistrySnapshot.CanonicalViewGraphState);
             WotCanonicalViewNode group = graph.Nodes.ToList().Single(n => n.Role == WotCanonicalViewNodeRole.Group);
             Assert.That(group.ResourceXid, Is.EqualTo(parent.Xid));
@@ -925,7 +925,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 {
                     ByteString image = previous.RegistrySnapshot.CanonicalViewGraphState;
                     WotCanonicalViewState? baseline = image.Length == 0 ? null : WotCanonicalViewState.Parse(image);
-                    var retired = removals.ToList().Select(view => view.ResourceXid)
+                    IEnumerable<string> retired = removals.ToList().Select(view => view.ResourceXid)
                         .Except(updates.ToList().Select(view => view.ResourceXid), StringComparer.Ordinal);
                     WotCanonicalViewPreparation prepared = WotProjectionViewBuilder.PrepareCanonicalGraph(
                         context, baseline, updates, retired.ToArrayOf());
@@ -981,11 +981,15 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             public bool SupportsPreparedCommits => true;
 
-            public ValueTask<WotRegistrySnapshot> LoadAsync(CancellationToken cancellationToken) =>
-                m_store.LoadAsync(cancellationToken);
+            public ValueTask<WotRegistrySnapshot> LoadAsync(CancellationToken cancellationToken)
+            {
+                return m_store.LoadAsync(cancellationToken);
+            }
 
-            public ValueTask CommitAsync(WotRegistrySnapshot snapshot, CancellationToken cancellationToken) =>
-                m_store.CommitAsync(snapshot, cancellationToken);
+            public ValueTask CommitAsync(WotRegistrySnapshot snapshot, CancellationToken cancellationToken)
+            {
+                return m_store.CommitAsync(snapshot, cancellationToken);
+            }
 
             public async ValueTask<IWotRegistryValidatedGeneration> CaptureValidatedGenerationAsync(
                 CancellationToken cancellationToken)
@@ -1014,7 +1018,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             private readonly InMemoryWotRegistryStore m_store = new();
         }
 
-        private static string Selection(string source) => $$"""
+        private static string Selection(string source)
+        {
+            return $$"""
             {
               "@context":["https://www.w3.org/2022/wot/td/v1.1",{"uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
               "@type":["Thing","wot:projection"],"id":"urn:selector","title":"Instrument",
@@ -1024,6 +1030,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 "wot:selectAll":true}]
             }
             """;
+        }
 
         private const string kOrganizer = """
             {
@@ -1040,6 +1047,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             """;
 
         private const string kMeterNamespace = $"urn:wot:{WotRegistryGroups.ThingDescriptions}/meter";
+
         private const string kMeter = $$"""
             {
               "@context":["https://www.w3.org/2022/wot/td/v1.1",{"uav":"http://opcfoundation.org/UA/WoT-Binding/"}],

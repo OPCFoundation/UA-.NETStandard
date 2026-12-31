@@ -635,6 +635,5 @@ namespace Opc.Ua.XRegistry.Tests
                     string.Equals(child.BrowseName.Name, key, System.StringComparison.Ordinal))?
                 .Value;
         }
-
     }
 }

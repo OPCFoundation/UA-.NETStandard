@@ -311,7 +311,7 @@ namespace UaLens.Tests.Samples
             using ICertificateStore serverPeers = new CertificateStoreIdentifier(
                 Path.Combine(serverPki, "trusted"), CertificateStoreType.Directory).OpenStore(telemetry);
             await serverPeers.AddAsync(clientPublic, ct: cancellationToken).ConfigureAwait(false);
-            using var serverPublic = Certificate.FromRawData(endpoint.ServerCertificate.Memory);
+            using Certificate serverPublic = Certificate.FromRawData(endpoint.ServerCertificate.Memory);
             using ICertificateStore clientPeers = manager.OpenTrustedStore(TrustListIdentifier.Peers);
             await clientPeers.AddAsync(serverPublic, ct: cancellationToken).ConfigureAwait(false);
             manager.NotifyTrustListChanged(TrustListIdentifier.Peers, trustChanged: true, crlChanged: false);

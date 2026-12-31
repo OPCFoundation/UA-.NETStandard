@@ -138,7 +138,8 @@ namespace Opc.Ua.XRegistry.Server
             Func<XRegistryStateCheckpoint, CancellationToken, ValueTask<string?>> preflightAsync,
             CancellationToken cancellationToken = default)
         {
-            if (version is null || version.Role != XRegistryEntityRole.ExactVersion ||
+            if (version is null ||
+                version.Role != XRegistryEntityRole.ExactVersion ||
                 version.Registry != m_registry)
             {
                 throw new ArgumentException("The staged payload requires an exact Version in this Registry.",
@@ -336,8 +337,10 @@ namespace Opc.Ua.XRegistry.Server
                     throw new InvalidDataException(
                         "The journal contains a reused decision or non-increasing revision.");
                 }
-                if (added is not null && (head is null || blobs.ContainsKey(added.ResourceStoreKey) ||
-                    versions.Contains(added.Version)))
+                if (added is not null &&
+                    (head is null ||
+                    blobs.ContainsKey(added.ResourceStoreKey) ||
+                        versions.Contains(added.Version)))
                 {
                     throw new InvalidDataException("A staged payload cannot reuse a retained blob key or Version.");
                 }
@@ -384,7 +387,8 @@ namespace Opc.Ua.XRegistry.Server
                 XRegistryPayloadReference payload = checkpoint.Payloads[i];
                 // Inline bytes were verified when scanning the journal or when preparing this attempt.
                 if (payload == added ||
-                    (blobs is not null && blobs.TryGetValue(payload.ResourceStoreKey, out RetainedBlob blob) &&
+                    (blobs is not null &&
+                        blobs.TryGetValue(payload.ResourceStoreKey, out RetainedBlob blob) &&
                         blob.Offset >= 0))
                 {
                     continue;
@@ -636,16 +640,24 @@ namespace Opc.Ua.XRegistry.Server
         /// </summary>
         internal enum AppendPhase
         {
-            /// <summary>No frame bytes have been written.</summary>
+            /// <summary>
+            /// No frame bytes have been written.
+            /// </summary>
             BeforeAppend,
 
-            /// <summary>The frame is incomplete.</summary>
+            /// <summary>
+            /// The frame is incomplete.
+            /// </summary>
             AfterFrameHeader,
 
-            /// <summary>A complete frame has reached the stream but has not passed the barrier.</summary>
+            /// <summary>
+            /// A complete frame has reached the stream but has not passed the barrier.
+            /// </summary>
             BeforeDurableFlush,
 
-            /// <summary>The file barrier passed, but the caller has not received the outcome.</summary>
+            /// <summary>
+            /// The file barrier passed, but the caller has not received the outcome.
+            /// </summary>
             AfterDurableFlush,
 
             /// <summary>
@@ -682,16 +694,24 @@ namespace Opc.Ua.XRegistry.Server
         private sealed class ImmutablePayloadReader(FileXRegistryStateStore owner) : IXRegistryResourceStore
         {
             public ValueTask<ByteString> ReadAsync(string resourceKey, long offset, int count, CancellationToken ct)
-                => owner.ReadCommittedBlobAsync(resourceKey, offset, count, ct);
+            {
+                return owner.ReadCommittedBlobAsync(resourceKey, offset, count, ct);
+            }
 
             public ValueTask<long> GetLengthAsync(string resourceKey, CancellationToken ct)
-                => owner.GetCommittedBlobLengthAsync(resourceKey, ct);
+            {
+                return owner.GetCommittedBlobLengthAsync(resourceKey, ct);
+            }
 
             public ValueTask<bool> DeleteAsync(string resourceKey, CancellationToken ct)
-                => throw new NotSupportedException("Retained xRegistry payloads are immutable.");
+            {
+                throw new NotSupportedException("Retained xRegistry payloads are immutable.");
+            }
 
             public ValueTask WriteAsync(string resourceKey, long offset, ByteString data, CancellationToken ct)
-                => throw new NotSupportedException("Retained xRegistry payloads are immutable.");
+            {
+                throw new NotSupportedException("Retained xRegistry payloads are immutable.");
+            }
         }
 
         private readonly XRegistryEntityKey m_registry;
