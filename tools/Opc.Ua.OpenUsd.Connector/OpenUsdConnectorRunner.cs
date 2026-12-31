@@ -937,9 +937,6 @@ namespace Opc.Ua.OpenUsd.Connector
         /// </summary>
         internal sealed class TrustOnFirstUse
         {
-            private readonly object m_gate = new();
-            private byte[]? m_accepted;
-
             /// <summary>
             /// Gets the DER encoding of the certificate accepted, if any.
             /// </summary>
@@ -977,6 +974,9 @@ namespace Opc.Ua.OpenUsd.Connector
                     return m_accepted.AsSpan().SequenceEqual(raw);
                 }
             }
+
+            private readonly Lock m_gate = new();
+            private byte[]? m_accepted;
         }
 
         internal static string GetPrivateStateRoot(string? baseDirectory)
