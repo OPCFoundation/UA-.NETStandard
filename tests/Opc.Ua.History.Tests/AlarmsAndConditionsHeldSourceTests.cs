@@ -694,7 +694,7 @@ namespace Opc.Ua.History.Tests
         public async Task RefreshReportsTheTrunkAndItsBranchOnceAsync()
         {
             NodeId alarm = RequireCttAlarm("NonExclusiveLevelAlarmType");
-            await CallAlarmsFolderMethodAsync("Alarms.StartBranch", new Variant(1u)).ConfigureAwait(false);
+            await CallAlarmsFolderMethodAsync("Alarms.Start", new Variant(1u)).ConfigureAwait(false);
             try
             {
                 await StopSimulationAsync().ConfigureAwait(false);
@@ -715,8 +715,7 @@ namespace Opc.Ua.History.Tests
             }
             finally
             {
-                // Start ends the branching, End removes the branches.
-                await CallAlarmsFolderMethodAsync("Alarms.Start", new Variant(1u)).ConfigureAwait(false);
+                // End removes the branches.
                 await StopSimulationAsync().ConfigureAwait(false);
             }
         }

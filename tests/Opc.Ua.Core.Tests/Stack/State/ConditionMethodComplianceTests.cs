@@ -6,6 +6,7 @@
 #pragma warning disable CA2000
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -421,6 +422,76 @@ namespace Opc.Ua.Core.Tests.Stack.State
             ServiceResult confirm = alarm.CallConfirm(m_context, branch.EventId.Value);
             Assert.That(ServiceResult.IsGood(confirm), Is.True, confirm.ToString());
             Assert.That(alarm.GetBranchCount(), Is.Zero);
+        }
+
+        /// <summary>
+        /// The EventId of the state that ended acknowledges the branch, not the next state of the condition. The
+        /// first event of the branch has the time of the change, and its handler finds the branch.
+        /// </summary>
+        [Test]
+        public void CreateBranchMovesTheEventIdsOfTheEndedStateToTheBranch([Values] bool autoReport)
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = autoReport;
+            alarm.SetAcknowledgedState(m_context, false);
+            ByteString ended = alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
+            var found = new List<ConditionState?>();
+            MonitorEvents(alarm);
+            alarm.OnReportEvent = (_, _, e) =>
+            {
+                if (e is InstanceStateSnapshot snapshot)
+                {
+                    found.Add(alarm.GetBranch(snapshot.ConditionEventId));
+                }
+            };
+            DateTimeUtc time = DateTimeUtc.Now + TimeSpan.FromMinutes(1);
+
+            var branch = (AcknowledgeableConditionState)alarm.CreateBranch(m_context, new NodeId(42), time)!;
+
+            Assert.That(alarm.EventId.Value, Is.Not.EqualTo(ended));
+            Assert.That(branch.EventId!.Value, Is.Not.EqualTo(ended));
+            Assert.That(branch.EventId.Value, Is.Not.EqualTo(alarm.EventId.Value));
+            if (autoReport)
+            {
+                Assert.That(found, Is.EqualTo(new[] { branch }));
+                Assert.That(branch.Time!.Value, Is.EqualTo(time));
+            }
+            ServiceResult acknowledge = alarm.CallAcknowledge(m_context, ended);
+            Assert.That(ServiceResult.IsGood(acknowledge), Is.True, acknowledge.ToString());
+            Assert.That(branch.AckedState!.Id!.Value, Is.True);
+            Assert.That(alarm.AckedState!.Id!.Value, Is.False);
+            Assert.That(alarm.GetBranchCount(), Is.Zero);
+        }
+
+        /// <summary>
+        /// Each branch is reported a last time with Retain false, and the condition that only the branches
+        /// retained too (Part 9 5.5.2). The EventIds of the branches are unknown afterwards.
+        /// </summary>
+        [Test]
+        public void EndBranchesReportsTheEndOfTheBranches([Values] bool acknowledgeCondition)
+        {
+            TestAlarm alarm = CreateAlarm();
+            alarm.AutoReportStateChanges = true;
+            alarm.SetAcknowledgedState(m_context, false);
+            alarm.EventId!.Value = Uuid.NewUuid().ToByteString();
+            ConditionState first = alarm.CreateBranch(m_context, new NodeId(42))!;
+            ConditionState second = alarm.CreateBranch(m_context, new NodeId(43))!;
+            alarm.SetAcknowledgedState(m_context, acknowledgeCondition);
+            Assert.That(alarm.Retain!.Value, Is.True);
+            List<IFilterTarget> events = MonitorEvents(alarm);
+
+            alarm.EndBranches(m_context);
+            alarm.EndBranches(m_context);
+
+            Assert.That(alarm.GetBranchCount(), Is.Zero);
+            Assert.That(alarm.Retain.Value, Is.EqualTo(!acknowledgeCondition));
+            ConditionState[] expected = acknowledgeCondition ? [first, second, alarm] : [first, second];
+            Assert.That(
+                events.OfType<InstanceStateSnapshot>().Select(e => e.Handle), Is.EquivalentTo(expected));
+            Assert.That(expected.Select(condition => condition.Retain!.Value), Is.All.False);
+            Assert.That(
+                alarm.CallAcknowledge(m_context, first.EventId!.Value).StatusCode,
+                Is.EqualTo(StatusCodes.BadEventIdUnknown));
         }
 
         /// <summary>

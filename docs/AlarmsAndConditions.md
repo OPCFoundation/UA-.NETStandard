@@ -391,6 +391,12 @@ unacknowledged stays as a branch (Part 9 B.1.3):
 - `MaxBranches` (10 by default) limits the branches of an alarm. Above it, the alarm
   behaves as without branches.
 
+A condition you change yourself, for example with `ReportChangeAsync`, creates its
+branches with `ConditionState.CreateBranch`. Call it in the change, before you set the
+next state. Without a branch, call `ReplaceReportedState` there, so the events of the
+replaced state no longer acknowledge the new one. `EndBranches` removes all branches and
+reports each of them a last time with `Retain` false; `ClearBranches` reports nothing.
+
 ### Latched alarms
 
 If you populate `alarm.LatchedState`, the alarm becomes a *latching
@@ -554,6 +560,10 @@ transition is required.
 > The sample uses `ReportChangeAsync` instead of the engine, because it reports
 > the change of each active alarm with an event. The node manager derives from
 > `FluentNodeManagerBase` and declares its nodes and alarms with the fluent builder.
+>
+> The method `/Alarms/Start` starts the alarm simulation. The `NonExclusiveLevelAlarmType`
+> alarm and the `AcknowledgeableConditionType` condition keep up to 10 states that end
+> unacknowledged as branches. `/Alarms/End` ends the simulation and the branches.
 
 ### Alarm metrics (rate tracking)
 

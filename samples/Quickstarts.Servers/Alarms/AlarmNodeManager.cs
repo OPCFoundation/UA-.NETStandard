@@ -136,14 +136,18 @@ namespace Alarms
 
             AddLevelAlarm(BrowseNames.ExclusiveLevelAlarmType, new ExclusiveLevelAlarmState(analog.Node))
                 .EvaluateLimits(analogEvents);
-            AddAcknowledgeableCondition(builder, analog.Node);
-            var branching = new BranchingAlarmState(analog.Node);
-            AddLevelAlarm(BrowseNames.NonExclusiveLevelAlarmType, branching).EvaluateLimits(options =>
-            {
-                analogEvents(options);
-                options.BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates;
-                options.MaxBranches = 100;
-            });
+            ConditionState[] branched =
+            [
+                AddAcknowledgeableCondition(builder, analog.Node),
+                new BranchingAlarmState(this, analog.Node)
+            ];
+            AddLevelAlarm(BrowseNames.NonExclusiveLevelAlarmType, (BranchingAlarmState)branched[1])
+                .EvaluateLimits(options =>
+                {
+                    analogEvents(options);
+                    options.BranchPolicy = AlarmBranchPolicy.UnacknowledgedStates;
+                    options.MaxBranches = AlarmDefines.MAX_BRANCHES;
+                });
             AddAlarm(BrowseNames.OffNormalAlarmType, new OffNormalAlarmState(boolean.Node))
                 .EvaluateState((sample, _) => GetBooleanState(sample), booleanEvents);
             AddAlarm(BrowseNames.AlarmConditionType, new AlarmConditionState(Context.Telemetry, analog.Node))
@@ -168,12 +172,15 @@ namespace Alarms
             AddAlarm(BrowseNames.SystemOffNormalAlarmType, new SystemOffNormalAlarmState(boolean.Node))
                 .EvaluateState((sample, _) => GetBooleanState(sample), booleanEvents);
 
-            AddMethod(builder, folder, "Start", call => StartAsync(call, branch: false));
-            AddMethod(builder, folder, "StartBranch", call => StartAsync(call, branch: true));
+            AddMethod(builder, folder, "Start", StartAsync);
             AddMethod(builder, folder, "End", _ => EndAsync());
 
             analog.OnWrite(async (value, _) =>
-                await SynchronizedAsync(() => analogController.ManualWrite(value)).ConfigureAwait(false));
+                await SynchronizedAsync(() =>
+                {
+                    m_createBranches = true;
+                    analogController.ManualWrite(value);
+                }).ConfigureAwait(false));
             boolean.OnWrite(async (value, _) =>
                 await SynchronizedAsync(() => booleanController.ManualWrite(value)).ConfigureAwait(false));
             rate.OnWrite(OnWriteRateAsync);
@@ -232,7 +239,7 @@ namespace Alarms
                         analogEvents);
             }
 
-            async ValueTask<ServiceResult> StartAsync(MethodCall call, bool branch)
+            async ValueTask<ServiceResult> StartAsync(MethodCall call)
             {
                 if (!call.InputArguments[0].TryGetValue(out uint seconds))
                 {
@@ -240,8 +247,8 @@ namespace Alarms
                 }
                 await SynchronizedAsync(() =>
                 {
-                    branching.ClearBranches();
-                    branching.Branching = branch;
+                    Array.ForEach(branched, condition => condition.EndBranches(SystemContext));
+                    m_createBranches = true;
                     foreach (AlarmController controller in controllers)
                     {
                         controller.Start(seconds);
@@ -255,7 +262,9 @@ namespace Alarms
             {
                 await SynchronizedAsync(() =>
                 {
-                    branching.ClearBranches();
+                    // The reset of the sources that follows creates no branches.
+                    m_createBranches = false;
+                    Array.ForEach(branched, condition => condition.EndBranches(SystemContext));
                     Array.ForEach(controllers, controller => controller.Stop());
                 }).ConfigureAwait(false);
                 return ServiceResult.Good;
@@ -499,11 +508,14 @@ namespace Alarms
 
         /// <summary>
         /// Adds the AcknowledgeableCondition, which has no active state: each new level of its source has to be
-        /// acknowledged.
+        /// acknowledged. A level that ends before that stays as a branch, like the active states of an alarm with
+        /// <see cref="AlarmBranchPolicy.UnacknowledgedStates"/>.
         /// </summary>
-        private void AddAcknowledgeableCondition(INodeManagerBuilder builder, BaseVariableState source)
+        private AcknowledgeableConditionState AddAcknowledgeableCondition(
+            INodeManagerBuilder builder, BaseVariableState source)
         {
-            AddCondition(builder, BrowseNames.AcknowledgeableConditionType, new AcknowledgeableConditionState(source))
+            var acknowledgeable = new AcknowledgeableConditionState(source);
+            AddCondition(builder, BrowseNames.AcknowledgeableConditionType, acknowledgeable)
                 .UpdateOnChange((condition, sample) =>
                 {
                     LimitAlarmStates state = GetState(sample.WrappedValue);
@@ -512,14 +524,34 @@ namespace Alarms
                     {
                         return false;
                     }
+                    ConditionState? branch = null;
+                    if (m_createBranches &&
+                        condition.EnabledState!.Id!.Value &&
+                        condition.Severity.Value != AlarmDefines.INACTIVE_SEVERITY &&
+                        !condition.AckedState!.Id!.Value &&
+                        condition.GetBranchCount() < AlarmDefines.MAX_BRANCHES)
+                    {
+                        branch = condition.CreateBranch(
+                            SystemContext, new NodeId(Uuid.NewUuid(), NamespaceIndex), sample.SourceTimestamp);
+                    }
                     if (state != LimitAlarmStates.Inactive)
                     {
+                        if (branch == null)
+                        {
+                            condition.ReplaceReportedState();
+                        }
                         condition.SetAcknowledgedState(SystemContext, false);
+                    }
+                    else if (branch != null)
+                    {
+                        // The branch is what has to be acknowledged now.
+                        condition.SetAcknowledgedState(SystemContext, true);
                     }
                     condition.SetSeverity(SystemContext, severity);
                     condition.Message!.Value = new LocalizedText("en", "Alarm Event Value = " + sample.WrappedValue);
                     return true;
                 });
+            return acknowledgeable;
         }
 
         /// <summary>
@@ -672,22 +704,23 @@ namespace Alarms
         }
 
         /// <summary>
-        /// A level alarm that keeps its unacknowledged states as branches after StartBranch only.
+        /// A level alarm that keeps its unacknowledged states as branches, but not after End.
         /// </summary>
         private sealed class BranchingAlarmState : NonExclusiveLevelAlarmState
         {
-            public BranchingAlarmState(NodeState? parent)
+            public BranchingAlarmState(AlarmNodeManager manager, NodeState? parent)
                 : base(parent)
             {
+                m_manager = manager;
             }
-
-            public bool Branching { get; set; }
 
             /// <inheritdoc/>
             protected override ConditionState? CreateBranchInstance()
             {
-                return Branching ? base.CreateBranchInstance() : null;
+                return m_manager.m_createBranches ? new NonExclusiveLevelAlarmState(this) : null;
             }
+
+            private readonly AlarmNodeManager m_manager;
         }
 
         /// <summary>
@@ -704,6 +737,12 @@ namespace Alarms
         private readonly Lock m_lock = new();
         private readonly List<AlarmConditionState> m_alarms = [];
         private int m_conditionCount;
+
+        /// <summary>
+        /// Whether a state that ends unacknowledged becomes a branch: not after End, until the simulation starts
+        /// or a client writes the source.
+        /// </summary>
+        private volatile bool m_createBranches = true;
 
         /// <summary>The actions to run one after the other; protected by the lock.</summary>
         private readonly Queue<(Action Action, TaskCompletionSource<bool> Completion)> m_actions = new();

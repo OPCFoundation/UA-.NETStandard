@@ -173,7 +173,8 @@ namespace Opc.Ua.Server.Tests
             await high;
             Assert.That(severities, Has.Count.EqualTo(2));
             Assert.That(severities[0], Is.GreaterThan(severities[1]));
-            Assert.That(condition.AckedState!.Id!.Value, Is.False, "nobody acknowledged the high level");
+            Assert.That(condition.GetBranchCount(), Is.EqualTo(1), "nobody acknowledged the high level");
+            Assert.That(condition.Retain!.Value, Is.True, "the condition has a branch");
             await manager.DeleteAddressSpaceAsync();
         }
 

@@ -32,6 +32,11 @@ namespace Alarms
         public const double LOW_RATE = LOW_DEVIATION + 2.5;
         public const double LOWLOW_RATE = LOWLOW_DEVIATION + 2.5;
 
+        /// <summary>
+        /// The number of branches that a condition keeps.
+        /// </summary>
+        public const int MAX_BRANCHES = 10;
+
         public const int INACTIVE_SEVERITY = 100;
         public const int HIGHHIGH_SEVERITY = 850;
         public const int HIGH_SEVERITY = 450;

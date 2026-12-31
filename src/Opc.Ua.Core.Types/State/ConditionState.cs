@@ -95,8 +95,8 @@ namespace Opc.Ua
         /// the generated address space already builds.
         /// <para>
         /// Because the property is not a child, nothing that copies a condition by walking
-        /// its children carries it. <see cref="CreateBranch"/> copies it explicitly, so
-        /// branches inherit the parent's setting.
+        /// its children carries it. <see cref="CreateBranch(ISystemContext, NodeId, DateTimeUtc)"/>
+        /// copies it explicitly, so branches inherit the parent's setting.
         /// </para>
         /// </remarks>
         public PropertyState<bool>? SupportsFilteredRetain
@@ -328,19 +328,37 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Create a branch based off the original Event
+        /// Creates a branch that keeps the current state of the condition, and reports it. Call it before the
+        /// condition changes to its next state.
+        /// </summary>
+        /// <remarks>
+        /// The EventIds of the current state identify the branch from now on, unless this state was already
+        /// acknowledged. The condition gets another EventId, and reports it with its next event.
+        /// </remarks>
+        /// <param name="context">The system context.</param>
+        /// <param name="branchId">The Desired Branch Id</param>
+        /// <returns>The branch, or null if the condition does not support branches.</returns>
+        public virtual ConditionState? CreateBranch(ISystemContext context, NodeId branchId)
+        {
+            return CreateBranch(context, branchId, default);
+        }
+
+        /// <summary>
+        /// Creates a branch that keeps the current state of the condition, and reports it with the time of the
+        /// change that ends the state.
         /// </summary>
         /// <param name="context">The system context.</param>
         /// <param name="branchId">The Desired Branch Id</param>
-        /// <returns>ConditionState newly created branch</returns>
-        public virtual ConditionState? CreateBranch(ISystemContext context, NodeId branchId)
+        /// <param name="sourceTime">
+        /// The time of the cause of the change. The current time replaces the default and a time before the last
+        /// event of the condition.
+        /// </param>
+        /// <returns>The branch, or null if the condition does not support branches.</returns>
+        public ConditionState? CreateBranch(ISystemContext context, NodeId branchId, DateTimeUtc sourceTime)
         {
-            ConditionState? branch = InitializeBranch(context, branchId);
-            if (branch != null)
-            {
-                branch.ReportStateChange(context, false);
-                AddBranch(branch);
-            }
+            using TransitionScope transition = EnterTransition(context);
+            ConditionState? branch = CreateUnreportedBranch(context, branchId);
+            branch?.ReportStateChange(context, false, sourceTime);
             return branch;
         }
 
@@ -589,7 +607,36 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Clear all branches for this event
+        /// Ends all branches: each one is reported a last time with Retain false (Part 9 5.5.2). The condition is
+        /// reported too if only its branches retained it.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        public void EndBranches(ISystemContext context)
+        {
+            using TransitionScope transition = EnterTransition(context);
+            Dictionary<string, ConditionState> branches = GetBranches();
+            if (branches.Count == 0)
+            {
+                return;
+            }
+            foreach (ConditionState branch in branches.Values)
+            {
+                RemoveBranch(branch);
+                branch.Retain!.Value = false; // ConditionState.Initialize creates Retain
+                branch.ReportStateChange(context, false);
+            }
+
+            bool wasRetained = Retain!.Value;
+            UpdateRetainState();
+            if (Retain.Value != wasRetained)
+            {
+                ReportStateChange(context, false);
+                NotifyStateChange(context);
+            }
+        }
+
+        /// <summary>
+        /// Clear all branches for this event without reporting them, see <see cref="EndBranches"/>.
         /// </summary>
         public void ClearBranches()
         {
@@ -717,6 +764,14 @@ namespace Opc.Ua
         /// <param name="ignoreDisabledState">if set to <c>true</c> the event is reported event if the condition is in the disabled state.</param>
         protected void ReportStateChange(ISystemContext context, bool ignoreDisabledState)
         {
+            ReportStateChange(context, ignoreDisabledState, default);
+        }
+
+        /// <summary>
+        /// Reports the state change with the time of its cause.
+        /// </summary>
+        private void ReportStateChange(ISystemContext context, bool ignoreDisabledState, DateTimeUtc sourceTime)
+        {
             using TransitionScope transition = EnterTransition(context);
 
             // check the disabled state.
@@ -727,7 +782,7 @@ namespace Opc.Ua
 
             if (AutoReportStateChanges)
             {
-                StartNewEvent(default);
+                StartNewEvent(sourceTime);
                 NotifyStateChange(context);
 
                 // report a state change event.
@@ -923,9 +978,11 @@ namespace Opc.Ua
 
         /// <summary>
         /// Lets no earlier EventId acknowledge or confirm the condition any more, because a state that needs
-        /// attention replaced the one they identify. The caller is in the transition that changes the state.
+        /// attention replaced the one they identify. Call it in the change that sets the new state, see
+        /// <see cref="ReportChangeAsync"/>, unless a branch keeps the replaced state. The evaluated alarms of the
+        /// server library do so.
         /// </summary>
-        internal void ReplaceReportedState()
+        public void ReplaceReportedState()
         {
             m_stateCount++;
         }

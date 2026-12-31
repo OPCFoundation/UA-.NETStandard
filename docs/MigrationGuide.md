@@ -1231,9 +1231,14 @@ replaces. The exception covers only the classes in this table.
 | `SourceController` | No replacement. A variable is the input of its alarms (`MonitorVariable`) |
 | `AlarmController`: the `SetValue`, `CanSetValue` and branch members | `Update`, `ManualWrite` and `GetLevel`. `RateOfChangeAlarmController` changed in the same way |
 | `AlarmNodeManager` derived from `AsyncCustomNodeManager` | It derives from `FluentNodeManagerBase` |
+| The method node `/Alarms/StartBranch` | `/Alarms/Start`, which also starts the branches |
 | `AlarmDefines`: `BOOL_SEVERITY`, `SHORT_MAX_TIME_SHELVED`, `MILLISECONDS_PER_SECOND` and the other `MILLISECONDS_PER_…`, `TRIGGER_EXTENSION`, `ALARM_EXTENSION`, `DISCREPANCY_TARGET_NAME` | Your own constants, or `TimeSpan` for the times. `WithShelving` takes the longest shelving time |
 
 To report a state your own code decides about, use `AlarmConditionReporter`.
+
+`ConditionState.CreateBranch` moves the EventIds of the current state to the branch and
+gives the condition a new EventId, also without `AutoReportStateChanges`. Before, they
+still identified the condition. Report the next state of the condition afterwards.
 
 ### Migration analyzer
 
