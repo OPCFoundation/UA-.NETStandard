@@ -184,6 +184,62 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
         }
 
         /// <summary>
+        /// A dependency's literal values must not compete with the root document's schema link.
+        /// </summary>
+        [TestCase("const")]
+        [TestCase("default")]
+        [TestCase("enum")]
+        [TestCase("examples")]
+        [TestCase("uav:nodes")]
+        [TestCase("uav:metadata")]
+        [TestCase("@context")]
+        public async Task LiteralProjectionLinksDoNotShadowSchemaReferencesAsync(string member)
+        {
+            using var context = new WotDocumentTestContext();
+            WotDocumentInput input = WotDocumentTestContext.Input(
+                /*lang=json,strict*/ """{"$ref":"schema.json"}""");
+            const string payload = """{"wot:projects":[{"href":"schema.json"}]}""";
+            string value = member is "enum" or "examples" ? $"[{payload}]" : payload;
+            input.Dependencies =
+            [
+                new WotDocumentSource { Reference = "sub/example.json", Text = $"{{\"{member}\":{value}}}" },
+                new WotDocumentSource { Reference = "schema.json", Text = """{"type":"number"}""" }
+            ];
+            using WotDocumentScope scope = context.Scope(input);
+            await scope.InitializeAsync(nodeSetInput: false).ConfigureAwait(false);
+
+            WotResolverResult result = await scope.ResolveSchemaAsync(
+                "schema.json", new WotResolutionContext(), default).ConfigureAwait(false);
+            Assert.That(result.Found, Is.True);
+            Assert.That(Encoding.UTF8.GetString(result.Content.Span), Is.EqualTo("""{"type":"number"}"""));
+        }
+
+        /// <summary>
+        /// Index keys are names, not schema keywords. Genuine conflicting owners still fail closed.
+        /// </summary>
+        [Test]
+        public async Task SchemaNamedDefaultStillIndexesRelativeReferencesAsync()
+        {
+            using var context = new WotDocumentTestContext();
+            WotDocumentInput input = WotDocumentTestContext.Input(
+                /*lang=json,strict*/ """{"wot:projects":[{"href":"schema.json"}]}""");
+            input.Dependencies =
+            [
+                new WotDocumentSource
+                {
+                    Reference = "sub/example.json",
+                    Text = /*lang=json,strict*/ """{"properties":{"default":{"$ref":"schema.json"}}}"""
+                }
+            ];
+            using WotDocumentScope scope = context.Scope(input);
+            await scope.InitializeAsync(nodeSetInput: false).ConfigureAwait(false);
+
+            Assert.That(async () => await scope.ResolveSchemaAsync(
+                "schema.json", new WotResolutionContext(), default).ConfigureAwait(false),
+                Throws.TypeOf<FormatException>().With.Message.Contains("ambiguous"));
+        }
+
+        /// <summary>
         /// Missing references are cached and consume the same bounded request budget as found documents.
         /// </summary>
         [Test]
