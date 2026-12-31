@@ -80,7 +80,7 @@ namespace Opc.Ua.Wot
                 !HasOnlyCapturedMembers(forms[0], s_capturedFormTerms) ||
                 !HasCapturedString(forms[0], "href", out string formPath) ||
                 !formPath.All(value =>
-                    value is >= 'a' and <= 'z' or >= 'A' and <= 'Z' or >= '0' and <= '9' or '-' or '_') ||
+                    value is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-' or '_') ||
                 !HasCapturedValue(forms[0], "op", "readproperty") ||
                 !HasCapturedValue(forms[0], "contentType", "application/json") ||
                 !ValidateHostForm(forms[0], hostBase))

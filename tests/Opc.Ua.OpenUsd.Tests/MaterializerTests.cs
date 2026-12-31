@@ -16,7 +16,6 @@ namespace Opc.Ua.OpenUsd.Tests
     [TestFixture]
     public class MaterializerTests
     {
-
         [Test]
         [TestCase("Plant.usda", "Plant")]
         [TestCase("Cell.usda", "Cell")]
@@ -113,7 +112,6 @@ namespace Opc.Ua.OpenUsd.Tests
                 Is.True);
         }
 
-
         [Test]
         [TestCase("Xform", Opc.Ua.OpenUsd.Scene.ObjectTypes.UsdGeomXformType)]
         [TestCase("Scope", Opc.Ua.OpenUsd.Scene.ObjectTypes.UsdGeomScopeType)]
@@ -157,7 +155,6 @@ namespace Opc.Ua.OpenUsd.Tests
                 "/Plant/Pumps/P101/StatusLight/Mat/Surface",
                 Opc.Ua.OpenUsd.Scene.ObjectTypes.UsdShadeShaderType);
         }
-
 
         [Test]
         public void Mapping_DoubleScalar()
@@ -267,7 +264,6 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(a.Custom, Is.Null);
         }
 
-
         [Test]
         public void Relationship_ResolvableTarget_KeepsPath_AndAddsReference()
         {
@@ -335,7 +331,6 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(CountReferences(node, ms.Context, RelationshipTargetType(ms)), Is.Zero);
         }
 
-
         [Test]
         public void LiveAttribute_WithHistorize_IsWritable_AndHistorizing()
         {
@@ -359,7 +354,6 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(a.AccessLevel & Opc.Ua.AccessLevels.CurrentWrite, Is.Not.Zero);
             Assert.That(a.AccessLevel & Opc.Ua.AccessLevels.HistoryRead, Is.Zero);
         }
-
 
         private static UsdStage LiveStage()
         {

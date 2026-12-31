@@ -39,11 +39,11 @@ namespace Opc.Ua.AI.Tests
             {
                 Ua.Server.ISession accepted = ((IServerInternal)server).SessionManager.GetSessions()
                     .Single(candidate => candidate.Id == session.SessionId);
-                TResult before = accepted.ReadDiagnostics(d => (d.CallCount.TotalCount, d.CallCount.ErrorCount,
+                var before = accepted.ReadDiagnostics(d => (d.CallCount.TotalCount, d.CallCount.ErrorCount,
                     Writes: d.WriteCount.TotalCount));
                 await AiStructureConformanceTests.AssertStagedBinaryEncodingsAsync(session, frozen, ct)
                     .ConfigureAwait(false);
-                TResult after = accepted.ReadDiagnostics(d => (d.CallCount.TotalCount, d.CallCount.ErrorCount,
+                var after = accepted.ReadDiagnostics(d => (d.CallCount.TotalCount, d.CallCount.ErrorCount,
                     Writes: d.WriteCount.TotalCount));
                 Assert.That(before, Is.EqualTo((0u, 0u, 0u)));
                 Assert.That(after, Is.EqualTo(before));

@@ -303,7 +303,7 @@ namespace Opc.Ua.AI.Tests
 
             async Task ObserveAsync(Ua.Server.ISession accepted, string phase)
             {
-                TResult counts = accepted.ReadDiagnostics(d => (Calls: d.CallCount.TotalCount,
+                var counts = accepted.ReadDiagnostics(d => (Calls: d.CallCount.TotalCount,
                     CallErrors: d.CallCount.ErrorCount, Reads: d.ReadCount.TotalCount,
                     Browses: d.BrowseCount.TotalCount, BrowseNext: d.BrowseNextCount.TotalCount,
                     Writes: d.WriteCount.TotalCount));

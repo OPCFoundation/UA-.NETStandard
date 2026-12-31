@@ -441,7 +441,7 @@ namespace Opc.Ua.Wot
                 (incremental &&
                     (!IsAbsoluteIri(captured.CompatibilityLine) ||
                         !IsAbsoluteIri(supplied.CompatibilityLine) ||
-                    !IsPositiveRevision(captured.VersionId))) ||
+                        !IsPositiveRevision(captured.VersionId))) ||
                 string.IsNullOrEmpty(captured.VersionId) ||
                 captured.ContentDigest.Length != 32 ||
                 supplied.ContentDigest.Length != 32 ||

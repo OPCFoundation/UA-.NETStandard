@@ -317,10 +317,10 @@ namespace Opc.Ua.ISA95.Server.Wot
                 (second is not BaseVariableState b ||
                     NodeId.ToExpandedNodeId(a.DataType, left) != NodeId.ToExpandedNodeId(b.DataType, right) ||
                     a.ValueRank != b.ValueRank ||
-                a.AccessLevel != b.AccessLevel ||
-                !a.Value.Equals(b.Value) ||
+                    a.AccessLevel != b.AccessLevel ||
+                    !a.Value.Equals(b.Value) ||
                     a.DisplayName != b.DisplayName ||
-                a.Description != b.Description))
+                    a.Description != b.Description))
             {
                 return false;
             }

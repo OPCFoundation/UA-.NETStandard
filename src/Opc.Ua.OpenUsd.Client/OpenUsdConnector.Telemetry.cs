@@ -123,7 +123,7 @@ namespace Opc.Ua.OpenUsd.Client
             return binding.Kind is OpenUsdRenderTargetKind.Custom or OpenUsdRenderTargetKind.Opacity or
                 OpenUsdRenderTargetKind.DisplayColor or OpenUsdRenderTargetKind.EmissiveColor ||
                 (binding.Kind == OpenUsdRenderTargetKind.Scale &&
-                binding.PropertyName is { Length: > 0 } property &&
+                    binding.PropertyName is { Length: > 0 } property &&
                     !property.StartsWith("xformOp:", StringComparison.Ordinal));
         }
 

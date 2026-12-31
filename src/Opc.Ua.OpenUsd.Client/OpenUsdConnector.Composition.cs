@@ -359,7 +359,6 @@ namespace Opc.Ua.OpenUsd.Client
             }
         }
 
-
         private async Task<NodeId> ParentAsync(NodeId node, CancellationToken ct)
         {
             // Browse the AGGREGATING parent (HasComponent/HasAddIn), not any hierarchical

@@ -832,7 +832,7 @@ namespace Opc.Ua.Wot
             }
             for (int ii = prefix.Length; ii < value.Length; ii++)
             {
-                if (value[ii] is not (>= '0' and <= '9' or >= 'a' and <= 'f'))
+                if (value[ii] is not ((>= '0' and <= '9') or (>= 'a' and <= 'f')))
                 {
                     return false;
                 }

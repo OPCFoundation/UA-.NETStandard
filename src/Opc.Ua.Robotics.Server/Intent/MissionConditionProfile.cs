@@ -237,7 +237,7 @@ namespace Opc.Ua.RobotIntent.Server
             TypeInfo type = value.TypeInfo;
             return value.IsNull ||
                 (type.IsScalar &&
-                (type.BuiltInType is BuiltInType.NodeId or BuiltInType.String) &&
+                    (type.BuiltInType is BuiltInType.NodeId or BuiltInType.String) &&
                     value.ValueIsDefaultOrNull);
         }
 

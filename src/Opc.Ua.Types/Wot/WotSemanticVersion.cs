@@ -111,7 +111,7 @@ namespace Opc.Ua.Wot
             }
             foreach (char c in value)
             {
-                if (c is not (>= '0' and <= '9' or >= 'a' and <= 'z' or >= 'A' and <= 'Z' or '-'))
+                if (c is not ((>= '0' and <= '9') or (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or '-'))
                 {
                     return false;
                 }
