@@ -5,6 +5,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.Client;
@@ -118,7 +119,7 @@ namespace Opc.Ua.Gds.Client
         {
             SessionRequestContext context = await SessionRequestContext
                 .CaptureConfidentialAsync(m_session, ct).ConfigureAwait(false);
-            await using var contextLifetime = context.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable contextLifetime = context.ConfigureAwait(false);
             // Method ids and namespaces are resolved within this captured generation,
             // rather than reusing the mutable owner's method cache.
             var capturedClient = new AuthorizationServiceClient(context.Session, m_serviceNodeId);

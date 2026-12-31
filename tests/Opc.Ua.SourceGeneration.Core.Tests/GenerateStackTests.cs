@@ -50,6 +50,22 @@ namespace Opc.Ua.SourceGeneration.Api.Tests
             GenerateStack(generationType, telemetry, out _);
         }
 
+        /// <summary>
+        /// A mixed request must not silently omit the client implementation or put it in Core.
+        /// </summary>
+        [TestCase(StackGenerationType.Stack)]
+        [TestCase(StackGenerationType.Models)]
+        [TestCase(StackGenerationType.All)]
+        public void ClientModeCannotBeCombinedWithCoreOutputs(StackGenerationType coreMode)
+        {
+            using var files = new VirtualFileSystem();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create(logLevel: LogLevel.Error);
+            Assert.That(() => Generators.GenerateStack(
+                coreMode | StackGenerationType.Client, files, string.Empty, telemetry),
+                Throws.TypeOf<ArgumentOutOfRangeException>());
+            Assert.That(files.CreatedFiles, Is.Empty);
+        }
+
         [Test]
         public void EncodedTicketUsesStringSupertype()
         {
@@ -57,7 +73,8 @@ namespace Opc.Ua.SourceGeneration.Api.Tests
             Dictionary<string, string> generatedText = GenerateStack(
                 StackGenerationType.Models,
                 telemetry,
-                out _);
+                out _,
+                NodeStateFormat.Code);
             string nodeStates = generatedText.Single(pair =>
                 pair.Key.EndsWith(
                     "Opc.Ua.NodeStates.ex.g.cs",
@@ -289,7 +306,8 @@ namespace Opc.Ua.SourceGeneration.Api.Tests
 #pragma warning restore NUnit1028 // The non-test method is public
             StackGenerationType generationType,
             ITelemetryContext telemetry,
-            out Dictionary<string, string> nonSourceCode)
+            out Dictionary<string, string> nonSourceCode,
+            NodeStateFormat nodeStateFormat = NodeStateFormat.Table)
         {
             // Generate
             var sw = Stopwatch.StartNew();
@@ -302,6 +320,7 @@ namespace Opc.Ua.SourceGeneration.Api.Tests
             Generators.GenerateStack(generationType, fileSystem, string.Empty, telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = nodeStateFormat,
                     OmitFluentApi = true
                 });
             var generatedText = fileSystem.CreatedFiles

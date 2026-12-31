@@ -32,9 +32,11 @@ namespace Opc.Ua.Client
                     StatusCodes.BadInvalidState,
                     "The session is already disposed or retired.");
             }
-            Session session = m_session ?? throw ServiceResultException.Create(
-                StatusCodes.BadNotConnected,
-                "The managed session is not connected.");
+
+            Session session = m_session ??
+                throw ServiceResultException.Create(
+                    StatusCodes.BadNotConnected,
+                    "The managed session is not connected.");
             if (session.SubscriptionEngine is not DefaultSubscriptionEngine
                 {
                     SubscriptionManager: SubscriptionManager manager
@@ -157,7 +159,9 @@ namespace Opc.Ua.Client
             bool requireIndependentPeerIdentity = false)
         {
             Func<SessionHandoff, SessionTakeoverOptions, bool, CancellationToken, Task<ManagedSession>> factory =
-                m_takeoverFactory ?? throw ServiceResultException.Create(
+
+                m_takeoverFactory ??
+                throw ServiceResultException.Create(
                     StatusCodes.BadNotSupported,
                     "The session cannot create a session that takes over a server session.");
             ValidateTakeover(handoff, options, null, SessionFactory.Telemetry);
@@ -338,6 +342,7 @@ namespace Opc.Ua.Client
             try
             {
                 session.ReturnDiagnostics = SessionFactory.ReturnDiagnostics;
+                session.ConfigureComplexTypes(m_complexTypeOptions);
                 await activate(session, ct).ConfigureAwait(false);
             }
             catch
@@ -418,9 +423,9 @@ namespace Opc.Ua.Client
         private static SubscriptionManager GetSubscriptionManager(Session session)
         {
             return session.SubscriptionEngine is DefaultSubscriptionEngine
-                {
-                    SubscriptionManager: SubscriptionManager manager
-                }
+            {
+                SubscriptionManager: SubscriptionManager manager
+            }
                 ? manager
                 : throw ServiceResultException.Create(
                     StatusCodes.BadNotSupported,

@@ -41,7 +41,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             const int producers = 8;
             const int perProducer = 150;
             var pool = new CountingPool();
-            using OrderServerChannel channel = OrderServerChannel.Create(pool);
+            using var channel = OrderServerChannel.Create(pool);
             var transport = new RecordingTransport(asyncSendEvery: 3);
             channel.SetTransport(transport);
 
@@ -80,7 +80,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             const int perProducer = 120;
             const int numbered = 200;
             var pool = new CountingPool();
-            using OrderServerChannel channel = OrderServerChannel.Create(pool);
+            using var channel = OrderServerChannel.Create(pool);
             var transport = new RecordingTransport(asyncSendEvery: 2);
             channel.SetTransport(transport);
 
@@ -137,8 +137,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             const int renewals = 12;
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var pool = new CountingPool();
-            using SealProbe writer = SealProbe.Create(policyUri, mode, telemetry, pool);
-            using SealProbe reader = SealProbe.Create(policyUri, mode, telemetry, new CountingPool());
+            using var writer = SealProbe.Create(policyUri, mode, telemetry, pool);
+            using var reader = SealProbe.Create(policyUri, mode, telemetry, new CountingPool());
             var transport = new RecordingTransport(asyncSendEvery: 2);
             writer.SetTransport(transport);
 
@@ -152,7 +152,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 Assert.That(reader.AcceptSequenceNumber(writer.TakeSequenceNumber()), Is.True);
 
                 using var sendsDone = new CancellationTokenSource();
-                Task renewer = Task.Run(async () =>
+                var renewer = Task.Run(async () =>
                 {
                     for (uint tokenId = 2; tokenId <= renewals + 1; tokenId++)
                     {
@@ -212,7 +212,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         public async Task ClosingWithUnsealedResponsesQueuedReturnsEveryBufferOnceAsync()
         {
             var pool = new CountingPool();
-            OrderServerChannel channel = OrderServerChannel.Create(pool);
+            var channel = OrderServerChannel.Create(pool);
             var transport = new RecordingTransport(asyncSendEvery: 1);
             transport.HoldSends();
             channel.SetTransport(transport);
@@ -239,7 +239,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         public async Task SealFailureIsReportedAndLaterResponsesStillSendAsync()
         {
             var pool = new CountingPool();
-            using OrderServerChannel channel = OrderServerChannel.Create(pool);
+            using var channel = OrderServerChannel.Create(pool);
             var transport = new RecordingTransport(asyncSendEvery: 1);
             transport.HoldSends();
             channel.SetTransport(transport);
@@ -274,7 +274,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         public async Task AResponseThatCannotBeEncodedIsAnsweredWithAFaultAsync(bool sentWhileDispatching)
         {
             var pool = new CountingPool();
-            using OrderServerChannel channel = OrderServerChannel.Create(pool, maxByteStringLength: 100);
+            using var channel = OrderServerChannel.Create(pool, maxByteStringLength: 100);
             var transport = new RecordingTransport(asyncSendEvery: 2);
             channel.SetTransport(transport);
             channel.SetRequestReceivedCallback((target, requestId, request) =>
@@ -328,9 +328,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var pool = new CountingPool();
-            using SealProbe writer = SealProbe.Create(
+            using var writer = SealProbe.Create(
                 SecurityPolicies.Basic256Sha256, MessageSecurityMode.SignAndEncrypt, telemetry, pool);
-            using SealProbe reader = SealProbe.Create(
+            using var reader = SealProbe.Create(
                 SecurityPolicies.Basic256Sha256, MessageSecurityMode.SignAndEncrypt, telemetry, new CountingPool());
             var transport = new RecordingTransport(asyncSendEvery: 2);
             writer.SetTransport(transport);
@@ -376,7 +376,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             // still queued for the dropped transport must not take numbers after it:
             // the client would see a gap on the new transport.
             var pool = new CountingPool();
-            using OrderServerChannel channel = OrderServerChannel.Create(pool);
+            using var channel = OrderServerChannel.Create(pool);
             var dropped = new RecordingTransport(asyncSendEvery: 1);
             dropped.HoldSends();
             channel.SetTransport(dropped);
@@ -411,7 +411,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             // written, and read again once half of them are gone.
             const int requests = 180;
             var pool = new CountingPool();
-            using OrderServerChannel channel = OrderServerChannel.Create(pool);
+            using var channel = OrderServerChannel.Create(pool);
             var transport = new RecordingTransport(asyncSendEvery: 1);
             transport.HoldSends();
             channel.SetTransport(transport);
@@ -454,7 +454,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             int[] delays = [.. Enumerable.Range(0, requests + 1).Select(_ => random.Next(3))];
 
             var pool = new CountingPool();
-            using OrderServerChannel channel = OrderServerChannel.Create(pool);
+            using var channel = OrderServerChannel.Create(pool);
             var transport = new RecordingTransport(asyncSendEvery: 4);
             channel.SetTransport(transport);
             int answered = 0;
@@ -534,7 +534,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             const int numbered = 150;
             const int activations = 15;
             var pool = new CountingPool();
-            using OrderServerChannel channel = OrderServerChannel.Create(pool);
+            using var channel = OrderServerChannel.Create(pool);
             var transport = new RecordingTransport(asyncSendEvery: 3);
             channel.SetTransport(transport);
 
@@ -612,7 +612,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             const int producers = 1;
             const int perProducer = 20000;
             var pool = new CountingPool();
-            using OrderServerChannel channel = OrderServerChannel.Create(pool);
+            using var channel = OrderServerChannel.Create(pool);
             var transport = new RecordingTransport(asyncSendEvery: int.MaxValue);
             channel.SetTransport(transport);
 
@@ -655,7 +655,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             const int perPhase = 40;
             const uint openResponseId = 9_000_000;
             var pool = new CountingPool();
-            using OrderServerChannel channel = OrderServerChannel.Create(pool);
+            using var channel = OrderServerChannel.Create(pool);
             var dropped = new RecordingTransport(asyncSendEvery: 2);
             dropped.HoldSends();
             channel.SetTransport(dropped);
@@ -736,9 +736,9 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var pool = new CountingPool();
-            using SealProbe writer = SealProbe.Create(
+            using var writer = SealProbe.Create(
                 SecurityPolicies.Basic256Sha256, MessageSecurityMode.SignAndEncrypt, telemetry, pool);
-            using SealProbe reader = SealProbe.Create(
+            using var reader = SealProbe.Create(
                 SecurityPolicies.Basic256Sha256, MessageSecurityMode.SignAndEncrypt, telemetry, new CountingPool());
             var transport = new RecordingTransport(asyncSendEvery: 1);
             writer.SetTransport(transport);
@@ -1534,18 +1534,17 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 }
                 return default;
 
-                static async ValueTask YieldAsync()
-                {
-                    await Task.Yield();
-                }
+                static async ValueTask YieldAsync() => await Task.Yield();
             }
 
             private readonly int m_asyncSendEvery;
             private readonly Lock m_lock = new();
             private readonly List<byte> m_sent = [];
             private readonly Queue<Func<ArraySegment<byte>>> m_incoming = new();
+
             private readonly TaskCompletionSource<bool> m_firstSendStarted =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private TaskCompletionSource<bool>? m_hold;
             private int m_sends;
             private int m_recorded;

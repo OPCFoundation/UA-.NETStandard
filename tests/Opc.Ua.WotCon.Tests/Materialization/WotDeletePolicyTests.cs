@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Server;
 using Opc.Ua.WotCon.Bindings;
 using Opc.Ua.WotCon.Server.Materialization;
 using Opc.Ua.WotCon.Server.Registry;
@@ -49,8 +50,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             m_host = new FakeWotProjectionHost();
             m_preparedHost = m_runtime.Observe(m_host.RecordCommitted, prepare: changes =>
             {
-                if (m_host.FailNextReload && changes.ToList().Any(change =>
-                    change.Current is not null && change.Document is not null))
+                if (m_host.FailNextReload &&
+                    changes.ToList().Any(change =>
+                        change.Current is not null && change.Document is not null))
                 {
                     m_host.FailNextReload = false;
                     throw new IOException("Injected projection reload failure.");
@@ -427,7 +429,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             WotRegistrySnapshot before = m_registry.Current;
             WotCommittedPublicationState published = m_coordinator.CommittedPublication;
             WoTRefreshPlanDataType plan = m_coordinator.LastRefreshPlan!;
-            var registrations = m_runtime!.Lifecycle.Registrations;
+            ArrayOf<NodeManagerRegistration> registrations = m_runtime!.Lifecycle.Registrations;
             var events = new List<WotMaterializationEventArgs>();
             m_coordinator.Event += (_, e) => events.Add(e);
 
@@ -557,7 +559,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         {
             await RegisterModelAsync();
             WotResource before = ModelResource()!;
-            var registrations = m_runtime!.Lifecycle.Registrations;
+            ArrayOf<NodeManagerRegistration> registrations = m_runtime!.Lifecycle.Registrations;
 
             WotDeleteOutcome outcome = await m_coordinator.DeleteAsync(new WotDeleteRequest
             {
@@ -675,7 +677,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             m_host.FailNextReload = true;
             WotRegistrySnapshot before = m_registry.Current;
             WotCommittedPublicationState published = m_coordinator.CommittedPublication;
-            var registrations = m_runtime!.Lifecycle.Registrations;
+            ArrayOf<NodeManagerRegistration> registrations = m_runtime!.Lifecycle.Registrations;
             int operations = m_host.Operations.Count;
             int activated = binders.ActivatedPlans.Count;
 

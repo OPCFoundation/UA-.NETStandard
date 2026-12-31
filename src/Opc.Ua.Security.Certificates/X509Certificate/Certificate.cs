@@ -62,8 +62,8 @@ namespace Opc.Ua.Security.Certificates
         /// The file is read before it is parsed rather than handing the path to
         /// the platform loader. On Windows that loader reaches CryptoAPI, which
         /// is not long-path aware, so a certificate sitting deeper than
-        /// <c>MAX_PATH</c> fails with <c>CryptographicException: The system
-        /// cannot find the path specified</c> even though the directory
+        /// <c>MAX_PATH</c> fails with <code>CryptographicException: The system
+        /// cannot find the path specified</code> even though the directory
         /// enumeration that produced the path succeeded.
         /// </remarks>
         public Certificate(string fileName)

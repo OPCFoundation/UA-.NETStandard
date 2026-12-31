@@ -395,7 +395,7 @@ namespace Opc.Ua.Pumps.Client
                         StatusCodes.BadDecodingError,
                         "A pump member did not resolve to one local node.");
                 }
-                NodeId target = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, Session.NamespaceUris);
+                var target = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, Session.NamespaceUris);
                 if (target.IsNull)
                 {
                     throw new ServiceResultException(

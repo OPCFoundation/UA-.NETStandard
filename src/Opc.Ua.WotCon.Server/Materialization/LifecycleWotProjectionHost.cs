@@ -261,10 +261,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             };
             if (m_runtimeFactory is { } runtimeFactory &&
                 (runtimeFactory is not WotProjectionBindingRuntimeFactory ||
-                 document.BindingPlans.Contains(plan => plan is not null &&
-                    (!plan.CompiledForms.IsEmpty ||
-                     !plan.ProjectedAffordances.IsEmpty ||
-                     !plan.UnsupportedForms.IsEmpty))))
+                    document.BindingPlans.Contains(plan => plan is not null &&
+                        (!plan.CompiledForms.IsEmpty ||
+                         !plan.ProjectedAffordances.IsEmpty ||
+                         !plan.UnsupportedForms.IsEmpty))))
             {
                 ArrayOf<WotBindingPlan> bindingPlans = document.BindingPlans;
                 options.ConfigureAsync = (builder, cancellationToken)

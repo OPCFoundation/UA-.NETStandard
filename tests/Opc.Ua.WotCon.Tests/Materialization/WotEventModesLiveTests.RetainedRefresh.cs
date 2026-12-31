@@ -64,8 +64,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await using IWotSubscription subscription = await publicChannel.SubscribeEventAsync(
                     notification => CapturePublicCondition(notification, publicEvents.Writer), ct)
                     .ConfigureAwait(false);
-                var context = source.Server.CurrentInstance.DefaultSystemContext;
-                ByteString sourceId = ByteString.From(new byte[] { 0xD3, 0xC4, 0x01 });
+                Ua.Server.ServerSystemContext context = source.Server.CurrentInstance.DefaultSystemContext;
+                var sourceId = ByteString.From(new byte[] { 0xD3, 0xC4, 0x01 });
                 LimitAlarmState alarm = WotRetainedConditionRefreshTests.CreateAlarm(
                     context,
                     ExpandedNodeId.Parse("nsu=" + SourceNamespace + ";s=ConditionEventType", context.NamespaceUris),
@@ -101,7 +101,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     {
                         Assert.That(sourceRefresh[index], Is.EqualTo(original[index]),
                             "Core retained refresh must preserve " +
-                                s_refreshNativeSelection.Clauses[index].BrowsePath);
+                            s_refreshNativeSelection.Clauses[index].BrowsePath);
                     }
                 }
                 Assert.That(sourceRefresh[s_privateCoreSelection.Clauses.Count], Is.EqualTo(new Variant(110d)));

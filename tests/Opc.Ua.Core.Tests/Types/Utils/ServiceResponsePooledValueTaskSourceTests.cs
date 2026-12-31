@@ -20,7 +20,7 @@ namespace Opc.Ua.Core.Tests.Types.UtilsTests
         {
             ObjectPool<ServiceResponsePooledValueTaskSource> pool =
                 ServiceResponsePooledValueTaskSource.CreatePool(1);
-            ServiceResponsePooledValueTaskSource source = ServiceResponsePooledValueTaskSource.Create(pool);
+            var source = ServiceResponsePooledValueTaskSource.Create(pool);
             int lease = source.Lease;
             ValueTask<IServiceResponse> task = source.Task;
             var first = new ReadResponse();
@@ -40,13 +40,13 @@ namespace Opc.Ua.Core.Tests.Types.UtilsTests
             ObjectPool<ServiceResponsePooledValueTaskSource> pool =
                 ServiceResponsePooledValueTaskSource.CreatePool(1);
 
-            ServiceResponsePooledValueTaskSource first = ServiceResponsePooledValueTaskSource.Create(pool);
+            var first = ServiceResponsePooledValueTaskSource.Create(pool);
             int staleLease = first.Lease;
             ValueTask<IServiceResponse> firstTask = first.Task;
             Assert.That(first.TrySetResult(staleLease, new CreateSessionResponse()), Is.True);
             Assert.That(await firstTask.ConfigureAwait(false), Is.InstanceOf<CreateSessionResponse>());
 
-            ServiceResponsePooledValueTaskSource second = ServiceResponsePooledValueTaskSource.Create(pool);
+            var second = ServiceResponsePooledValueTaskSource.Create(pool);
             Assert.That(second, Is.SameAs(first), "The pool should hand out the recycled source.");
             ValueTask<IServiceResponse> secondTask = second.Task;
 
@@ -66,7 +66,7 @@ namespace Opc.Ua.Core.Tests.Types.UtilsTests
         {
             ObjectPool<ServiceResponsePooledValueTaskSource> pool =
                 ServiceResponsePooledValueTaskSource.CreatePool(1);
-            ServiceResponsePooledValueTaskSource source = ServiceResponsePooledValueTaskSource.Create(pool);
+            var source = ServiceResponsePooledValueTaskSource.Create(pool);
             ValueTask<IServiceResponse> task = source.Task;
             Assert.That(source.TrySetResult(source.Lease, new ReadResponse()), Is.True);
             await task.ConfigureAwait(false);

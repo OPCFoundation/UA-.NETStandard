@@ -49,18 +49,27 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             return "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\",\"title\":\"t\"," +
                 "\"properties\":{\"p\":{\"type\":\"number\",\"forms\":[{\"href\":\"modbus+tcp://127.0.0.1:" +
-                port.ToString(CultureInfo.InvariantCulture) + "/1\",\"modv:entity\":\"" + entity +
-                "\",\"modv:address\":" + address.ToString(CultureInfo.InvariantCulture) +
-                ",\"modv:quantity\":" + quantity.ToString(CultureInfo.InvariantCulture) +
-                ",\"modv:type\":\"" + type + "\"}]}}}";
+                port.ToString(CultureInfo.InvariantCulture) +
+                "/1\",\"modv:entity\":\"" +
+                entity +
+                "\",\"modv:address\":" +
+                address.ToString(CultureInfo.InvariantCulture) +
+                ",\"modv:quantity\":" +
+                quantity.ToString(CultureInfo.InvariantCulture) +
+                ",\"modv:type\":\"" +
+                type +
+                "\"}]}}}";
         }
 
         private static string BooleanTd(int port, string entity, int address)
         {
             return "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\",\"title\":\"t\"," +
                 "\"properties\":{\"p\":{\"type\":\"boolean\",\"forms\":[{\"href\":\"modbus+tcp://127.0.0.1:" +
-                port.ToString(CultureInfo.InvariantCulture) + "/1\",\"modv:entity\":\"" + entity +
-                "\",\"modv:address\":" + address.ToString(CultureInfo.InvariantCulture) +
+                port.ToString(CultureInfo.InvariantCulture) +
+                "/1\",\"modv:entity\":\"" +
+                entity +
+                "\",\"modv:address\":" +
+                address.ToString(CultureInfo.InvariantCulture) +
                 ",\"modv:quantity\":1}]}}}";
         }
 

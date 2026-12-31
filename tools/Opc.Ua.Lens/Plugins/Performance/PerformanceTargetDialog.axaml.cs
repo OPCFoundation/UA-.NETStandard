@@ -114,10 +114,10 @@ internal sealed partial class PerformanceTargetDialog : Window
         // BrowsePickerDialog fallback when nothing is selected in the
         // main address-space tree).  Fall back to MainViewModel.SelectedNode.
         m_selected = m_hint ?? m_main.SelectedNode;
-        var sel = this.RequiredControl<TextBlock>("SelectionLabel");
-        var details = this.RequiredControl<TextBlock>("DetailsLabel");
-        var status = this.RequiredControl<TextBlock>("StatusLabel");
-        var panel = this.RequiredControl<StackPanel>("SignaturePanel");
+        TextBlock sel = this.RequiredControl<TextBlock>("SelectionLabel");
+        TextBlock details = this.RequiredControl<TextBlock>("DetailsLabel");
+        TextBlock status = this.RequiredControl<TextBlock>("StatusLabel");
+        StackPanel panel = this.RequiredControl<StackPanel>("SignaturePanel");
         panel.Children.Clear();
 
         if (m_selected is null)
@@ -230,8 +230,7 @@ internal sealed partial class PerformanceTargetDialog : Window
             // 2. browse for HasProperty(InputArguments).
             ArrayOf<BrowseDescription> browse = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = selected.NodeId,
                     BrowseDirection = BrowseDirection.Forward,
                     ReferenceTypeId = ReferenceTypeIds.HasProperty,
@@ -352,8 +351,7 @@ internal sealed partial class PerformanceTargetDialog : Window
         {
             ArrayOf<BrowseDescription> browse = new BrowseDescription[]
             {
-                new BrowseDescription
-                {
+                new() {
                     NodeId = selected.NodeId,
                     BrowseDirection = BrowseDirection.Inverse,
                     ReferenceTypeId = ReferenceTypeIds.HasComponent,
@@ -450,7 +448,7 @@ internal sealed partial class PerformanceTargetDialog : Window
             return BuiltInType.Int32;
         }
 
-        BuiltInType bi = (BuiltInType)id;
+        var bi = (BuiltInType)id;
         return Enum.IsDefined(bi) ? bi : BuiltInType.Int32;
     }
 }

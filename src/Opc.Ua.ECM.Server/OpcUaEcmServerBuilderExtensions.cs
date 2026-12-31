@@ -20,6 +20,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Adds ECM to the selected DI owner without registering a second owner.
         /// Attach provider bindings to generated graphs in that owner's post-setup callback.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddEcmModel(this IOpcUaServerBuilder builder)
         {
             if (builder == null)
@@ -37,6 +40,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Registers the standalone ECM owner. Cannot be combined with another DI owner.
         /// Providers registered by the application remain owned by their DI container.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddEcm(this IOpcUaServerBuilder builder)
         {
             if (builder == null)
@@ -56,6 +62,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Configures ECM after its model is loaded, resolving providers through the shared DI context.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureEcm(
             this IOpcUaServerBuilder builder,
             Func<EcmNodeManager, IDiPostSetupContext, ValueTask> configure)

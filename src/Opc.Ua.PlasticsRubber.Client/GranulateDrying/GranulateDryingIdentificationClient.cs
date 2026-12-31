@@ -115,18 +115,22 @@ namespace Opc.Ua.GranulateDrying.Client
         /// </summary>
         /// <typeparam name="T">The declared property value type.</typeparam>
         private GranulateDryingVariable<T> DiValue<T>(
-            string name, GranulateDryingCodec<T> codec, bool writable = false) =>
-            m_context.Variable(Proxy.ObjectId, codec, writable,
+            string name, GranulateDryingCodec<T> codec, bool writable = false)
+        {
+            return m_context.Variable(Proxy.ObjectId, codec, writable,
                 new GranulateDryingPathElement(Di.Namespaces.OpcUaDi, name));
+        }
 
         /// <summary>
         /// Creates a Machinery-qualified property accessor.
         /// </summary>
         /// <typeparam name="T">The declared property value type.</typeparam>
         private GranulateDryingVariable<T> MachineryValue<T>(
-            string name, GranulateDryingCodec<T> codec, bool writable = false) =>
-            m_context.Variable(Proxy.ObjectId, codec, writable,
+            string name, GranulateDryingCodec<T> codec, bool writable = false)
+        {
+            return m_context.Variable(Proxy.ObjectId, codec, writable,
                 new GranulateDryingPathElement(Machinery.Namespaces.Machinery, name));
+        }
 
         /// <summary>
         /// The connected-session context.

@@ -59,6 +59,9 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// <summary>
         /// Makes ProductionDatasetBindingFactory available to existing node-manager and hosting compositions.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddProductionDatasets(this IServiceCollection services)
         {
             if (services == null)

@@ -219,11 +219,13 @@ namespace Opc.Ua.Di.Tests
                 Assert.That(instanceRefs, Has.Count.EqualTo(instanceBefore + 1));
                 Assert.That(targetRefs.Where(reference =>
                     reference.ReferenceTypeId == Opc.Ua.Types.ReferenceTypeIds.Organizes &&
-                    !reference.IsInverse && reference.TargetId == instance.NodeId).ToList(),
+                    !reference.IsInverse &&
+                    reference.TargetId == instance.NodeId).ToList(),
                     Has.Count.EqualTo(1));
                 Assert.That(instanceRefs.Where(reference =>
                     reference.ReferenceTypeId == Opc.Ua.Types.ReferenceTypeIds.Organizes &&
-                    reference.IsInverse && reference.TargetId == target.NodeId).ToList(),
+                    reference.IsInverse &&
+                    reference.TargetId == target.NodeId).ToList(),
                     Has.Count.EqualTo(1));
             });
             manager.Dispose();
@@ -285,11 +287,15 @@ namespace Opc.Ua.Di.Tests
             manager.Dispose();
         }
 
-        private static DiNodeManager CreateManager() =>
-            new(CreateServer().Object.AsNodeProviderContext(), Configuration());
+        private static DiNodeManager CreateManager()
+        {
+            return new(CreateServer().Object.AsNodeProviderContext(), Configuration());
+        }
 
-        private static OrganizationManager CreateOrganizationManager() =>
-            new(CreateServer().Object, Configuration());
+        private static OrganizationManager CreateOrganizationManager()
+        {
+            return new(CreateServer().Object, Configuration());
+        }
 
         private static Mock<IServerInternal> CreateServer()
         {
@@ -306,11 +312,14 @@ namespace Opc.Ua.Di.Tests
             return server;
         }
 
-        private static ApplicationConfiguration Configuration() => new()
+        private static ApplicationConfiguration Configuration()
         {
-            ApplicationUri = "urn:opcfoundation:di-resource-tests",
-            ServerConfiguration = new ServerConfiguration()
-        };
+            return new()
+            {
+                ApplicationUri = "urn:opcfoundation:di-resource-tests",
+                ServerConfiguration = new ServerConfiguration()
+            };
+        }
 
         private static List<IReference> References(DiNodeManager manager, NodeState node)
         {
@@ -329,7 +338,10 @@ namespace Opc.Ua.Di.Tests
             /// <summary>
             /// Indexes a test node in this manager.
             /// </summary>
-            public ValueTask<NodeState> AddForTestAsync(NodeState node) => AddressSpace.AddNodeAsync(node);
+            public ValueTask<NodeState> AddForTestAsync(NodeState node)
+            {
+                return AddressSpace.AddNodeAsync(node);
+            }
         }
 
         /// <summary>
@@ -358,7 +370,10 @@ namespace Opc.Ua.Di.Tests
             /// <summary>
             /// Allows pending cleanup to complete.
             /// </summary>
-            public void Release() => m_release.TrySetResult(true);
+            public void Release()
+            {
+                m_release.TrySetResult(true);
+            }
 
             /// <summary>The deterministic cleanup gate.</summary>
             private readonly TaskCompletionSource<bool> m_release =
@@ -406,12 +421,18 @@ namespace Opc.Ua.Di.Tests
             /// <summary>
             /// Compares labels so tests distinguish value equality from resource identity.
             /// </summary>
-            public override bool Equals(object? obj) => obj is Probe probe && probe.Label == Label;
+            public override bool Equals(object? obj)
+            {
+                return obj is Probe probe && probe.Label == Label;
+            }
 
             /// <summary>
             /// Gets the hash of the equality label.
             /// </summary>
-            public override int GetHashCode() => StringComparer.Ordinal.GetHashCode(Label);
+            public override int GetHashCode()
+            {
+                return StringComparer.Ordinal.GetHashCode(Label);
+            }
         }
     }
 }

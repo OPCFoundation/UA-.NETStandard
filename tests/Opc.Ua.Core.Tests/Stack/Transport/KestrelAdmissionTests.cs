@@ -15,10 +15,10 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Connections;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
@@ -366,7 +366,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             var limiter = new UaScConnectionAdmissionTests.SwitchableLimiter { Allow = false };
             await using var listener = new KestrelTcpTransportListener(telemetry);
             var url = new Uri("opc.tcp://127.0.0.1:0");
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             await listener.OpenAsync(url, new TransportListenerSettings
             {
                 Configuration = EndpointConfiguration.Create(),
@@ -410,7 +410,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             await using var listener = new KestrelTcpTransportListener(telemetry);
             var url = new Uri("opc.tcp://127.0.0.1:0");
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             int port = await OpenLoopbackListenerAsync(listener, url, context, maxChannelCount: 2)
                 .ConfigureAwait(false);
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -438,8 +438,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             await using var listener = new KestrelTcpTransportListener(telemetry);
             var url = new Uri("opc.tcp://127.0.0.1:0");
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var context = ServiceMessageContext.Create(telemetry);
+            var configuration = EndpointConfiguration.Create();
             configuration.ChannelLifetime = 500;
             int port = await OpenLoopbackListenerAsync(listener, url, context, 0, configuration)
                 .ConfigureAwait(false);
@@ -472,8 +472,8 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             await using var listener = new KestrelTcpTransportListener(telemetry);
             var url = new Uri("opc.tcp://127.0.0.1:0");
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var context = ServiceMessageContext.Create(telemetry);
+            var configuration = EndpointConfiguration.Create();
             configuration.ChannelLifetime = 0;
             int port = await OpenLoopbackListenerAsync(listener, url, context, 0, configuration)
                 .ConfigureAwait(false);
@@ -503,7 +503,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             await using var listener = new KestrelTcpTransportListener(telemetry);
             var url = new Uri("opc.tcp://127.0.0.1:0");
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             var reported = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             var callback = new Mock<ITransportListenerCallback>();
             callback.Setup(value => value.ReportAuditOpenSecureChannelEvent(
@@ -901,6 +901,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             await AssertAbortedAsync(idle).ConfigureAwait(false);
             await idleRun.ConfigureAwait(false);
         }
+
         /// <summary>
         /// Only a channel behind an admission lease that holds shared capacity
         /// is reclaimed for shared capacity; an outbound reverse connection has
@@ -1011,6 +1012,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 tcp.Stop();
             }
         }
+
         /// <summary>
         /// A request stays in flight until its response is complete, not only
         /// until the application pipeline returns, so that its connection is
@@ -1144,7 +1146,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 TimeProvider? clock = null)
             {
                 ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-                ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+                var context = ServiceMessageContext.Create(telemetry);
                 Listener = new KestrelTcpTransportListener(telemetry);
                 SetField(Listener, "m_admission", new UaScConnectionAdmission(
                     1, limiter, provider, timeProvider: clock));
@@ -1166,6 +1168,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
 
             public KestrelTcpTransportListener Listener { get; }
             public KestrelTcpConnectionHandler Handler { get; }
+
             public ConcurrentDictionary<uint, (TcpListenerChannel Channel, TaskCompletionSource<bool> Done)> Channels
                 { get; } = new();
 
@@ -1184,7 +1187,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         /// <summary>
         /// Owns cancellation completion so disposal cannot race queued abort callbacks.
         /// </summary>
-        private sealed class TestConnectionContext : DefaultConnectionContext
+        internal sealed class TestConnectionContext : DefaultConnectionContext
         {
             public TestConnectionContext()
             {
@@ -1237,8 +1240,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             }
 
             private readonly CancellationTokenSource m_closed = new();
+
             private readonly TaskCompletionSource<bool> m_abortCompleted =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly Pipe m_input = new();
             private readonly Pipe m_output = new();
             private int m_aborting;

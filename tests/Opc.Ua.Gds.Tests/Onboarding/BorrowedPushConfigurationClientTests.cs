@@ -45,8 +45,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             await using ServerPushConfigurationClient client = await ServerPushConfigurationClient.CaptureAsync(
                 new ApplicationConfiguration(fixture.Telemetry), session).ConfigureAwait(false);
             client.AdminCredentials = new UserIdentity();
-            ByteString nonce = ByteString.From(new byte[] { 4, 5, 6 });
-            ByteString certificate = ByteString.From(new byte[] { 7, 8, 9 });
+            var nonce = ByteString.From(new byte[] { 4, 5, 6 });
+            var certificate = ByteString.From(new byte[] { 7, 8, 9 });
             NodeId group = Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup;
             NodeId type = Ua.ObjectTypeIds.RsaSha256ApplicationCertificateType;
 
@@ -91,7 +91,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             {
                 encoder.WriteEncodeable(null, new TrustListDataType { SpecifiedLists = (uint)TrustListMasks.All });
             }
-            ByteString payload = ByteString.From(stream.ToArray().AsSpan());
+            var payload = ByteString.From(stream.ToArray().AsSpan());
             var closeError = new ServiceResultException(StatusCodes.BadTimeout);
             int reads = 0;
             fixture.Handler = (request, _) =>
@@ -200,7 +200,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             };
             await using ServerPushConfigurationClient client = await ServerPushConfigurationClient.CaptureAsync(
                 new ApplicationConfiguration(fixture.Telemetry), fixture.ManagedSession).ConfigureAwait(false);
-            ByteString trusted = ByteString.From(new byte[] { 8, 9 });
+            var trusted = ByteString.From(new byte[] { 8, 9 });
             var trust = new TrustListDataType
             {
                 SpecifiedLists = (uint)TrustListMasks.All,
@@ -231,6 +231,61 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(decoded.SpecifiedLists, Is.EqualTo((uint)TrustListMasks.All));
             Assert.That(decoded.TrustedCertificates, Is.EqualTo(new[] { trusted }.ToArrayOf()));
             Assert.That(decoded.IssuerCertificates.IsEmpty, Is.True);
+        }
+
+        /// <summary>
+        /// A local delivery or diagnostics failure after OpenWithMasks closes the issued handle exactly once.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FailedOpenWithMasksDeliveryClosesIssuedHandleAsync(bool invalidDiagnostics)
+        {
+            await using var fixture = new SessionRequestContextTestContext(
+                securityMode: MessageSecurityMode.SignAndEncrypt);
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { OutputArguments = [Variant.From(42u)] }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            var calls = new List<CallMethodRequest>();
+            fixture.Handler = (request, _) =>
+            {
+                if (request is BrowseRequest)
+                {
+                    return new ValueTask<IServiceResponse>(Respond(request));
+                }
+                CallMethodRequest method = ((CallRequest)request).MethodsToCall[0];
+                calls.Add(method);
+                if (method.MethodId == Ua.MethodIds.TrustListType_OpenWithMasks)
+                {
+                    if (invalidDiagnostics)
+                    {
+                        return new ValueTask<IServiceResponse>(new CallResponse
+                        {
+                            Results = [new CallMethodResult { OutputArguments = [Variant.From(42u)] }],
+                            DiagnosticInfos = [new DiagnosticInfo(), new DiagnosticInfo()]
+                        });
+                    }
+                    throw failure;
+                }
+                return new ValueTask<IServiceResponse>(new CallResponse { Results = [new CallMethodResult()] });
+            };
+            await using ServerPushConfigurationClient client = await ServerPushConfigurationClient.CaptureAsync(
+                new ApplicationConfiguration(fixture.Telemetry), fixture.ManagedSession).ConfigureAwait(false);
+            if (invalidDiagnostics)
+            {
+                MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(
+                    async () => await client.ReadTrustListAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(error!.Response.DiagnosticInfos.Count, Is.EqualTo(2));
+                Assert.That(error.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
+            }
+            else
+            {
+                ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                    async () => await client.ReadTrustListAsync().ConfigureAwait(false)).ConfigureAwait(false);
+                Assert.That(thrown, Is.SameAs(failure));
+            }
+            Assert.That(calls, Has.Count.EqualTo(2));
+            Assert.That(calls[1].MethodId, Is.EqualTo(Ua.MethodIds.FileType_Close));
+            Assert.That(calls[1].InputArguments[0], Is.EqualTo(Variant.From(42u)));
         }
 
         /// <summary>

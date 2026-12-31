@@ -139,7 +139,8 @@ internal sealed partial class ComplexValueEditor : UserControl
                 ? m_unionSelector.SelectedIndex == i + 1
                 : row.OptionalToggle?.IsChecked ?? true;
             Variant value = row.CurrentValue;
-            if (included && row.Text is not null &&
+            if (included &&
+                row.Text is not null &&
                 !StructuredScalarValue.TryParse(row.Field.TypeInfo.BuiltInType,
                     row.Text.Text ?? string.Empty, value, out value, out string? parseError))
             {
@@ -793,7 +794,8 @@ internal sealed partial class ComplexValueEditor : UserControl
         {
             Field = field;
             CurrentValue = field.Value.Copy();
-            if (CurrentValue.IsNull && field.TypeInfo.IsScalar &&
+            if (CurrentValue.IsNull &&
+                field.TypeInfo.IsScalar &&
                 field.TypeInfo.BuiltInType != BuiltInType.Null)
             {
                 CurrentValue = Variant.CreateDefault(field.TypeInfo);

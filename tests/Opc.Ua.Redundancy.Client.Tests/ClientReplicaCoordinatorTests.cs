@@ -513,7 +513,7 @@ namespace Opc.Ua.Client.Redundancy.Tests
                         Assert.That(saved.EndpointUrl, Is.Not.EqualTo(candidate.EndpointUrl));
                         return new ValueTask<bool>(validatorAccepts);
                     }
-                    : null,
+                : null,
                 ConfigureLeaderAsync = (_, fastActivated, _) =>
                 {
                     configured.TrySetResult(fastActivated);

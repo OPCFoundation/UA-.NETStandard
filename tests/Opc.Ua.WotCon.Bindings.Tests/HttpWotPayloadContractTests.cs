@@ -83,9 +83,14 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string order = string.Join(",", Enumerable.Reverse(names).Select(name => "\"" + name + "\""));
             string properties = string.Join(",", names.Select(name => "\"" + name + "\":{\"type\":\"integer\"}"));
             string schema = "{\"type\":\"object\",\"uav:argumentLayout\":\"named\",\"uav:fieldOrder\":[" +
-                order + "],\"properties\":{" + properties + "}}";
-            string response = "{" + string.Join(",", names.Select((name, index) =>
-                "\"" + name + "\":" + (100 + index))) + "}";
+                order +
+                "],\"properties\":{" +
+                properties +
+                "}}";
+            string response = "{" +
+                string.Join(",", names.Select((name, index) =>
+                    "\"" + name + "\":" + (100 + index))) +
+                "}";
             using var harness = new Harness(schema, schema, response);
             await using IWotBindingChannel channel = await harness.OpenAsync().ConfigureAwait(false);
             Variant[] inputs = Enumerable.Range(0, count).Select(index => new Variant(-1L - index)).ToArray();
@@ -94,7 +99,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good), result.Error);
             Assert.That(result.Outputs, Has.Count.EqualTo(count));
-            using System.Text.Json.JsonDocument body = System.Text.Json.JsonDocument.Parse(harness.Body.Memory);
+            using var body = System.Text.Json.JsonDocument.Parse(harness.Body.Memory);
             Assert.That(body.RootElement.EnumerateObject().Select(property => property.Name),
                 Is.EqualTo(Enumerable.Reverse(names)));
             for (int index = 0; index < count; index++)
@@ -318,7 +323,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             const string schema = """{"type":"string","uav:dataTypeId":"i=17"}""";
             using var harness = new Harness(schema, schema, "\"nsu=urn:payload;s=returned\"");
-            ServiceMessageContext source = ServiceMessageContext.CreateEmpty(
+            var source = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
             source.NamespaceUris.Append("urn:unrelated");
             ushort index = source.NamespaceUris.GetIndexOrAppend("urn:payload");
@@ -479,7 +484,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
             Assert.That(result.Status, Is.EqualTo(StatusCodes.Good), result.Error);
             Assert.That(harness.SendCount, Is.EqualTo(1));
-            using System.Text.Json.JsonDocument body = System.Text.Json.JsonDocument.Parse(harness.Body.Memory);
+            using var body = System.Text.Json.JsonDocument.Parse(harness.Body.Memory);
             Assert.That(body.RootElement.ValueKind, Is.EqualTo(System.Text.Json.JsonValueKind.Object));
             Assert.That(body.RootElement.GetProperty("Count").GetInt32(), Is.EqualTo(7));
             Assert.That(body.RootElement.GetProperty("Nested").GetProperty("Value").GetInt64(),
@@ -1239,13 +1244,14 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 json = "{\"Child\":" + json + "}";
             }
             string schema = "{\"type\":\"object\",\"uav:argumentLayout\":\"single\",\"uav:dataTypeId\":\"" +
-                current.TypeId + "\"}";
+                current.TypeId +
+                "\"}";
             return (context, new Variant(new ExtensionObject(current)), schema, json);
         }
 
         private static ServiceMessageContext NewContext()
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(
+            var context = ServiceMessageContext.CreateEmpty(
                 TelemetryExtensions.InternalOnly__TelemetryHook());
             context.NamespaceUris.Append("urn:before-payload");
             return context;
@@ -1384,6 +1390,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
               "properties":{"Maximum":{"type":"integer"},"Minimum":{"type":"integer"}}
             }
             """;
+
         private const string PayloadNamespace = "urn:http-payload";
     }
 }

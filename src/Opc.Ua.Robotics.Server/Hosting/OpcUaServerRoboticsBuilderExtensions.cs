@@ -26,6 +26,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Registers the stock Robotics node manager, built-in model provider,
         /// and Robotics configuration pipeline.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddRobotics(
             this IOpcUaServerBuilder builder,
             Action<RoboticsServerOptions>? configure = null)
@@ -69,6 +72,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <typeparam name="TProvider">
         /// The compiled model provider type.
         /// </typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddRoboticsModel<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)] TProvider>(
                 this IOpcUaServerBuilder builder)
@@ -123,7 +129,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </typeparam>
         public static IOpcUaServerBuilder ConfigureRobotics<
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-            TConfigurator>(
+        TConfigurator>(
                 this IOpcUaServerBuilder builder)
             where TConfigurator : class, IRoboticsConfigurator
         {
@@ -136,6 +142,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <typeparam name="TNodeManager">
         /// The exact custom DI node manager type.
         /// </typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureRoboticsFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Action<IRoboticsBuildContext> configure)
@@ -159,6 +168,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <typeparam name="TNodeManager">
         /// The exact custom DI node manager type.
         /// </typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureRoboticsFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Func<IRoboticsBuildContext, ValueTask> configure)
@@ -179,6 +191,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <typeparam name="TNodeManager">
         /// The exact custom DI node manager type.
         /// </typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureRoboticsFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Func<IRoboticsBuildContext, CancellationToken, ValueTask> configure)
@@ -211,10 +228,13 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <typeparam name="TConfigurator">
         /// The Robotics configurator type.
         /// </typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureRoboticsFor<
             TNodeManager,
             [DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors)]
-            TConfigurator>(
+        TConfigurator>(
                 this IOpcUaServerBuilder builder)
             where TNodeManager : DiNodeManager
             where TConfigurator : class, IRoboticsConfigurator
@@ -377,6 +397,5 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <typeparam name="TNodeManager">The DI owner type.</typeparam>
         private sealed class RoboticsPipelineMarker<TNodeManager>
             where TNodeManager : DiNodeManager;
-
     }
 }

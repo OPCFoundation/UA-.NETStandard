@@ -68,7 +68,6 @@ namespace Opc.Ua.Gds.Server
 
         /// <inheritdoc/>
         public IConfigurationDataStore? ConfigurationDataStore => null;
-
     }
 
     /// <summary>
@@ -102,6 +101,7 @@ namespace Opc.Ua.Gds.Server
         /// </summary>
         private static readonly NodeId ManagedApplicationsFolderId = new(16706u);
         private static readonly NodeId ApplicationConfigurationTypeId = new(25731u);
+
         private readonly Dictionary<string, ApplicationConfigurationState> m_appNodes =
             new(System.StringComparer.Ordinal);
 

@@ -161,7 +161,7 @@ namespace Opc.Ua.AMB.Tests
                             assets.Add(await device.RegisterAsAssetAsync(registry).ConfigureAwait(false));
                         }
                     })).ConfigureAwait(false);
-            NodeId category = server.ToNodeId(ObjectIds.AssetsByProductInstanceUri);
+            var category = server.ToNodeId(ObjectIds.AssetsByProductInstanceUri);
 
             IReadOnlyList<ReferenceDescription> shared = await server
                 .BrowseAsync(category, Ua.ReferenceTypeIds.Organizes).ConfigureAwait(false);

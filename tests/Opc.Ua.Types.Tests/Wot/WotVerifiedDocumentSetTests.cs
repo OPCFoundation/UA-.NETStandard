@@ -80,7 +80,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 Is.True,
                 string.Join("; ", emptyComparison.Differences));
 
-            var missingContainerComparison = WotNodeSetConverter.ComparePreservedDocumentSet(
+            NodeSetComparisonResult missingContainerComparison = WotNodeSetConverter.ComparePreservedDocumentSet(
                 new UANodeSet(), explicitlyEmpty);
             Assert.That(missingContainerComparison.AreEquivalent, Is.False);
 
@@ -938,7 +938,8 @@ namespace Opc.Ua.Types.Tests.Wot
             UANodeSet source = WotAnalogTestData.CreateAnalogNodeSet(withInstrumentRange: false);
             UAVariable range = source.Items!.OfType<UAVariable>().Single(node => node.BrowseName == "EURange");
             range.Value = WotTestData.ParseValue(
-                "<uax:ExtensionObject xmlns:uax=\"" + WotAnalogTestData.UaXmlNamespace +
+                "<uax:ExtensionObject xmlns:uax=\"" +
+                WotAnalogTestData.UaXmlNamespace +
                 "\"><uax:TypeId><uax:Identifier>i=886</uax:Identifier></uax:TypeId>" +
                 "<uax:Body><uax:Range><uax:Low>0</uax:Low><uax:High>100</uax:High>" +
                 "</uax:Range></uax:Body></uax:ExtensionObject>");
@@ -1362,7 +1363,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.True, Describe(result));
 
             using WotDocument generated = WotNodeSetConverter.FromNodeSet(result.Value!);
-            using WotDocument canonical = WotDocument.Parse(generated.ToCanonicalUtf8());
+            using var canonical = WotDocument.Parse(generated.ToCanonicalUtf8());
 
             Assert.That(canonical.Properties["Value"].GetProperty("default").GetRawText(), Is.EqualTo(literal));
         }

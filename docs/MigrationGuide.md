@@ -26,6 +26,7 @@ migrations, is
   - [Kept for now](#kept-for-now)
   - [Custom certificate store types](#custom-certificate-store-types)
   - [Custom history continuation stores](#custom-history-continuation-stores)
+  - [Client complex type loading](#client-complex-type-loading)
   - [One session type, one session manager](#one-session-type-one-session-manager)
   - [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager)
   - [Behaviour changes in 2.1](#behaviour-changes-in-21)
@@ -38,6 +39,7 @@ migrations, is
   - [Session callbacks of a published node manager generation](#session-callbacks-of-a-published-node-manager-generation)
   - [NodeManager lifecycle public surface in 2.1](#nodemanager-lifecycle-public-surface-in-21)
   - [Value-type ReadValueId and WriteValue in 2.1](#value-type-readvalueid-and-writevalue-in-21)
+  - [Quickstarts alarm classes](#quickstarts-alarm-classes)
   - [Migration analyzer](#migration-analyzer)
 - [Per-version migration index](#per-version-migration-index)
 - [2.0 topics on release/2.0](#20-topics-on-release20)
@@ -127,6 +129,7 @@ Every other row concerns servers.
 | History continuation point stores receive the `OperationContext`; the history members are asynchronous only; `IContinuationPointStore` mirrors Browse points only | implements `ISessionContinuationPoints` or `IContinuationPointStore`, uses `ContinuationPointKind` or `ContinuationPointEnvelope.Kind`, or calls `SaveHistoryContinuationPoint`, `RestoreHistoryContinuationPoint` or `HistorianDispatcher.ReleaseContinuationPoint` | [Custom history continuation stores](#custom-history-continuation-stores) |
 | The server runs only `Session` objects created by a `SessionManager`; `ISession` and `ISessionManager` are read-only views | implements `ISession` or `ISessionManager`, derives from `Session`, overrides `SessionManager.CreateSession` or `RestoreSessionAsync`, or calls a mutating `ISession` member or a session service through `ISessionManager` | [One session type, one session manager](#one-session-type-one-session-manager) |
 | The server runs only `Subscription` objects created by a `SubscriptionManager`; `ISubscription` and `ISubscriptionManager` are read-only views | implements `ISubscription` or `ISubscriptionManager`, overrides `SubscriptionManager.CreateSubscription` or `RestoreSubscriptionAsync`, calls a subscription service through `ISubscription` or `ISubscriptionManager`, or calls `IServerInternal.ConditionRefresh` | [One subscription type, one subscription manager](#one-subscription-type-one-subscription-manager) |
+| The alarm classes of the `Quickstarts.Servers` package are replaced by the fluent alarm builder | uses the alarm holders, `AlarmHelpers`, `AlarmCheck`, `SourceController`, `SupportedAlarmConditionType` or `AlarmController` | [Quickstarts alarm classes](#quickstarts-alarm-classes) |
 | The migration analyzer drops the 1.x rules | still migrates 1.x code | [Migration analyzer](#migration-analyzer) |
 
 ### Removed obsolete API
@@ -324,6 +327,30 @@ public sealed class AuditingContinuationPoints(ISessionContinuationPoints inner)
     // ... forward the other members the same way
 }
 ```
+
+### Client complex type loading
+
+**Breaking change:** replace the client's boolean loading switch with a
+[single session policy](ComplexTypes.md#lazy-complex-types-in-the-client). `AddManagedClient()`
+now discovers types on demand instead of preloading the server's model. If a custom transport
+cannot select a decoder context per request, the managed default is `Manual`. Choose `Full` if
+your application needs the registered definitions on initial connection. After a server session
+is recreated, `Full` restores subscriptions before reloading types in the background.
+
+| Previous setting | Replacement |
+|---|---|
+| `WithLoadComplexTypes()` or `LoadComplexTypes = true` | `WithComplexTypes(ComplexTypeMode.Full)` |
+| `WithLoadComplexTypes(false)` or `LoadComplexTypes = false` | `WithComplexTypes(ComplexTypeMode.Manual)` |
+| Preview `WithLazyComplexTypes(ComplexTypeDelivery.Materialized)` | `WithComplexTypes()` or `WithComplexTypes(ComplexTypeMode.OnDemand)` |
+| Preview `WithLazyComplexTypes(ComplexTypeDelivery.Explicit)` | `WithComplexTypes(ComplexTypeMode.Explicit)` |
+
+For options and session factories use `ComplexTypes = new ClientComplexTypeOptions { Mode = ComplexTypeMode.Full }`.
+Move any preview `LazyComplexTypeOptions` limits into that record when choosing `OnDemand` or `Explicit`.
+In [configuration files](DependencyInjection.md#complex-types), replace the old `Session.LoadComplexTypes`
+or `Session.LazyComplexTypes` keys with `Session.ComplexTypes.Mode` and the corresponding limits.
+The client rejects the old keys rather than silently changing how it delivers values.
+`AddClient()` and unconfigured standalone clients still use manual discovery.
+The server setting `StandardServer.LoadComplexTypes` is unchanged.
 
 ### One session type, one session manager
 
@@ -1185,6 +1212,28 @@ the parsed range from the operation it is passed:
 
 `GetReadValueId()` of a monitored item returns only the wire fields; the
 handle is `IMonitoredItem.ManagerHandle`.
+
+### Quickstarts alarm classes
+
+`Quickstarts.Servers` no longer has the classes the alarm sample used to create
+and evaluate its alarms. The server library does that now. See
+[Evaluating alarms](AlarmsAndConditions.md#evaluating-alarms).
+
+This is an explicit exception to the rule that replaced API stays available as
+`[Obsolete]` for one version. These classes were the implementation of a sample, and
+forwarders would keep the second alarm implementation that the server library
+replaces. The exception covers only the classes in this table.
+
+| Removed or changed | Use instead |
+| --- | --- |
+| `AlarmHolder`, `ConditionTypeHolder`, `AlarmConditionTypeHolder` and the other holder classes | `CreateAlarm`, `CreateExclusiveLimitAlarm` or `AsAlarm` with an `Evaluate…` method |
+| `AlarmHelpers`, `AlarmCheck`, `SupportedAlarmConditionType` | The node builders of the fluent node manager; `WithShelving`, `WithConfirm` and the other alarm options |
+| `SourceController` | No replacement. A variable is the input of its alarms (`MonitorVariable`) |
+| `AlarmController`: the `SetValue`, `CanSetValue` and branch members | `Update`, `ManualWrite` and `GetLevel`. `RateOfChangeAlarmController` changed in the same way |
+| `AlarmNodeManager` derived from `AsyncCustomNodeManager` | It derives from `FluentNodeManagerBase` |
+| `AlarmDefines`: `BOOL_SEVERITY`, `SHORT_MAX_TIME_SHELVED`, `MILLISECONDS_PER_SECOND` and the other `MILLISECONDS_PER_…`, `TRIGGER_EXTENSION`, `ALARM_EXTENSION`, `DISCREPANCY_TARGET_NAME` | Your own constants, or `TimeSpan` for the times. `WithShelving` takes the longest shelving time |
+
+To report a state your own code decides about, use `AlarmConditionReporter`.
 
 ### Migration analyzer
 

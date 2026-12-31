@@ -252,8 +252,8 @@ namespace Opc.Ua.Server.Tests.Fluent
         /// Verifies that retry after failed creation has one source owner.
         /// </summary>
         /// <param name="serverNotifier">The server-notifier flag for this test case.</param>
-        /// <param name="useSamplingGroups">The use-sampling-groups flag for this test case.</param>
         /// <param name="cancel">The cancel flag for this test case.</param>
+        /// <param name="useSamplingGroups">The use-sampling-groups flag for this test case.</param>
         [Test]
         public async Task RetryAfterFailedCreationHasOneSourceOwnerAsync(
             [Values(false, true)] bool serverNotifier,
@@ -570,8 +570,8 @@ namespace Opc.Ua.Server.Tests.Fluent
             /// <param name="readyOnOpen">
             /// The ready-on-open flag used to initialize <c>ControlledEventSource</c>.
             /// </param>
-            /// <param name="useAncestor">The use-ancestor flag used to initialize <c>ControlledEventSource</c>.</param>
             /// <param name="name">The name used to initialize <c>ControlledEventSource</c>.</param>
+            /// <param name="useAncestor">The use-ancestor flag used to initialize <c>ControlledEventSource</c>.</param>
             public ControlledEventSource(string name, bool readyOnOpen = false, bool useAncestor = false)
             {
                 Name = name;

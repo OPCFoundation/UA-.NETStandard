@@ -40,7 +40,7 @@ namespace Opc.Ua.GMS.Tests
             using var hash = SHA256.Create();
             string actualHash = CoreUtils.ToHexString(hash.ComputeHash(Encoding.UTF8.GetBytes(text)));
 #endif
-            using JsonDocument provenance = JsonDocument.Parse(File.ReadAllText(ModelPath("provenance.json")));
+            using var provenance = JsonDocument.Parse(File.ReadAllText(ModelPath("provenance.json")));
             JsonElement source = provenance.RootElement.GetProperty("sources").EnumerateArray()
                 .Single(entry => entry.GetProperty("file").GetString() == file);
             Assert.Multiple(() =>
@@ -70,7 +70,7 @@ namespace Opc.Ua.GMS.Tests
                     $"{(string?)dependency.Attribute("ModelUri")}|{(string?)dependency.Attribute("Version")}|" +
                     $"{(string?)dependency.Attribute("PublicationDate")}")
             ];
-            using JsonDocument provenance = JsonDocument.Parse(File.ReadAllText(ModelPath("provenance.json")));
+            using var provenance = JsonDocument.Parse(File.ReadAllText(ModelPath("provenance.json")));
             Assert.Multiple(() =>
             {
                 Assert.That((string?)model.Attribute("ModelUri"), Is.EqualTo("http://opcfoundation.org/UA/GMS/"));
@@ -88,7 +88,7 @@ namespace Opc.Ua.GMS.Tests
         public void DriftGuardCoversAllCanonicalDeclarationsAndDocumentsSurplusPublishedRows()
         {
             XElement root = XDocument.Load(ModelPath("opc.ua.gms.nodeset2.xml")).Root!;
-            Dictionary<uint, string> declarations = root.Elements()
+            var declarations = root.Elements()
                 .Where(node => node.Attribute("NodeId") != null)
                 .ToDictionary(
                     node => uint.Parse(((string)node.Attribute("NodeId")!)[7..], CultureInfo.InvariantCulture),
@@ -133,6 +133,7 @@ namespace Opc.Ua.GMS.Tests
         }
 
         private static readonly XNamespace s_ns = "http://opcfoundation.org/UA/2011/03/UANodeSet.xsd";
+
         private static readonly string[] s_requiredModels =
         [
             "http://opcfoundation.org/UA/|1.05.02|2022-11-01T00:00:00Z",

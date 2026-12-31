@@ -152,6 +152,35 @@ namespace Opc.Ua.Client.Tests.SessionContexts
         }
 
         /// <summary>
+        /// Batched requests accept appended namespaces but stop dispatching when an existing index changes meaning.
+        /// </summary>
+        [Test]
+        public async Task InternalBatchesAllowNamespaceAppendsButNotRemappingAsync()
+        {
+            await using var fixture = new SessionRequestContextTestContext();
+            fixture.InnerSession.OperationLimits.MaxNodesPerMethodCall = 1;
+            await using SessionRequestContext context = fixture.InnerSession.CreateRequestContext(
+                fixture.ManagedSession, applicationClient: true);
+            fixture.Handler = (_, _) =>
+            {
+                fixture.InnerSession.NamespaceUris.GetIndexOrAppend("urn:request-context:added");
+                return new ValueTask<IServiceResponse>(new CallResponse { Results = [new CallMethodResult()] });
+            };
+            CallResponse response = await context.Session.CallAsync(null,
+                [new CallMethodRequest(), new CallMethodRequest()], CancellationToken.None).ConfigureAwait(false);
+            Assert.That(response.Results.Count, Is.EqualTo(2));
+            Assert.That(context.Session.NamespaceUris.GetIndex("urn:request-context:added"), Is.Positive);
+            string[] mappings = fixture.InnerSession.NamespaceUris.ToArray();
+            mappings[fixture.InnerSession.NamespaceUris.GetIndex("urn:request-context:added")] = "urn:changed";
+            fixture.InnerSession.NamespaceUris.Update(mappings);
+            await Assert.ThatAsync(async () => await context.Session.CallAsync(null,
+                [new CallMethodRequest()], CancellationToken.None).ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadSessionIdInvalid));
+            Assert.That(fixture.Requests, Has.Count.EqualTo(2));
+        }
+
+        /// <summary>
         /// Namespace metadata stays captured and remapping is rejected before sending the request.
         /// </summary>
         [Test]
@@ -592,6 +621,85 @@ namespace Opc.Ua.Client.Tests.SessionContexts
                 Is.EqualTo(StatusCodes.GoodCompletesAsynchronously));
             Assert.That(cancellation.IsCancellationRequested, Is.True);
             Assert.That(fixture.Requests, Has.Count.EqualTo(1));
+        }
+
+        /// <summary>
+        /// A ready wait must release the service reader. A transport failure during a read can
+        /// use a new delivery context, but a method call with an unknown outcome cannot be repeated.
+        /// </summary>
+        [TestCase(ComplexTypeMode.OnDemand)]
+        [TestCase(ComplexTypeMode.Explicit)]
+        [CancelAfter(30_000)]
+        public async Task LazyRequestsWaitForRecoveryAndRetryOnlyReadsAsync(ComplexTypeMode mode, CancellationToken ct)
+        {
+            var gate = new AsyncOperationGate();
+            await using var channels = new SessionChannelHarness(configureChannel: channel =>
+            {
+                channel.SupportedFeatures = TransportChannelFeatures.Reconnect;
+                channel.ReconnectHandler = gate.WaitAsync;
+            })
+            {
+                UseResponsePolicy = true
+            };
+            var options = new ManagedSessionOptions
+            {
+                Endpoint = SessionChannelHarness.CreateEndpoint(),
+                ComplexTypes = new ClientComplexTypeOptions { Mode = mode }
+            };
+            await using Client.ManagedSession owner = await Client.ManagedSession.CreateAsync(
+                options, channels.Configuration, new DefaultSessionFactory(channels.Telemetry),
+                channelManager: channels.Manager, updateBeforeConnect: false, ct: ct).ConfigureAwait(false);
+            var lease = (IManagedTransportChannel)owner.TransportChannel;
+            ScriptedChannel transport = channels.CreatedChannels[0];
+            var id = new NodeId(123456u);
+            int reads = 0;
+            int calls = 0;
+            transport.RequestHandler = (request, _) =>
+            {
+                if (request is ReadRequest { NodesToRead.Count: 1 } read &&
+                    read.NodesToRead[0].NodeId == id &&
+                    Interlocked.Increment(ref reads) == 2)
+                {
+                    throw new ServiceResultException(StatusCodes.BadConnectionClosed);
+                }
+                if (request is CallRequest)
+                {
+                    Interlocked.Increment(ref calls);
+                    throw new ServiceResultException(StatusCodes.BadConnectionClosed);
+                }
+                return new ValueTask<IServiceResponse>(transport.CreateResponse(request));
+            };
+            Task recovery = channels.Manager.ReconnectAsync(lease, ct).AsTask();
+            Task<ReadResponse> pending;
+            try
+            {
+                await gate.Entered.WaitAsync(ct).ConfigureAwait(false);
+                pending = owner.ReadAsync(null, 0, TimestampsToReturn.Neither,
+                    [new ReadValueId { NodeId = id, AttributeId = Attributes.Value }], ct).AsTask();
+                Assert.That(pending.IsCompleted, Is.False);
+                Assert.That(reads, Is.Zero);
+            }
+            finally
+            {
+                gate.Release();
+            }
+            await recovery.ConfigureAwait(false);
+            ReadResponse result = await pending.ConfigureAwait(false);
+            Assert.That(result.Results.Count, Is.EqualTo(1));
+            Assert.That(reads, Is.EqualTo(1));
+
+            // Ready is signalled before the recovery cycle releases ownership. Inject the drop
+            // on a separate read after completion so it cannot join the first reconnect.
+            ReadResponse retried = await owner.ReadAsync(null, 0, TimestampsToReturn.Neither,
+                [new ReadValueId { NodeId = id, AttributeId = Attributes.Value }], ct).ConfigureAwait(false);
+            Assert.That(retried.Results.Count, Is.EqualTo(1));
+            Assert.That(reads, Is.EqualTo(3));
+            Assert.That(transport.ReconnectCount, Is.EqualTo(2));
+            await Assert.ThatAsync(async () => await owner.CallAsync(
+                null, [new CallMethodRequest { ObjectId = id, MethodId = new NodeId(123457u) }], ct)
+                .ConfigureAwait(false), Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadConnectionClosed));
+            Assert.That(calls, Is.EqualTo(1));
         }
 
         /// <summary>

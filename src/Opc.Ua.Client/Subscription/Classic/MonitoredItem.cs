@@ -857,8 +857,10 @@ namespace Opc.Ua.Client
             {
                 options = State;
                 revision = m_targetRevision;
-                if (Status.Created || Status.Creating ||
-                    string.IsNullOrEmpty(options.RelativePath) || !ResolvedNodeId.IsNull)
+                if (Status.Created ||
+                    Status.Creating ||
+                    string.IsNullOrEmpty(options.RelativePath) ||
+                    !ResolvedNodeId.IsNull)
                 {
                     return false;
                 }
@@ -1212,6 +1214,9 @@ namespace Opc.Ua.Client
         /// contain a Status object), resolved against the string table of the message
         /// that contained the event.
         /// </summary>
+        /// <exception cref="ServiceResultException">
+        /// A retained StatusResult must be resolved before accessing its diagnostic information.
+        /// </exception>
         public static ServiceResult? GetServiceResult(
             in EventFieldList eventFields,
             NotificationMessage? message,
@@ -1227,8 +1232,15 @@ namespace Opc.Ua.Client
                 return null;
             }
 
-            if (ExtensionObject.ToEncodeable(
-                eventFields.EventFields[index].GetExtensionObject()) is not StatusResult status)
+            Variant field = eventFields.EventFields[index];
+            ExtensionObject body = field.GetExtensionObject();
+            if (body.TypeId == DataTypeIds.StatusResult ||
+                body.TypeId == ObjectIds.StatusResult_Encoding_DefaultBinary ||
+                body.TypeId == ObjectIds.StatusResult_Encoding_DefaultXml)
+            {
+                ExtensionObjectResolution.RequireTypedValue(field);
+            }
+            if (ExtensionObject.ToEncodeable(body) is not StatusResult status)
             {
                 return null;
             }
@@ -1363,6 +1375,7 @@ namespace Opc.Ua.Client
         private readonly Lock m_cache = new();
         private MonitoredItemDataCache? m_dataCache;
         private MonitoredItemEventCache? m_eventCache;
+
         private IEncodeable? LastNotification =>
             m_hasLastDataChange ? m_lastDataChange :
             m_hasLastEvent ? m_lastEvent :

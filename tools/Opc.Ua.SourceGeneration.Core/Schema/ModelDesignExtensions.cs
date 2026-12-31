@@ -848,7 +848,9 @@ namespace Opc.Ua.Schema.Model
 
         private static readonly MethodArgumentCodeNameScope
             s_defaultMethodArgumentCodeNameScope = new();
+
         private static readonly System.Threading.Lock s_generatedCodeNamesLock = new();
+
         private static readonly ConditionalWeakTable<Parameter, GeneratedCodeNameState>
             s_generatedCodeNames =
 #if NET8_0_OR_GREATER
@@ -1267,45 +1269,44 @@ namespace Opc.Ua.Schema.Model
         /// </summary>
         public static string GetValueRankAsCode(this ValueRank valueRank, string arrayDimensions)
         {
+            int value = valueRank.GetValueRankValue(arrayDimensions);
+            return value switch
+            {
+                ValueRanks.OneDimension => "global::Opc.Ua.ValueRanks.OneDimension",
+                ValueRanks.Scalar => "global::Opc.Ua.ValueRanks.Scalar",
+                ValueRanks.Any => "global::Opc.Ua.ValueRanks.Any",
+                ValueRanks.ScalarOrOneDimension => "global::Opc.Ua.ValueRanks.ScalarOrOneDimension",
+                ValueRanks.OneOrMoreDimensions => "global::Opc.Ua.ValueRanks.OneOrMoreDimensions",
+                ValueRanks.TwoDimensions => "global::Opc.Ua.ValueRanks.TwoDimensions",
+                _ => CoreUtils.Format("{0}", value)
+            };
+        }
+
+        /// <summary>
+        /// Maps the value rank of the design onto the value of the attribute.
+        /// </summary>
+        internal static int GetValueRankValue(this ValueRank valueRank, string arrayDimensions)
+        {
             switch (valueRank)
             {
                 case ValueRank.Array:
-                    return "global::Opc.Ua.ValueRanks.OneDimension";
+                    return ValueRanks.OneDimension;
                 case ValueRank.Scalar:
-                    return "global::Opc.Ua.ValueRanks.Scalar";
-                case ValueRank.Any:
-                case ValueRank.ScalarOrArray:
-                    return "global::Opc.Ua.ValueRanks.Any";
+                    return ValueRanks.Scalar;
                 case ValueRank.ScalarOrOneDimension:
-                    return "global::Opc.Ua.ValueRanks.ScalarOrOneDimension";
+                    return ValueRanks.ScalarOrOneDimension;
                 case ValueRank.OneOrMoreDimensions:
-                    if (string.IsNullOrWhiteSpace(arrayDimensions))
-                    {
-                        return "global::Opc.Ua.ValueRanks.OneOrMoreDimensions";
-                    }
-
                     // The number of entries in ArrayDimensions is the number of
                     // dimensions, which equals the ValueRank for a fixed-size
                     // multi-dimensional array (e.g. "3,3" is a two-dimensional
-                    // array with ValueRank 2).
-                    string[] dimensions = arrayDimensions.Split([','], StringSplitOptions.RemoveEmptyEntries);
-                    int dims = dimensions.Length;
-                    if (dims == 0)
-                    {
-                        return "global::Opc.Ua.ValueRanks.OneOrMoreDimensions";
-                    }
-                    if (dims == 1)
-                    {
-                        return "global::Opc.Ua.ValueRanks.OneDimension";
-                    }
-                    if (dims == 2)
-                    {
-                        return "global::Opc.Ua.ValueRanks.TwoDimensions";
-                    }
-                    return CoreUtils.Format("{0}", dims);
+                    // array with ValueRank 2). Without entries this is
+                    // OneOrMoreDimensions, which is 0.
+                    return string.IsNullOrWhiteSpace(arrayDimensions)
+                        ? ValueRanks.OneOrMoreDimensions
+                        : arrayDimensions.Split([','], StringSplitOptions.RemoveEmptyEntries).Length;
+                default:
+                    return ValueRanks.Any;
             }
-
-            return "global::Opc.Ua.ValueRanks.Any";
         }
 
         /// <summary>
@@ -2620,6 +2621,9 @@ namespace Opc.Ua.Schema.Model
         /// Determines whether a placeholder redeclares one its base type already
         /// declares.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="instance"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// A placeholder is not overridden in the sense
         /// <see cref="IsOverridden"/> means, because it names a slot rather than
@@ -3300,6 +3304,46 @@ namespace Opc.Ua.Schema.Model
             return CoreUtils.Format("(byte)({0})", string.Join(" | ", names));
         }
 
+        /// <summary>
+        /// Gets the value of the AccessLevel attribute of a variable, see
+        /// <see cref="GetAccessLevelAsCode(VariableDesign)"/>.
+        /// </summary>
+        internal static byte GetAccessLevelValue(this VariableDesign variable)
+        {
+            return variable.RawAccessLevel != null
+                ? GetAccessLevelBits(variable.RawAccessLevel.Value)
+                : variable.AccessLevel switch
+                {
+                    AccessLevel.Read => AccessLevels.CurrentRead,
+                    AccessLevel.Write => AccessLevels.CurrentWrite,
+                    AccessLevel.ReadWrite => AccessLevels.CurrentReadOrWrite,
+                    AccessLevel.HistoryRead => AccessLevels.HistoryRead,
+                    AccessLevel.HistoryWrite => AccessLevels.HistoryWrite,
+                    AccessLevel.HistoryReadWrite => AccessLevels.HistoryReadOrWrite,
+                    _ => AccessLevels.None
+                };
+        }
+
+        /// <summary>
+        /// Gets the value of the UserAccessLevel attribute of a variable, see
+        /// <see cref="GetUserAccessLevelAsCode(VariableDesign)"/>.
+        /// </summary>
+        internal static byte GetUserAccessLevelValue(this VariableDesign variable)
+        {
+            return variable.RawUserAccessLevel != null
+                ? GetAccessLevelBits(variable.RawUserAccessLevel.Value)
+                : variable.GetAccessLevelValue();
+        }
+
+        /// <summary>
+        /// The reserved bit is dropped next to a named one, as in the code.
+        /// </summary>
+        private static byte GetAccessLevelBits(uint accessLevel)
+        {
+            byte bits = (byte)accessLevel;
+            return (bits & 0x7F) == 0 ? bits : (byte)(bits & 0x7F);
+        }
+
         private static void AppendBit(List<string> names, byte bits, byte mask, string name)
         {
             if ((bits & mask) != 0)
@@ -3429,6 +3473,21 @@ namespace Opc.Ua.Schema.Model
         /// </summary>
         public static string? GetArrayDimensionsAsCode(this ValueRank valueRank, string arrayDimensions)
         {
+            uint[]? dimensions = valueRank.GetArrayDimensionsValue(arrayDimensions);
+            return dimensions == null
+                ? null
+                : CoreUtils.Format(
+                    "new uint[] {{ {0} }}",
+                    string.Join(
+                        ", ",
+                        dimensions.Select(d => d.ToString(CultureInfo.InvariantCulture))));
+        }
+
+        /// <summary>
+        /// Gets the array dimensions of the attribute, or null if it has none.
+        /// </summary>
+        internal static uint[]? GetArrayDimensionsValue(this ValueRank valueRank, string arrayDimensions)
+        {
             // Part 3 5.6.2: ArrayDimensions is null unless the ValueRank names an
             // array of a specific dimension. ModelDesign's ValueRank is the XSD
             // enum (Scalar = 0 ... Any = 5), not the numeric OPC UA rank, so a
@@ -3443,38 +3502,52 @@ namespace Opc.Ua.Schema.Model
             }
             if (string.IsNullOrEmpty(arrayDimensions))
             {
-                if (valueRank == ValueRank.Array)
-                {
-                    return "new uint[] { 0 }";
-                }
-
-                return null;
+                return valueRank == ValueRank.Array ? [0] : null;
             }
 
-            var tokens = arrayDimensions
-                .Split([','], StringSplitOptions.RemoveEmptyEntries)
-                .Select(t => t.Trim())
-                .Where(t => t.Length > 0)
-                .ToList();
-
-            if (tokens.Count == 0)
-
-            {
-                return null;
-            }
-            return CoreUtils.Format(
-                "new uint[] {{ {0} }}",
-                string.Join(", ", tokens.Select(t =>
-                {
-                    if (uint.TryParse(t, out uint val))
-                    {
-                        return val.ToString(CultureInfo.InvariantCulture);
-                    }
-                    return "0";
-                })));
+            uint[] dimensions =
+            [
+                .. arrayDimensions
+                    .Split([','], StringSplitOptions.RemoveEmptyEntries)
+                    .Select(t => t.Trim())
+                    .Where(t => t.Length > 0)
+                    .Select(t => uint.TryParse(t, out uint val) ? val : 0)
+            ];
+            return dimensions.Length == 0 ? null : dimensions;
         }
 
         public static string? GetAccessRestrictionsAsCode(
+            this AccessRestrictions restrictions,
+            bool restrictionsSpecified)
+        {
+            AccessRestrictionType? value = restrictions.GetAccessRestrictionsValue(restrictionsSpecified);
+            if (value == null)
+            {
+                return null;
+            }
+            AccessRestrictionType[] flags =
+            [
+                AccessRestrictionType.SigningRequired,
+                AccessRestrictionType.EncryptionRequired,
+                AccessRestrictionType.SessionRequired,
+                AccessRestrictionType.ApplyRestrictionsToBrowse
+            ];
+            string[] names =
+            [
+                .. flags
+                    .Where(flag => (value.Value & flag) != 0)
+                    .Select(flag => "global::Opc.Ua.AccessRestrictionType." + flag)
+            ];
+            return names.Length == 0
+                ? "global::Opc.Ua.AccessRestrictionType.None"
+                : string.Join(" | ", names);
+        }
+
+        /// <summary>
+        /// Gets the access restrictions of the attribute, or null if none are
+        /// specified.
+        /// </summary>
+        internal static AccessRestrictionType? GetAccessRestrictionsValue(
             this AccessRestrictions restrictions,
             bool restrictionsSpecified)
         {
@@ -3485,126 +3558,114 @@ namespace Opc.Ua.Schema.Model
             return restrictions switch
             {
                 AccessRestrictions.None =>
-                    "global::Opc.Ua.AccessRestrictionType.None",
+                    AccessRestrictionType.None,
                 AccessRestrictions.ApplyToBrowse =>
-                    "global::Opc.Ua.AccessRestrictionType.ApplyRestrictionsToBrowse",
+                    AccessRestrictionType.ApplyRestrictionsToBrowse,
                 AccessRestrictions.SigningRequired =>
-                    "global::Opc.Ua.AccessRestrictionType.SigningRequired",
+                    AccessRestrictionType.SigningRequired,
                 AccessRestrictions.EncryptionRequired =>
-                    "global::Opc.Ua.AccessRestrictionType.EncryptionRequired",
+                    AccessRestrictionType.EncryptionRequired,
                 AccessRestrictions.SessionRequired =>
-                    "global::Opc.Ua.AccessRestrictionType.SessionRequired",
+                    AccessRestrictionType.SessionRequired,
                 AccessRestrictions.SessionWithSigningRequired =>
-                    "global::Opc.Ua.AccessRestrictionType.SigningRequired | " +
-                    "global::Opc.Ua.AccessRestrictionType.SessionRequired",
+                    AccessRestrictionType.SigningRequired |
+                    AccessRestrictionType.SessionRequired,
                 AccessRestrictions.SessionWithEncryptionRequired =>
-                    "global::Opc.Ua.AccessRestrictionType.EncryptionRequired | " +
-                    "global::Opc.Ua.AccessRestrictionType.SessionRequired",
+                    AccessRestrictionType.EncryptionRequired |
+                    AccessRestrictionType.SessionRequired,
                 AccessRestrictions.SigningAndApplyToBrowseRequired =>
-                    "global::Opc.Ua.AccessRestrictionType.SigningRequired | " +
-                    "global::Opc.Ua.AccessRestrictionType.ApplyRestrictionsToBrowse",
+                    AccessRestrictionType.SigningRequired |
+                    AccessRestrictionType.ApplyRestrictionsToBrowse,
                 AccessRestrictions.EncryptionAndApplyToBrowseRequired =>
-                    "global::Opc.Ua.AccessRestrictionType.EncryptionRequired | " +
-                    "global::Opc.Ua.AccessRestrictionType.ApplyRestrictionsToBrowse",
+                    AccessRestrictionType.EncryptionRequired |
+                    AccessRestrictionType.ApplyRestrictionsToBrowse,
                 AccessRestrictions.SessionAndApplyToBrowseRequired =>
-                    "global::Opc.Ua.AccessRestrictionType.SessionRequired | " +
-                    "global::Opc.Ua.AccessRestrictionType.ApplyRestrictionsToBrowse",
+                    AccessRestrictionType.SessionRequired |
+                    AccessRestrictionType.ApplyRestrictionsToBrowse,
                 AccessRestrictions.SessionWithSigningAndApplyToBrowseRequired =>
-                    "global::Opc.Ua.AccessRestrictionType.SigningRequired | " +
-                    "global::Opc.Ua.AccessRestrictionType.SessionRequired | " +
-                    "global::Opc.Ua.AccessRestrictionType.ApplyRestrictionsToBrowse",
+                    AccessRestrictionType.SigningRequired |
+                    AccessRestrictionType.SessionRequired |
+                    AccessRestrictionType.ApplyRestrictionsToBrowse,
                 AccessRestrictions.SessionWithEncryptionAndApplyToBrowseRequired =>
-                    "global::Opc.Ua.AccessRestrictionType.EncryptionRequired | " +
-                    "global::Opc.Ua.AccessRestrictionType.SessionRequired | " +
-                    "global::Opc.Ua.AccessRestrictionType.ApplyRestrictionsToBrowse",
+                    AccessRestrictionType.EncryptionRequired |
+                    AccessRestrictionType.SessionRequired |
+                    AccessRestrictionType.ApplyRestrictionsToBrowse,
                 _ => null
             };
         }
 
         public static string GetPermissionTypeAsCode(this Permissions[] permissions)
         {
-            if (permissions == null || permissions.Length == 0)
-            {
-                return "global::Opc.Ua.PermissionType.None";
-            }
-            var parts = new HashSet<string>();
-            foreach (Permissions p in permissions)
+            List<PermissionType> types = permissions.GetPermissionTypes();
+            return types.Count > 0
+                ? string.Join(" | ", types.Select(type => "global::Opc.Ua.PermissionType." + type))
+                : "global::Opc.Ua.PermissionType.None";
+        }
+
+        /// <summary>
+        /// Gets the distinct permissions a list of design permissions grants.
+        /// </summary>
+        internal static List<PermissionType> GetPermissionTypes(this Permissions[] permissions)
+        {
+            var types = new List<PermissionType>();
+            foreach (Permissions p in permissions ?? [])
             {
                 switch (p)
                 {
                     case Permissions.All:
-                        AddPermissionStrings(Permissions.WriteAttribute, parts);
-                        AddPermissionStrings(Permissions.WriteRolePermissions, parts);
-                        AddPermissionStrings(Permissions.WriteHistorizing, parts);
-                        AddPermissionStrings(Permissions.Write, parts);
-                        AddPermissionStrings(Permissions.InsertHistory, parts);
-                        AddPermissionStrings(Permissions.ModifyHistory, parts);
-                        AddPermissionStrings(Permissions.DeleteHistory, parts);
-                        AddPermissionStrings(Permissions.Call, parts);
-                        AddPermissionStrings(Permissions.AddReference, parts);
-                        AddPermissionStrings(Permissions.RemoveReference, parts);
-                        AddPermissionStrings(Permissions.DeleteNode, parts);
-                        AddPermissionStrings(Permissions.AddNode, parts);
+                        Add(Permissions.WriteAttribute);
+                        Add(Permissions.WriteRolePermissions);
+                        Add(Permissions.WriteHistorizing);
+                        Add(Permissions.Write);
+                        Add(Permissions.InsertHistory);
+                        Add(Permissions.ModifyHistory);
+                        Add(Permissions.DeleteHistory);
+                        Add(Permissions.Call);
+                        Add(Permissions.AddReference);
+                        Add(Permissions.RemoveReference);
+                        Add(Permissions.DeleteNode);
+                        Add(Permissions.AddNode);
                         goto case Permissions.AllRead;
                     case Permissions.AllRead:
-                        AddPermissionStrings(Permissions.Browse, parts);
-                        AddPermissionStrings(Permissions.Read, parts);
-                        AddPermissionStrings(Permissions.ReadHistory, parts);
-                        AddPermissionStrings(Permissions.ReceiveEvents, parts);
-                        AddPermissionStrings(Permissions.ReadRolePermissions, parts);
+                        Add(Permissions.Browse);
+                        Add(Permissions.Read);
+                        Add(Permissions.ReadHistory);
+                        Add(Permissions.ReceiveEvents);
+                        Add(Permissions.ReadRolePermissions);
                         break;
                     default:
-                        AddPermissionStrings(p, parts);
+                        Add(p);
                         break;
                 }
             }
-            return parts.Count > 0 ?
-                string.Join(" | ", parts) :
-                "global::Opc.Ua.PermissionType.None";
+            return types;
 
-            static void AddPermissionStrings(Permissions p, HashSet<string> parts)
+            void Add(Permissions p)
             {
-                string? part = p switch
+                PermissionType type = p switch
                 {
-                    Permissions.Browse =>
-                        "global::Opc.Ua.PermissionType.Browse",
-                    Permissions.Read =>
-                        "global::Opc.Ua.PermissionType.Read",
-                    Permissions.Write =>
-                        "global::Opc.Ua.PermissionType.Write",
-                    Permissions.Call =>
-                        "global::Opc.Ua.PermissionType.Call",
-                    Permissions.ReadHistory =>
-                        "global::Opc.Ua.PermissionType.ReadHistory",
-                    Permissions.InsertHistory =>
-                        "global::Opc.Ua.PermissionType.InsertHistory",
-                    Permissions.ModifyHistory =>
-                        "global::Opc.Ua.PermissionType.ModifyHistory",
-                    Permissions.DeleteHistory =>
-                        "global::Opc.Ua.PermissionType.DeleteHistory",
-                    Permissions.ReceiveEvents =>
-                        "global::Opc.Ua.PermissionType.ReceiveEvents",
-                    Permissions.AddNode =>
-                        "global::Opc.Ua.PermissionType.AddNode",
-                    Permissions.DeleteNode =>
-                        "global::Opc.Ua.PermissionType.DeleteNode",
-                    Permissions.AddReference =>
-                        "global::Opc.Ua.PermissionType.AddReference",
-                    Permissions.RemoveReference =>
-                        "global::Opc.Ua.PermissionType.RemoveReference",
-                    Permissions.ReadRolePermissions =>
-                        "global::Opc.Ua.PermissionType.ReadRolePermissions",
-                    Permissions.WriteRolePermissions =>
-                        "global::Opc.Ua.PermissionType.WriteRolePermissions",
-                    Permissions.WriteAttribute =>
-                        "global::Opc.Ua.PermissionType.WriteAttribute",
-                    Permissions.WriteHistorizing =>
-                        "global::Opc.Ua.PermissionType.WriteHistorizing",
-                    _ => null
+                    Permissions.Browse => PermissionType.Browse,
+                    Permissions.Read => PermissionType.Read,
+                    Permissions.Write => PermissionType.Write,
+                    Permissions.Call => PermissionType.Call,
+                    Permissions.ReadHistory => PermissionType.ReadHistory,
+                    Permissions.InsertHistory => PermissionType.InsertHistory,
+                    Permissions.ModifyHistory => PermissionType.ModifyHistory,
+                    Permissions.DeleteHistory => PermissionType.DeleteHistory,
+                    Permissions.ReceiveEvents => PermissionType.ReceiveEvents,
+                    Permissions.AddNode => PermissionType.AddNode,
+                    Permissions.DeleteNode => PermissionType.DeleteNode,
+                    Permissions.AddReference => PermissionType.AddReference,
+                    Permissions.RemoveReference => PermissionType.RemoveReference,
+                    Permissions.ReadRolePermissions => PermissionType.ReadRolePermissions,
+                    Permissions.WriteRolePermissions => PermissionType.WriteRolePermissions,
+                    Permissions.WriteAttribute => PermissionType.WriteAttribute,
+                    Permissions.WriteHistorizing => PermissionType.WriteHistorizing,
+                    _ => PermissionType.None
                 };
-                if (part != null)
+                if (type != PermissionType.None && !types.Contains(type))
                 {
-                    parts.Add(part);
+                    types.Add(type);
                 }
             }
         }
@@ -3727,49 +3788,52 @@ namespace Opc.Ua.Schema.Model
             }
         }
 
+        /// <summary>
+        /// Gets the identifier the node has in the address space: the assigned
+        /// one, else the one of its declaration or else its symbolic id.
+        /// Null if the node has none.
+        /// </summary>
+        internal static object? GetNodeIdentifier(this NodeDesign? node)
+        {
+            if (node == null)
+            {
+                return null;
+            }
+            if (node.NumericIdSpecified)
+            {
+                return node.NumericId;
+            }
+            if (!string.IsNullOrEmpty(node.StringId))
+            {
+                return node.StringId;
+            }
+            if (node.HasNonConstantIdentifier())
+            {
+                return node.GetIdentifier();
+            }
+            uint? numericId = FindNumericIdentifier(node);
+            if (numericId.HasValue)
+            {
+                return numericId.Value;
+            }
+            return string.IsNullOrEmpty(node.SymbolicId.Name) ? null : node.SymbolicId.Name;
+        }
+
         public static string GetNodeIdAsCode(
             this NodeDesign? node,
             Namespace[] namespaces,
             string namespaceTableVariable)
         {
-            string? identifier;
-            if (node == null)
+            object? identifier = node.GetNodeIdentifier();
+            if (identifier == null)
             {
                 return "global::Opc.Ua.NodeId.Null";
             }
-            if (node.NumericIdSpecified)
-            {
-                identifier = CoreUtils.Format("{0}u", node.NumericId);
-            }
-            else if (!string.IsNullOrEmpty(node.StringId))
-            {
-                identifier = node.StringId.AsStringLiteral();
-            }
-            else if (node.HasNonConstantIdentifier())
-            {
-                identifier = GetIdentifierAsCode(node.GetIdentifier()!, out _);
-            }
-            else
-            {
-                uint? numericId = FindNumericIdentifier(node);
-                if (numericId.HasValue)
-                {
-                    identifier = CoreUtils.Format("{0}u", numericId.Value);
-                }
-                else
-                {
-                    if (string.IsNullOrEmpty(node.SymbolicId.Name))
-                    {
-                        return "global::Opc.Ua.NodeId.Null";
-                    }
-                    identifier = node.SymbolicId.Name.AsStringLiteral();
-                }
-            }
             return CoreUtils.Format(
                 "global::Opc.Ua.NodeId.Create({0}, {1}, {2})",
-                identifier,
+                GetIdentifierAsCode(identifier, out _),
                 namespaces.GetNamespaceUriAsCode(
-                    node.SymbolicId.Namespace),
+                    node!.SymbolicId.Namespace),
                 namespaceTableVariable);
         }
 
@@ -3777,42 +3841,14 @@ namespace Opc.Ua.Schema.Model
             this NodeDesign node,
             Namespace[] namespaces)
         {
-            string? identifier;
-            if (node == null)
+            object? identifier = node.GetNodeIdentifier();
+            if (identifier == null)
             {
                 return "global::Opc.Ua.ExpandedNodeId.Null";
             }
-            if (node.NumericIdSpecified)
-            {
-                identifier = CoreUtils.Format("{0}u", node.NumericId);
-            }
-            else if (!string.IsNullOrEmpty(node.StringId))
-            {
-                identifier = node.StringId.AsStringLiteral();
-            }
-            else if (node.HasNonConstantIdentifier())
-            {
-                identifier = GetIdentifierAsCode(node.GetIdentifier()!, out _);
-            }
-            else
-            {
-                uint? numericId = FindNumericIdentifier(node);
-                if (numericId.HasValue)
-                {
-                    identifier = CoreUtils.Format("{0}u", numericId.Value);
-                }
-                else
-                {
-                    if (string.IsNullOrEmpty(node.SymbolicId.Name))
-                    {
-                        return "global::Opc.Ua.ExpandedNodeId.Null";
-                    }
-                    identifier = node.SymbolicId.Name.AsStringLiteral();
-                }
-            }
             return CoreUtils.Format(
                 "new global::Opc.Ua.ExpandedNodeId({0}, {1})",
-                identifier,
+                GetIdentifierAsCode(identifier, out _),
                 namespaces.GetNamespaceUriAsCode(
                     node.SymbolicId.Namespace));
         }

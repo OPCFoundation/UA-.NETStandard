@@ -339,12 +339,12 @@ namespace Opc.Ua.Core.Tests.Redundancy
             election.LeadershipChanged += transitions.Enqueue;
 
             int reads = 0;
-            var entered = new[]
+            TaskCompletionSource<bool>[] entered = new[]
             {
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
             };
-            var complete = new[]
+            TaskCompletionSource<bool>[] complete = new[]
             {
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously),
                 new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)

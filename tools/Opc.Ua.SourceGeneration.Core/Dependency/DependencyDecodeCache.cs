@@ -131,6 +131,7 @@ namespace Opc.Ua.SourceGeneration.Dependency
         private const int kContentCapacity = 128;
         private readonly bool m_shareByContent;
         private readonly Func<string, CancellationToken, ModelDependencyV1?> m_decode;
+
         private readonly ConditionalWeakTable<string, Entry> m_identity =
 #if NET8_0_OR_GREATER
             [];

@@ -573,6 +573,14 @@ namespace Opc.Ua.Bindings
             byte[]? serverCertificate = ServerCertificateRawData;
             byte[]? thumbprint = ChannelThumbprint;
             IUaSCByteTransport? transport = Transport;
+            int maxResponseMessageSize = MaxResponseMessageSize;
+            int maxResponseChunkCount = MaxResponseChunkCount;
+            if (maxResponseChunkCount > 0)
+            {
+                long capacity = (long)maxResponseChunkCount * GetSymmetricPayloadSize(SendBufferSize);
+                maxResponseMessageSize = (int)Math.Min(
+                    capacity, maxResponseMessageSize > 0 ? maxResponseMessageSize : int.MaxValue);
+            }
 
             RequestContext? cached = Volatile.Read(ref m_requestContext);
             if (cached != null &&
@@ -581,7 +589,8 @@ namespace Opc.Ua.Bindings
                 ReferenceEquals(cached.ClientCertificate, clientCertificate) &&
                 ReferenceEquals(cached.ServerCertificate, serverCertificate) &&
                 ReferenceEquals(cached.Thumbprint, thumbprint) &&
-                ReferenceEquals(cached.Transport, transport))
+                ReferenceEquals(cached.Transport, transport) &&
+                cached.Context.MaxResponseMessageSize == maxResponseMessageSize)
             {
                 return cached.Context;
             }
@@ -593,7 +602,10 @@ namespace Opc.Ua.Bindings
                 clientCertificate,
                 serverCertificate,
                 thumbprint,
-                (transport?.RemoteEndpoint as IPEndPoint)?.Address);
+                (transport?.RemoteEndpoint as IPEndPoint)?.Address)
+            {
+                MaxResponseMessageSize = maxResponseMessageSize
+            };
             Volatile.Write(ref m_requestContext, new RequestContext(
                 context, channelId, endpoint, clientCertificate, serverCertificate, thumbprint, transport));
             return context;
@@ -713,7 +725,8 @@ namespace Opc.Ua.Bindings
         /// <returns>
         /// <c>true</c> when the channel matched and was closed;
         /// <c>false</c> when the channel's server certificate does not
-        /// match, the channel is already closed/faulted, or there is no
+        /// match or is the one the server presents for the security policy of
+        /// the channel now, the channel is already closed/faulted, or there is no
         /// negotiated server certificate (e.g. a SecurityPolicy.None
         /// channel).
         /// </returns>
@@ -739,6 +752,23 @@ namespace Opc.Ua.Bindings
                     !string.Equals(currentThumbprint, oldThumbprint, StringComparison.OrdinalIgnoreCase))
                 {
                     return false;
+                }
+
+                // The certificate may be current again, or still be current for
+                // the security policy of this channel (another certificate slot
+                // was rotated). A new channel would then get the same one. The
+                // registry of the channel reads the one the listener uses now, also
+                // when it was replaced while this call waited for the gate.
+                using (CertificateEntry? current = ServerCertificates?
+                    .AcquireApplicationCertificateBySecurityPolicy(SecurityPolicyUri))
+                {
+                    if (string.Equals(
+                        current?.Certificate.Thumbprint,
+                        currentThumbprint,
+                        StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
                 }
 
                 globalChannelId = GlobalChannelId;

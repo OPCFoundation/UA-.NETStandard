@@ -747,7 +747,7 @@ namespace Opc.Ua.Server.Tests
 
             // A 30 day TimeoutHint exceeds the Int32.MaxValue ms (~24.86 days) timer limit:
             // the request must not time out before its deadline (OPC 10000-4, 7.33).
-            TimeSpan hint = TimeSpan.FromDays(30);
+            var hint = TimeSpan.FromDays(30);
             DateTime deadline = timeProvider.GetUtcNow().UtcDateTime + hint;
             Task<ISubscriptionPublishPipeline> task = queue.PublishAsync(
                 "channel1", deadline, false, null, CancellationToken.None);

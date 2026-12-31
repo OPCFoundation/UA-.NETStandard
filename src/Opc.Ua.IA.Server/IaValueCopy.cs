@@ -50,9 +50,9 @@ namespace Opc.Ua.IA.Server
         public static Variant Own(in Variant value, ISystemContext context, bool allowEcm = false)
         {
             int maxDepth = context is ServerSystemContext
-                {
-                    Server.MessageContext: { } messageContext
-                }
+            {
+                Server.MessageContext: { } messageContext
+            }
                     ? messageContext.MaxEncodingNestingLevels
                     : DefaultEncodingLimits.MaxEncodingNestingLevels;
             return Own(value, maxDepth, 0, allowEcm);

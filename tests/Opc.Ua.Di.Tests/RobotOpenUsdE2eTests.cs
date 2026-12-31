@@ -75,7 +75,9 @@ namespace Opc.Ua.Di.Tests
                         Opc.Ua.Identity.AuthenticationResult.NotHandled);
                 }
                 byte[]? password = handler.DecryptedPassword;
-                if (handler.UserName != UserName || password == null ||
+
+                if (handler.UserName != UserName ||
+                    password == null ||
                     System.Text.Encoding.UTF8.GetString(password) != Password)
                 {
                     return new ValueTask<Opc.Ua.Identity.AuthenticationResult>(
@@ -114,7 +116,7 @@ namespace Opc.Ua.Di.Tests
             hostBuilder.Logging.SetMinimumLevel(LogLevel.Warning);
             hostBuilder.Services.AddOptions<global::Robotics.MobileRobotPositionOptions>();
             hostBuilder.Services.AddSingleton<global::Robotics.RobotPositioningScenario>();
-        hostBuilder.Services.AddSingleton<global::Robotics.CellChoreographer>();
+            hostBuilder.Services.AddSingleton<global::Robotics.CellChoreographer>();
             IPositioningServerBuilder positioning = hostBuilder.Services
                 .AddOpcUa()
                 .AddServer(o =>
@@ -473,7 +475,7 @@ namespace Opc.Ua.Di.Tests
             // Resolved from the generated symbolic constant (an ExpandedNodeId carrying
             // the namespace URI) rather than a numeric literal, so a model renumbering
             // can never silently invalidate this assertion.
-            NodeId repType = ExpandedNodeId.ToNodeId(
+            var repType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdRepresentationType, m_session!.NamespaceUris);
             var connector = new OpenUsdConnector(m_session!, new MockUsdSink());
             string bn = await connector.ReadBrowseNameAsync(repType, CancellationToken.None)
@@ -653,13 +655,11 @@ namespace Opc.Ua.Di.Tests
                 // compare two different positions and cannot agree exactly.
                 var frameReads = new ReadValueId[]
                 {
-                    new ReadValueId
-                    {
+                    new() {
                         NodeId = positionFrameId,
                         AttributeId = Attributes.Value
                     },
-                    new ReadValueId
-                    {
+                    new() {
                         NodeId = frameXId,
                         AttributeId = Attributes.Value
                     }
@@ -739,13 +739,11 @@ namespace Opc.Ua.Di.Tests
                 // to be sampled by one Read to be comparable.
                 var orientationReads = new ReadValueId[]
                 {
-                    new ReadValueId
-                    {
+                    new() {
                         NodeId = orientationId,
                         AttributeId = Attributes.Value
                     },
-                    new ReadValueId
-                    {
+                    new() {
                         NodeId = orientationCId,
                         AttributeId = Attributes.Value
                     }
@@ -1469,7 +1467,7 @@ namespace Opc.Ua.Di.Tests
 
             var toRead = new ReadValueId[]
             {
-                new ReadValueId { NodeId = target, AttributeId = Attributes.Value }
+                new() { NodeId = target, AttributeId = Attributes.Value }
             };
             ReadResponse rr = await m_privilegedSession!.ReadAsync(
                 null, 0, TimestampsToReturn.Neither, toRead, CancellationToken.None)

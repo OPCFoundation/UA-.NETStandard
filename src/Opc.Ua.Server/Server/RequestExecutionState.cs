@@ -150,8 +150,8 @@ namespace Opc.Ua.Server
         internal bool RoutingPinMatchesSnapshot =>
             Volatile.Read(ref m_callbackRequest)?.Execution.RoutingPinMatchesSnapshot ??
             (m_routingSnapshot is { } snapshot &&
-             HasRoutingPin &&
-             ReferenceEquals(Volatile.Read(ref m_routingEpoch), snapshot.Epoch));
+                HasRoutingPin &&
+                ReferenceEquals(Volatile.Read(ref m_routingEpoch), snapshot.Epoch));
 
         /// <summary>
         /// The id of the Session an ActivateSession request is activating, or null.
@@ -213,6 +213,27 @@ namespace Opc.Ua.Server
         internal StringTable? CreatedStringTable =>
             Volatile.Read(ref m_callbackRequest)?.Execution.CreatedStringTable ??
             (Volatile.Read(ref m_cold) is { } cold ? Volatile.Read(ref cold.StringTable) : null);
+
+        /// <summary>
+        /// Defers a custom response header until the operation diagnostics are complete.
+        /// </summary>
+        internal void SetResponseHeaderFactory(StandardServer server, RequestHeader request)
+        {
+            Cold.HeaderServer = server;
+            Cold.HeaderRequest = request;
+        }
+
+        /// <summary>
+        /// Returns the same custom header to the budget calculation and the outgoing response.
+        /// </summary>
+        internal ResponseHeader? GetResponseHeader(OperationContext context)
+        {
+            if (m_cold is not { HeaderServer: { } server } cold)
+            {
+                return null;
+            }
+            return cold.ResponseHeader ??= server.CreateResponse(cold.HeaderRequest, context);
+        }
 
         /// <summary>
         /// Starts the response byte budget of the service call: the results the call
@@ -437,6 +458,9 @@ namespace Opc.Ua.Server
                         Interlocked.Exchange(ref m_firstSystemContext, null);
                         if (Volatile.Read(ref m_cold) is { } cacheCold)
                         {
+                            cacheCold.HeaderServer = null;
+                            cacheCold.HeaderRequest = null;
+                            cacheCold.ResponseHeader = null;
                             Interlocked.Exchange(ref cacheCold.SystemContextCache, null);
                             Interlocked.Exchange(ref cacheCold.SystemContextList, null);
                         }
@@ -733,7 +757,7 @@ namespace Opc.Ua.Server
 
                 if (Volatile.Read(ref m_routingPinState) == kRoutingPinActive &&
                     (Volatile.Read(ref m_cold) is not { } listedCold ||
-                     Volatile.Read(ref listedCold.SystemContextCache) is null))
+                        Volatile.Read(ref listedCold.SystemContextCache) is null))
                 {
                     return GetListedSystemContext(owner, template);
                 }
@@ -1271,6 +1295,10 @@ namespace Opc.Ua.Server
             /// <summary>The diagnostic strings, created on first use: most requests write none.</summary>
             public StringTable? StringTable;
 
+            public StandardServer? HeaderServer;
+            public RequestHeader? HeaderRequest;
+            public ResponseHeader? ResponseHeader;
+
             /// <summary>The request context whose budget a per-callback context charges.</summary>
             public OperationContext? ResponseBudgetOwner;
             public IDisposable? RequestScope;
@@ -1333,7 +1361,10 @@ namespace Opc.Ua.Server
         private const int kRoutingPinReleased = 3;
         private const int kRoutingPinTemporary = 4;
         private const int kRoutingPinDisposedActive = 5;
-        // Once installed, a cohort never reuses states accepted by stale null-cohort bootstrap paths.
+
+        /// <summary>
+        /// Once installed, a cohort never reuses states accepted by stale null-cohort bootstrap paths.
+        /// </summary>
         private const int kRoutingPinCohortIdle = 6;
         private const int kRoutingPinCohortOwned = 7;
     }

@@ -52,8 +52,11 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void PublicSurfaceIsTheRequestDescriptor()
         {
-            const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic |
-                BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            const BindingFlags all = BindingFlags.Public |
+                BindingFlags.NonPublic |
+                BindingFlags.Instance |
+                BindingFlags.Static |
+                BindingFlags.DeclaredOnly;
             Type type = typeof(OperationContext);
 
             string[] members = type.GetConstructors(all)

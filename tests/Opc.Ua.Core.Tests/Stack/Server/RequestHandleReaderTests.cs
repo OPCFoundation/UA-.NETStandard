@@ -33,6 +33,25 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             m_telemetry = NUnitTelemetryContext.Create();
         }
 
+        /// <summary>
+        /// A nested JSON response yields its handle only when the configured depth permits reading the header.
+        /// </summary>
+        [Test]
+        public void ResponseHandleHonorsTheConfiguredJsonDepth()
+        {
+            string json = "{\"Results\":" +
+                new string('[', 65) +
+                "0" +
+                new string(']', 65) +
+                ",\"ResponseHeader\":{\"RequestHandle\":4711}}";
+            byte[] message = Encoding.UTF8.GetBytes(json);
+            ServiceMessageContext context = CreateContext(0);
+            context.MaxEncodingNestingLevels = 64;
+            Assert.That(RequestHandleReader.FromJsonResponse(message, context), Is.Zero);
+            context.MaxEncodingNestingLevels = 200;
+            Assert.That(RequestHandleReader.FromJsonResponse(message, context), Is.EqualTo(kRequestHandle));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void FromBinaryReadsHandleOfRequestAboveMaxStringLength(bool stringAuthenticationToken)
@@ -115,7 +134,6 @@ namespace Opc.Ua.Core.Tests.Stack.Server
             using var shortHandle = new MemoryStream(message.AsSpan(0, 34).ToArray());
             Assert.That(RequestHandleReader.FromBinary(shortHandle), Is.Zero);
         }
-
 
         [TestCase(0)]
         [TestCase(3)]
@@ -201,7 +219,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             string value = "\"Value\":" + new string('[', depth) + new string(']', depth);
             const string header = "\"RequestHeader\":{\"RequestHandle\":42}";
-            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            var context = ServiceMessageContext.Create(m_telemetry);
             context.MaxEncodingNestingLevels = limit;
 
             Assert.That(
@@ -287,7 +305,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         {
             byte[] message = Encoding.UTF8.GetBytes(
                 "{\"ServiceId\":" + serviceId + ",\"Body\":{\"RequestHeader\":{\"RequestHandle\":42}}}");
-            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            var context = ServiceMessageContext.Create(m_telemetry);
 
             Assert.That(Opc.Ua.Bindings.OpenApiMessageEnvelope.IsEnvelope(message, context), Is.True);
             IServiceRequest request = Opc.Ua.Bindings.OpenApiMessageEnvelope.Decode<IServiceRequest>(
@@ -304,9 +322,11 @@ namespace Opc.Ua.Core.Tests.Stack.Server
         [TestCase(200, 100, false)]
         public void OpenApiEnvelopeIsRecognizedBehindANestedBody(int depth, int limit, bool expected)
         {
-            string json = "{\"Body\":{\"Value\":" + new string('[', depth) + new string(']', depth) +
+            string json = "{\"Body\":{\"Value\":" +
+                new string('[', depth) +
+                new string(']', depth) +
                 "},\"ServiceId\":\"i=629\"}";
-            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            var context = ServiceMessageContext.Create(m_telemetry);
             context.MaxEncodingNestingLevels = limit;
 
             Assert.That(
@@ -443,7 +463,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
 
         private ServiceMessageContext CreateContext(int maxStringLength)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(m_telemetry);
+            var context = ServiceMessageContext.Create(m_telemetry);
             context.MaxStringLength = maxStringLength;
             context.MaxMessageSize = 0;
             return context;

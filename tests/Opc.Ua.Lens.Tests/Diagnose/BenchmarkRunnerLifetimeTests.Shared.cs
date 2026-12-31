@@ -11,31 +11,34 @@ using Opc.Ua.Client;
 using UaLens.Plugins.Performance;
 using UaLens.Tests.Desktop;
 
-namespace UaLens.Tests.Diagnose;
-
-public sealed partial class BenchmarkRunnerLifetimeTests
+namespace UaLens.Tests.Diagnose
 {
-
-    private static BenchmarkTarget Target(BenchmarkMode mode) => new(
-        mode, new NodeId("target", 2), new NodeId("owner", 2), BuiltInType.Int32, ValueRanks.Scalar, [], "Target");
-
-    private static Mock<ISession> Session(Func<Task> operation)
+    public sealed partial class BenchmarkRunnerLifetimeTests
     {
-        var session = new Mock<ISession>(MockBehavior.Strict);
-        session.Setup(s => s.WriteAsync(
-                It.IsAny<RequestHeader?>(), It.IsAny<ArrayOf<WriteValue>>(), It.IsAny<CancellationToken>()))
-            .Returns(async (RequestHeader? _, ArrayOf<WriteValue> _, CancellationToken _) =>
-            {
-                await operation().ConfigureAwait(false);
-                return new WriteResponse { Results = [StatusCodes.Good] };
-            });
-        session.Setup(s => s.CallAsync(
-                It.IsAny<RequestHeader?>(), It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
-            .Returns(async (RequestHeader? _, ArrayOf<CallMethodRequest> _, CancellationToken _) =>
-            {
-                await operation().ConfigureAwait(false);
-                return new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] };
-            });
-        return session;
+        private static BenchmarkTarget Target(BenchmarkMode mode)
+        {
+            return new(
+            mode, new NodeId("target", 2), new NodeId("owner", 2), BuiltInType.Int32, ValueRanks.Scalar, [], "Target");
+        }
+
+        private static Mock<ISession> Session(Func<Task> operation)
+        {
+            var session = new Mock<ISession>(MockBehavior.Strict);
+            session.Setup(s => s.WriteAsync(
+                    It.IsAny<RequestHeader?>(), It.IsAny<ArrayOf<WriteValue>>(), It.IsAny<CancellationToken>()))
+                .Returns(async (RequestHeader? _, ArrayOf<WriteValue> _, CancellationToken _) =>
+                {
+                    await operation().ConfigureAwait(false);
+                    return new WriteResponse { Results = [StatusCodes.Good] };
+                });
+            session.Setup(s => s.CallAsync(
+                    It.IsAny<RequestHeader?>(), It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
+                .Returns(async (RequestHeader? _, ArrayOf<CallMethodRequest> _, CancellationToken _) =>
+                {
+                    await operation().ConfigureAwait(false);
+                    return new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] };
+                });
+            return session;
+        }
     }
 }

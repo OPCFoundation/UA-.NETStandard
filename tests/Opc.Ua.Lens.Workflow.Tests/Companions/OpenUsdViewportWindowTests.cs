@@ -58,7 +58,7 @@ namespace UaLens.Tests.Companions
                         telemetry => native = new OpenUsdViewportSurface(telemetry));
                     ServiceProvider services = CreateServices(
                         fixture, cache, cameras, factory, registerAfterDefaults);
-                    await using var serviceLifetime = services.ConfigureAwait(true);
+                    await using ConfiguredAsyncDisposable serviceLifetime = services.ConfigureAwait(true);
                     var document = services.GetRequiredService<CompanionPluginFactory>().Create(context.Host);
                     await using (document.ConfigureAwait(true))
                     {
@@ -89,7 +89,9 @@ namespace UaLens.Tests.Companions
                         Assert.That(initial.ActiveFrames, Is.InRange(2, 3));
                         await document.CaptureViewportFrameCommand.ExecuteAsync(null).ConfigureAwait(true);
                         Assert.That(document.RenderedVisionFrame, Is.Not.Null,
-                            document.Status + "\n" + string.Join("\n",
+                            document.Status +
+                            "\n" +
+                            string.Join("\n",
                                 context.Desktop.Telemetry.Buffer.SnapshotList().Select(static entry => entry.Message)));
                         string before = document.ViewportStatus;
                         await fixture.Changes.Writer.WriteAsync(new OpenUsdWorkflowChange(
@@ -197,7 +199,7 @@ namespace UaLens.Tests.Companions
                         It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("Owned cache unavailable."));
                     var cameras = new Mock<IRenderedVisionCameraSource>(MockBehavior.Strict);
                     ServiceProvider services = CreateServices(selected.Object, cache.Object, cameras.Object);
-                    await using var serviceLifetime = services.ConfigureAwait(true);
+                    await using ConfiguredAsyncDisposable serviceLifetime = services.ConfigureAwait(true);
                     CompanionPluginFactory factory = services.GetRequiredService<CompanionPluginFactory>();
                     CompanionPlugin document = dedicated
                         ? factory.CreateSpecification(context.Host, PluginKind.AssetManagement, selected.Object)
@@ -292,23 +294,31 @@ namespace UaLens.Tests.Companions
 
             public CompanionDescriptor Descriptor { get; } =
                 new("openusd", "Native fixture", "http://opcfoundation.org/UA/OpenUSD/", "Test only");
+
             public Channel<OpenUsdWorkflowChange> Changes { get; } = Channel.CreateBounded<OpenUsdWorkflowChange>(4);
             public int Opens { get; private set; }
             public int StreamDisposals { get; private set; }
             public int ReaderDisposals { get; private set; }
 
             public ValueTask<ArrayOf<CompanionTarget>> DiscoverAsync(
-                CompanionContext context, CancellationToken cancellationToken) =>
-                ValueTask.FromResult<ArrayOf<CompanionTarget>>([s_target]);
+                CompanionContext context, CancellationToken cancellationToken)
+            {
+                return ValueTask.FromResult<ArrayOf<CompanionTarget>>([s_target]);
+            }
 
             public ValueTask<CompanionInspection> InspectAsync(
-                CompanionContext context, CompanionTarget target, CancellationToken cancellationToken) =>
-                ValueTask.FromResult(new CompanionInspection([new("Stage", Variant.From(target.NodeId))], [],
+                CompanionContext context, CompanionTarget target, CancellationToken cancellationToken)
+            {
+                return ValueTask.FromResult(new CompanionInspection([new("Stage", Variant.From(target.NodeId))], [],
                     "Read-only native fixture; no workload started."));
+            }
 
             public ValueTask<CompanionOperationResult> ExecuteAsync(
                 CompanionContext context, CompanionTarget target, string operationId, string? input,
-                CancellationToken cancellationToken) => throw new NotSupportedException();
+                CancellationToken cancellationToken)
+            {
+                throw new NotSupportedException();
+            }
 
             public Task<OpenUsdViewportSource> OpenViewportAsync(
                 CompanionContext context, CompanionTarget target, CancellationToken cancellationToken)
@@ -323,21 +333,31 @@ namespace UaLens.Tests.Companions
             }
 
             public Task<ArrayOf<OpenUsdConnector.RepresentationInfo>> DiscoverAsync(
-                CancellationToken cancellationToken) =>
-                Task.FromResult<ArrayOf<OpenUsdConnector.RepresentationInfo>>([m_representation]);
+                CancellationToken cancellationToken)
+            {
+                return Task.FromResult<ArrayOf<OpenUsdConnector.RepresentationInfo>>([m_representation]);
+            }
 
-            public Task<string> ReadNameAsync(NodeId nodeId, CancellationToken cancellationToken) =>
-                Task.FromResult("Native fixture");
+            public Task<string> ReadNameAsync(NodeId nodeId, CancellationToken cancellationToken)
+            {
+                return Task.FromResult("Native fixture");
+            }
 
             public Task<ArrayOf<OpenUsdCompanionAsset>> ReadAssetsAsync(
-                NodeId stageNodeId, int maximum, CancellationToken cancellationToken) =>
+                NodeId stageNodeId, int maximum, CancellationToken cancellationToken)
+            {
                 throw new NotSupportedException();
+            }
 
-            public Task<DataValue> ReadValueAsync(NodeId nodeId, CancellationToken cancellationToken) =>
-                Task.FromResult(new DataValue(Variant.From(0d)));
+            public Task<DataValue> ReadValueAsync(NodeId nodeId, CancellationToken cancellationToken)
+            {
+                return Task.FromResult(new DataValue(Variant.From(0d)));
+            }
 
-            public ValueTask<ByteString> ReadAssetAsync(NodeId assetNodeId, CancellationToken cancellationToken) =>
+            public ValueTask<ByteString> ReadAssetAsync(NodeId assetNodeId, CancellationToken cancellationToken)
+            {
                 throw new NotSupportedException();
+            }
 
             public async IAsyncEnumerable<OpenUsdWorkflowChange> ObserveAsync(
                 ArrayOf<NodeId> nodes, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -357,8 +377,10 @@ namespace UaLens.Tests.Companions
             }
 
             public IAsyncEnumerable<DataValue> ReadHistoryAsync(
-                NodeId node, DateTime start, DateTime end, uint maximum, CancellationToken cancellationToken) =>
+                NodeId node, DateTime start, DateTime end, uint maximum, CancellationToken cancellationToken)
+            {
                 throw new NotSupportedException();
+            }
 
             public ValueTask DisposeAsync()
             {
@@ -367,8 +389,10 @@ namespace UaLens.Tests.Companions
             }
 
             public static readonly NodeId Source = new(71u, 2);
+
             private static readonly CompanionTarget s_target = new("openusd", new NodeId(70u, 2),
                 "Native scene", "OpenUsdRepresentation");
+
             private static readonly ByteString s_content = ByteString.From(Encoding.UTF8.GetBytes("""
                 #usda 1.0
                 (
@@ -400,6 +424,7 @@ namespace UaLens.Tests.Companions
                     }
                 }
                 """));
+
             private readonly OpenUsdConnector.RepresentationInfo m_representation = new()
             {
                 NodeId = s_target.NodeId,

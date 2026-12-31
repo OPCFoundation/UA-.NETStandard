@@ -93,8 +93,8 @@ internal static class ToolCatalog
     public static CapabilityResult GetAvailability(PluginRegistration registration, PluginHost? host = null)
     {
         ArgumentNullException.ThrowIfNull(registration);
-        if (registration.ConnectionScope == ToolConnectionScope.Primary
-            && host?.Connection.Snapshot.Phase is ConnectionPhase.Connecting or ConnectionPhase.Reconnecting)
+        if (registration.ConnectionScope == ToolConnectionScope.Primary &&
+            host?.Connection.Snapshot.Phase is ConnectionPhase.Connecting or ConnectionPhase.Reconnecting)
         {
             return new CapabilityResult(CapabilityState.Unknown,
                 "The primary session is recovering. Configure offline or wait, then check availability again.");
@@ -144,9 +144,9 @@ internal static class ToolCatalog
 
     private static bool Matches(PluginRegistration registration, string query)
     {
-        return query.Length == 0
-            || registration.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
-            || registration.Description.Contains(query, StringComparison.OrdinalIgnoreCase)
-            || registration.GroupName.Contains(query, StringComparison.OrdinalIgnoreCase);
+        return query.Length == 0 ||
+            registration.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            registration.Description.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            registration.GroupName.Contains(query, StringComparison.OrdinalIgnoreCase);
     }
 }

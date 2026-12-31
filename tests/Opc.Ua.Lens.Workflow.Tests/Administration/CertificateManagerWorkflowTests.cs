@@ -25,7 +25,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class CertificateManagerWorkflowTests
 {
-
     [TestCase(-1, "EXPIRED")]
     [TestCase(0, "")]
     [TestCase(1, "NOT YET VALID")]

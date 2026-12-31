@@ -24,6 +24,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Opc.Ua.Client.WebApi;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Bindings.Https.WebApi.Tests
 {
@@ -332,6 +333,70 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadConnectionClosed),
                 "When the server closes the WebSocket while a request is " +
                 "in flight, the channel surfaces BadConnectionClosed.");
+        }
+
+        /// <summary>
+        /// Only the pending wire handle selects a decoder, even when the caller handle
+        /// has already been reused and the replies arrive out of order.
+        /// </summary>
+        [Test]
+        public async Task WebSocketResponsePolicyFollowsTheWireHandleAsync()
+        {
+            var firstReceived = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var releaseServer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            m_socketScript = async (socket, ct) =>
+            {
+                IServiceRequest retired = await ReceiveServiceRequestAsync(socket, ct).ConfigureAwait(false);
+                firstReceived.TrySetResult(true);
+                IServiceRequest normal = await ReceiveServiceRequestAsync(socket, ct).ConfigureAwait(false);
+                IServiceRequest limited = await ReceiveServiceRequestAsync(socket, ct).ConfigureAwait(false);
+                foreach (IServiceRequest request in new[] { retired, limited, normal })
+                {
+                    await SendResponseAsync(socket, new ReadResponse
+                    {
+                        ResponseHeader = new ResponseHeader { RequestHandle = request.RequestHeader.RequestHandle },
+                        Results = [new DataValue(new Variant(101)), new DataValue(new Variant(202))]
+                    }, ct).ConfigureAwait(false);
+                }
+                await releaseServer.Task.WaitAsync(ct).ConfigureAwait(false);
+            };
+            using WebApiWssTransportChannel channel = await OpenChannelAsync().ConfigureAwait(false);
+            using var cancellation = new CancellationTokenSource();
+            var retiredFactory = new TestResponseContextFactory();
+            var reused = new ReadRequest { RequestHeader = new RequestHeader { RequestHandle = 101 } };
+            try
+            {
+                Task<IServiceResponse> first = ResponsePolicyChannel.SendAsync(
+                    channel, reused, retiredFactory, cancellation.Token).AsTask();
+                await firstReceived.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                cancellation.Cancel();
+                await Assert.CatchAsync<OperationCanceledException>(
+                    async () => await first.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false));
+                Task<IServiceResponse> normal = channel.SendRequestAsync(reused).AsTask();
+                var limitedFactory = new TestResponseContextFactory(maxArrayLength: 1);
+                Task<IServiceResponse> limited = ResponsePolicyChannel.SendAsync(
+                    channel,
+                    new ReadRequest { RequestHeader = new RequestHeader { RequestHandle = 202 } },
+                    limitedFactory,
+                    CancellationToken.None).AsTask();
+
+                await Assert.ThatAsync(
+                    () => limited.WaitAsync(TimeSpan.FromSeconds(5)),
+                    Throws.TypeOf<ServiceResultException>()
+                        .With.Property(nameof(ServiceResultException.StatusCode))
+                        .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+                var response = (ReadResponse)await normal.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                Assert.That(response.ResponseHeader.RequestHandle, Is.EqualTo(101));
+                Assert.That(response.Results[1].WrappedValue, Is.EqualTo(new Variant(202)));
+                Assert.That(retiredFactory.CreateCount, Is.Zero);
+                Assert.That(limitedFactory.CreateCount, Is.EqualTo(1));
+            }
+            finally
+            {
+                releaseServer.TrySetResult(true);
+                await channel.CloseAsync(CancellationToken.None).AsTask().WaitAsync(TimeSpan.FromSeconds(5))
+                    .ConfigureAwait(false);
+            }
         }
 
         [TestCase(false)]
@@ -1244,7 +1309,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
             m_handshakeReceived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var cancellation = new CancellationTokenSource();
             using var channel = new WebApiWssTransportChannel(new TelemetryStub(), timeProvider: time);
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 100;
             TransportChannelSettings settings = CreateChannelSettings(configuration);
             Task opening = channel.OpenAsync(m_baseUri, settings, cancellation.Token).AsTask();
@@ -1437,6 +1502,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
             }
         }
+
         private async Task<WebApiWssTransportChannel> OpenChannelAsync(
             WebApiClientOptions? options = null,
             EndpointConfiguration? configuration = null,

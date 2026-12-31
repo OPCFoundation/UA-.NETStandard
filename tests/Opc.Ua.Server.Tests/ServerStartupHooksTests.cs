@@ -330,6 +330,7 @@ namespace Opc.Ua.Server.Tests
         {
             private readonly TaskCompletionSource<bool> m_entered =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private volatile bool m_observedCancellation;
 
             public bool ObservedCancellation => m_observedCancellation;

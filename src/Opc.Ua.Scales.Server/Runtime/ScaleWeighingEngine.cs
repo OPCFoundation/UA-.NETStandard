@@ -189,8 +189,10 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// </summary>
         public ServiceResult SetPresetTare(double presetTare)
         {
-            if (double.IsNaN(presetTare) || double.IsInfinity(presetTare) ||
-                presetTare < 0 || presetTare > Capacity)
+            if (double.IsNaN(presetTare) ||
+                double.IsInfinity(presetTare) ||
+                presetTare < 0 ||
+                presetTare > Capacity)
             {
                 return ServiceResult.Create(
                     StatusCodes.BadOutOfRange,

@@ -162,8 +162,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public override bool Equals(object? obj)
             {
                 return ReferenceEquals(this, obj) ||
-                    (m_compareByNodeId && obj is IdentityProbeNode other &&
-                        other.m_compareByNodeId && NodeId == other.NodeId);
+                    (m_compareByNodeId &&
+                        obj is IdentityProbeNode other &&
+                        other.m_compareByNodeId &&
+                        NodeId == other.NodeId);
             }
 
             /// <inheritdoc/>

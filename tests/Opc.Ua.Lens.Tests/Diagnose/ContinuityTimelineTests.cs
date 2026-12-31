@@ -186,9 +186,9 @@ public sealed class ContinuityTimelineTests
         var timeline = new ContinuityTimeline();
         var publish = new PublishLogObserver(action => action());
         var subscription = new Mock<ISubscription>();
-        Guid sessionId = Guid.NewGuid();
+        var sessionId = Guid.NewGuid();
         var handler = new ContinuityNotificationHandler(timeline, sessionId, false, publish);
-        var changes = new[]
+        DataValueChange[] changes = new[]
         {
             new DataValueChange(null, new DataValue(Variant.From(1)), null) { PartitionServerId = 42 },
             new DataValueChange(null, new DataValue(Variant.From(2)), null) { PartitionServerId = 43 }
@@ -231,11 +231,20 @@ public sealed class ContinuityTimelineTests
     {
         public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
-        public override long GetTimestamp() => m_ticks;
+        public override long GetTimestamp()
+        {
+            return m_ticks;
+        }
 
-        public override DateTimeOffset GetUtcNow() => new(s_time.AddTicks(-m_ticks));
+        public override DateTimeOffset GetUtcNow()
+        {
+            return new(s_time.AddTicks(-m_ticks));
+        }
 
-        public void Advance() => m_ticks += TimeSpan.TicksPerSecond;
+        public void Advance()
+        {
+            m_ticks += TimeSpan.TicksPerSecond;
+        }
 
         private long m_ticks;
     }

@@ -79,7 +79,10 @@ namespace Opc.Ua.Extrusion.Server
                 {
                     string uri = m_context.NamespaceUris.GetString(child.BrowseName.NamespaceIndex)
                         ?? throw Error($"No namespace URI is registered for '{child.BrowseName}'.");
-                    Assign(child, identifier + "/" + Uri.EscapeDataString(uri) + ":" +
+                    Assign(child, identifier +
+                        "/" +
+                        Uri.EscapeDataString(uri) +
+                        ":" +
                         Uri.EscapeDataString(child.BrowseName.Name!));
                 }
             }
@@ -229,7 +232,8 @@ namespace Opc.Ua.Extrusion.Server
                     BaseInstanceState instance => instance.TypeDefinitionId,
                     _ => NodeId.Null
                 };
-                if (!baseId.IsNull && visited.Add(baseId) &&
+                if (!baseId.IsNull &&
+                    visited.Add(baseId) &&
                     m_manager.FindPredefinedNode(baseId) is NodeState baseType)
                 {
                     AddScope(baseType);
@@ -266,10 +270,11 @@ namespace Opc.Ua.Extrusion.Server
             {
                 throw Error($"Placeholder '{browseName}' requires an application-selected concrete subtype.");
             }
-            BaseInstanceState child = generated ?? m_context.NodeStateFactory.CreateInstance(
-                m_context, parent, definition.NodeClass, browseName,
-                definition.ReferenceTypeId, definition.TypeDefinitionId) as BaseInstanceState
-                ?? throw Error($"No generated instance factory exists for '{browseName}'.");
+            BaseInstanceState child = generated ??
+                m_context.NodeStateFactory.CreateInstance(
+                    m_context, parent, definition.NodeClass, browseName,
+                    definition.ReferenceTypeId, definition.TypeDefinitionId) as BaseInstanceState
+                    ?? throw Error($"No generated instance factory exists for '{browseName}'.");
             child.Create(m_context, definition);
             child.BrowseName = browseName;
             child.SymbolicName = browseName.Name
@@ -336,7 +341,8 @@ namespace Opc.Ua.Extrusion.Server
         /// </summary>
         private static bool IsModelled(NodeId rule)
         {
-            return IsMandatory(rule) || rule == Opc.Ua.ObjectIds.ModellingRule_Optional ||
+            return IsMandatory(rule) ||
+                rule == Opc.Ua.ObjectIds.ModellingRule_Optional ||
                 rule == Opc.Ua.ObjectIds.ModellingRule_OptionalPlaceholder;
         }
 

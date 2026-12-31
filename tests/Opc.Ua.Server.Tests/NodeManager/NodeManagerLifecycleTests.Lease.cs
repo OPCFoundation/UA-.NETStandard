@@ -271,7 +271,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 CancellationToken.None).ConfigureAwait(false)).Registrations[0]);
             AssertLifecycleValue(independent);
             IServerInternal server = m_server.CurrentInstance;
-            var serverNodeManager = server.NodeManager.ServerNodeManager;
+            IServerNodeManager? serverNodeManager = server.NodeManager.ServerNodeManager;
             bool confirmed = false;
             if (failDisposal)
             {
@@ -349,7 +349,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
             var server = (ServerInternalData)m_server.CurrentInstance;
             IMasterNodeManager master = server.NodeManager;
-            NodeManagerGenerationRegistry generations = NodeManagerGenerationRegistry.Of(server);
+            var generations = NodeManagerGenerationRegistry.Of(server);
             NodeManagerGeneration configuration = generations.GetOrCreate(
                 master.ServerNodeManager!);
             var failure = new InvalidOperationException("The shutdown publication notification failed.");

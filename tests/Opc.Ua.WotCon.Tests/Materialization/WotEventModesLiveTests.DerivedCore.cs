@@ -8,6 +8,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Export;
+using Opc.Ua.Server;
 using Opc.Ua.Wot;
 using Opc.Ua.WotCon.Bindings;
 using Opc.Ua.WotCon.Server.Materialization;
@@ -74,8 +75,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     notification => CapturePublicCondition(notification, publicEvents.Writer), ct)
                     .ConfigureAwait(false);
 
-                var context = source.Server.CurrentInstance.DefaultSystemContext;
-                ByteString sourceId = ByteString.From(new byte[] { 0xD3, 0xC6, 0x01 });
+                ServerSystemContext context = source.Server.CurrentInstance.DefaultSystemContext;
+                var sourceId = ByteString.From(new byte[] { 0xD3, 0xC6, 0x01 });
                 LimitAlarmState alarm = WotRetainedConditionRefreshTests.CreateAlarm(
                     context,
                     ExpandedNodeId.Parse("nsu=" + SourceNamespace + ";s=ConditionEventType", context.NamespaceUris),
@@ -134,7 +135,6 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await host.RemoveAsync(handle, CancellationToken.None).ConfigureAwait(false);
             }
         }
-
     }
 }
 #endif

@@ -250,7 +250,8 @@ namespace Opc.Ua.Server
                         generation = staging?.GetForwardedSource(m_nodeManager);
                         if (generation is null &&
                             ((staging is { IsStaging: true } or { IsDetached: true } &&
-                                m_nodeManager is AsyncCustomNodeManager raw && ReferenceEquals(raw.Server, staging)) ||
+                                m_nodeManager is AsyncCustomNodeManager raw &&
+                                ReferenceEquals(raw.Server, staging)) ||
                                 (!sourceRouting.EventSources.TryGetSourceGeneration(m_nodeManager, out generation) &&
                                     !sourceRouting.EventSources.TryGetLegacySourceGeneration(m_nodeManager, out generation))))
                         {
@@ -978,13 +979,13 @@ namespace Opc.Ua.Server
                     EventSnapshot? next = eventSnapshot;
                     while (next is not null)
                     {
-                        using var emission = next.SourceEmission;
+                        using NodeManagerEventSources.SourceEmissionAdmission? emission = next.SourceEmission;
                         next = await ProcessEventSnapshotAsync(next, cancellationToken).ConfigureAwait(false);
                     }
                 }
                 else
                 {
-                    using var emission = notification.SourceEmission;
+                    using NodeManagerEventSources.SourceEmissionAdmission? emission = notification.SourceEmission;
                     if (notification is DataChangeSnapshot dataChangeSnapshot)
                     {
                         try
@@ -1225,7 +1226,8 @@ namespace Opc.Ua.Server
             {
                 EventDelivery delivery = m_eventBatch![eventIndex];
                 NodeManagerGeneration? generation = delivery.SourceGeneration;
-                if (generation is null || delivery.ReadinessEventId == 0 ||
+                if (generation is null ||
+                    delivery.ReadinessEventId == 0 ||
                     (!delivery.SourceReadinessPending && !generation.IsDeferringEvents))
                 {
                     continue;
@@ -1273,7 +1275,7 @@ namespace Opc.Ua.Server
         {
             // the delivery was retained, so the instance its items saw may have been replaced.
             EventSourceLookup? sourceLookup = CreateEventSourceLookup(delivery.EventTypeId, delivery.SourceNodeId);
-            Task[] pending = new Task[items.Length];
+            var pending = new Task[items.Length];
             for (int ii = 0; ii < items.Length; ii++)
             {
                 EventItemDelivery item = items[ii];
@@ -1334,7 +1336,7 @@ namespace Opc.Ua.Server
 
             // the items with an equal filter share one evaluation of the event: the where
             // clause and the select clauses are evaluated once per group, not per item.
-            var evaluations = new SharedEventEvaluations();
+            var evaluations = new EventMonitoredItem.SharedEventEvaluations();
             int count = 0;
             foreach (IEventMonitoredItem item in monitoredItems)
             {
@@ -1356,7 +1358,8 @@ namespace Opc.Ua.Server
                     Array.Resize(ref m_eventDeliveries, Math.Max(16, (offset + count) * 2));
                 }
 
-                EventMonitoredItem.SharedEventEvaluation? evaluation = evaluations.Get(
+                EventMonitoredItem.SharedEventEvaluation? evaluation = GetSharedEvaluation(
+                    ref evaluations,
                     item,
                     out EventMonitoredItem.SharedEventFilterKey? key);
                 m_eventDeliveries[offset + count++] = new EventItemDelivery(item, key, evaluation);
@@ -1698,37 +1701,18 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The evaluations of one event, one per group of items with an equal filter.
+        /// Returns the evaluation of the group <paramref name="item"/> belongs to, or
+        /// <c>null</c> when the item evaluates the event itself.
         /// </summary>
-        /// <remarks>
-        /// Only the consumer looks up the groups, before the event is delivered to any item.
-        /// </remarks>
-        private sealed class SharedEventEvaluations
+        private static EventMonitoredItem.SharedEventEvaluation? GetSharedEvaluation(
+            ref EventMonitoredItem.SharedEventEvaluations evaluations,
+            IEventMonitoredItem item,
+            out EventMonitoredItem.SharedEventFilterKey? key)
         {
-            /// <summary>
-            /// Returns the evaluation of the group <paramref name="item"/> belongs to, or
-            /// <c>null</c> when the item evaluates the event itself.
-            /// </summary>
-            public EventMonitoredItem.SharedEventEvaluation? Get(
-                IEventMonitoredItem item,
-                out EventMonitoredItem.SharedEventFilterKey? key)
-            {
-                key = MonitoredItemFastPath.TryGetNative(item, out EventMonitoredItem? native) ? native.GetSharedEventFilterKey() : null;
-                if (key == null)
-                {
-                    return null;
-                }
-
-                m_groups ??= [];
-                if (!m_groups.TryGetValue(key, out EventMonitoredItem.SharedEventEvaluation? evaluation))
-                {
-                    evaluation = new EventMonitoredItem.SharedEventEvaluation();
-                    m_groups.Add(key, evaluation);
-                }
-                return evaluation;
-            }
-
-            private Dictionary<EventMonitoredItem.SharedEventFilterKey, EventMonitoredItem.SharedEventEvaluation>? m_groups;
+            key = MonitoredItemFastPath.TryGetNative(item, out EventMonitoredItem? native)
+                ? native.GetSharedEventFilterKey()
+                : null;
+            return key == null ? null : evaluations.GetOrAdd(key);
         }
 
         /// <summary>
@@ -1763,7 +1747,7 @@ namespace Opc.Ua.Server
 
             (NodeId eventTypeId, NodeId sourceNodeId) = ExtractEventIdentity(target);
             EventSourceLookup? sourceLookup = CreateEventSourceLookup(eventTypeId, sourceNodeId);
-            SharedEventEvaluations? evaluations = monitoredItems.Count > 1 ? new SharedEventEvaluations() : null;
+            var evaluations = new EventMonitoredItem.SharedEventEvaluations();
             List<Task>? pending = null;
             foreach (IEventMonitoredItem monitoredItem in monitoredItems)
             {
@@ -1773,9 +1757,9 @@ namespace Opc.Ua.Server
                 }
                 EventMonitoredItem.SharedEventFilterKey? key = null;
                 EventMonitoredItem.SharedEventEvaluation? evaluation = null;
-                if (evaluations != null)
+                if (monitoredItems.Count > 1)
                 {
-                    evaluation = evaluations.Get(monitoredItem, out key);
+                    evaluation = GetSharedEvaluation(ref evaluations, monitoredItem, out key);
                 }
                 Task delivery = ProcessEventForItemAsync(
                     monitoredItem,
@@ -2061,7 +2045,7 @@ namespace Opc.Ua.Server
                 {
                     continue;
                 }
-                NotificationAuthorization? notificationAuthorization = NotificationAuthorization.Capture(
+                var notificationAuthorization = NotificationAuthorization.Capture(
                     authorization.Session);
                 ServiceResult result;
                 ServiceResult restrictions = await ValidateEventRestrictionsAsync(
@@ -2510,7 +2494,7 @@ namespace Opc.Ua.Server
             {
                 return;
             }
-            DataValue value = DataValue.FromStatusCode(
+            var value = DataValue.FromStatusCode(
                 error.StatusCode, m_timeProvider.GetUtcNow().UtcDateTime);
             if (context != null)
             {
@@ -2690,10 +2674,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Reads the value of an attribute and reports it to the MonitoredItem.
         /// </summary>
-        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="context">The system context.</param>
         /// <param name="node">The node state.</param>
         /// <param name="monitoredItem">The monitored item.</param>
+        /// <param name="cancellationToken">The cancellation token passed to the asynchronous operation.</param>
         public async ValueTask QueueValueAsync(
             ISystemContext context,
             NodeState node,
@@ -2705,8 +2689,8 @@ namespace Opc.Ua.Server
                 return;
             }
             bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
-                m_server, NodeManager, Generation, out var emission);
-            using var emissionLease = emission;
+                m_server, NodeManager, Generation, out NodeManagerEventSources.SourceEmissionAdmission? emission);
+            using NodeManagerEventSources.SourceEmissionAdmission? emissionLease = emission;
             if (!admitted)
             {
                 return;
@@ -3010,7 +2994,6 @@ namespace Opc.Ua.Server
             }
         }
 
-
         private readonly ConcurrentDictionary<uint, CachedDataChangePermission> m_permissionCache =
             CreateNodeDictionary<uint, CachedDataChangePermission>();
 
@@ -3026,7 +3009,6 @@ namespace Opc.Ua.Server
 
         private long m_permissionGeneration;
         private DefaultPermissionsVersion? m_defaultPermissionsVersion;
-
 
         /// <summary>
         /// Uses the owner or server template so reporter-specific authority cannot enter a subscriber's context.
@@ -3199,10 +3181,13 @@ namespace Opc.Ua.Server
 
         private readonly ConcurrentDictionary<uint, ISampledDataChangeMonitoredItem> m_dataChangeMonitoredItems =
             CreateNodeDictionary<uint, ISampledDataChangeMonitoredItem>();
+
         private DataChangeItemSet? m_dataChangeItems;
         private bool m_dataChangeItemsExposed;
+
         private readonly ConcurrentDictionary<uint, IEventMonitoredItem> m_eventMonitoredItems =
             CreateNodeDictionary<uint, IEventMonitoredItem>();
+
         private IEventMonitoredItem[]? m_eventItems;
         private bool m_eventItemsExposed;
 

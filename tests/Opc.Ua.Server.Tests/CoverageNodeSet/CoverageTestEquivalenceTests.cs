@@ -204,7 +204,7 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
                 ? new NodeId(expected.Target, ns)
                 : new NodeId(expected.Target, 0);
 
-            var context = server.CurrentInstance.DefaultSystemContext;
+            ServerSystemContext context = server.CurrentInstance.DefaultSystemContext;
             using INodeBrowser browser = source.CreateBrowser(
                 context, null, NodeId.Null, false, BrowseDirection.Both, QualifiedName.Null, null, true);
 
@@ -216,7 +216,7 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
                     continue;
                 }
 
-                NodeId target = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
+                var target = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
                 if (target == targetId)
                 {
                     return true;

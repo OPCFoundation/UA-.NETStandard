@@ -133,7 +133,7 @@ namespace Opc.Ua.CranesHoists.Tests
         [Test]
         public async Task OptionalIdentificationProxyRemainsAbsentWithoutItsNamespace()
         {
-            ServiceMessageContext message = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var message = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             message.NamespaceUris.GetIndexOrAppend(CranesHoistsModel.NamespaceUri);
             var session = new Mock<ISessionClient>(MockBehavior.Strict);
             session.SetupGet(value => value.MessageContext).Returns(message);

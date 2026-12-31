@@ -160,7 +160,7 @@ namespace Opc.Ua.Client.Tests
             output.Position = 0;
             using var input = new InputStream(output, forwardOnly);
 
-            SessionConfiguration? restored = SessionConfiguration.Create(input, NUnitTelemetryContext.Create());
+            var restored = SessionConfiguration.Create(input, NUnitTelemetryContext.Create());
 
             Assert.That(restored, Is.Not.Null);
             Assert.That(restored!.SessionName, Is.EqualTo(expected.SessionName));
@@ -201,7 +201,7 @@ namespace Opc.Ua.Client.Tests
             output.Position = 0;
             using var input = new InputStream(output, forwardOnly);
 
-            SessionConfiguration? restored = SessionConfiguration.Create(input, NUnitTelemetryContext.Create());
+            var restored = SessionConfiguration.Create(input, NUnitTelemetryContext.Create());
 
             Assert.That(restored, Is.Not.Null);
             Assert.That(restored!.SessionId, Is.EqualTo(new NodeId(51)));
@@ -320,7 +320,7 @@ namespace Opc.Ua.Client.Tests
             output.Position = 0;
             using var input = new InputStream(output, forwardOnly);
 
-            SessionConfiguration? restored = SessionConfiguration.Create(input, NUnitTelemetryContext.Create());
+            var restored = SessionConfiguration.Create(input, NUnitTelemetryContext.Create());
 
             Assert.That(restored, Is.Not.Null);
             Assert.That(restored!.Subscriptions.Count, Is.EqualTo(2));
@@ -466,7 +466,7 @@ namespace Opc.Ua.Client.Tests
 
         private static Session CreateSession()
         {
-            var telemetry = NUnitTelemetryContext.Create();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var configuration = new ApplicationConfiguration(telemetry)
             {
                 ApplicationName = "ClassicSnapshotPersistenceTests",
@@ -553,6 +553,7 @@ namespace Opc.Ua.Client.Tests
             public override bool CanSeek => !forwardOnly && inner.CanSeek;
             public override bool CanWrite => false;
             public override long Length => CanSeek ? inner.Length : throw new NotSupportedException();
+
             public override long Position
             {
                 get => CanSeek ? inner.Position : throw new NotSupportedException();
@@ -576,9 +577,20 @@ namespace Opc.Ua.Client.Tests
                 return CanSeek ? inner.Seek(offset, origin) : throw new NotSupportedException();
             }
 
-            public override void Flush() => throw new NotSupportedException();
-            public override void SetLength(long value) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+            public override void Flush()
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void SetLength(long value)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                throw new NotSupportedException();
+            }
         }
     }
 }

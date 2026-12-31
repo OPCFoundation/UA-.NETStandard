@@ -265,7 +265,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     // every other document in the registry.
                     try
                     {
-                        using WotDocument document = WotDocument.Parse(
+                        using var document = WotDocument.Parse(
                             content.Span.ToArray(), m_options);
                         IndexReferenceType(document, built, relations);
 

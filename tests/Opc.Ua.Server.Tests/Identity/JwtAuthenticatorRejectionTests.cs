@@ -98,8 +98,11 @@ namespace Opc.Ua.Server.Tests.Identity
         {
             var resolver = new ThrowingResolver(Issuer, new AssertionException("No key lookup is expected."));
             var authenticator = new JwtAuthenticator(resolver, Audience, TimeSpan.Zero);
-            string token = Base64UrlEncode(Encoding.UTF8.GetBytes(header)) + "." +
-                Base64UrlEncode(Encoding.UTF8.GetBytes(payload)) + "." + Base64UrlEncode([1]);
+            string token = Base64UrlEncode(Encoding.UTF8.GetBytes(header)) +
+                "." +
+                Base64UrlEncode(Encoding.UTF8.GetBytes(payload)) +
+                "." +
+                Base64UrlEncode([1]);
 
             AuthenticationResult result = await authenticator.AuthenticateAsync(CreateContext(
                 new IssuedIdentityTokenHandler(Profiles.JwtUserToken, Encoding.UTF8.GetBytes(token))))

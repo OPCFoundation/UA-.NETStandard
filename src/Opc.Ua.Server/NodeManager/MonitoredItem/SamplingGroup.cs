@@ -656,8 +656,8 @@ namespace Opc.Ua.Server
                 if (items != null && items.Count > 0)
                 {
                     bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
-                        m_server, m_nodeManager, null, out var emission);
-                    using var emissionLease = emission;
+                        m_server, m_nodeManager, null, out NodeManagerEventSources.SourceEmissionAdmission? emission);
+                    using NodeManagerEventSources.SourceEmissionAdmission? emissionLease = emission;
                     if (!admitted)
                     {
                         return;
@@ -798,8 +798,8 @@ namespace Opc.Ua.Server
             return ReferenceEquals(context.Session, session) &&
                 ReferenceEquals(context.UserIdentity, session?.EffectiveIdentity ?? item.EffectiveIdentity) &&
                 (session is null ||
-                (context.ChannelContext?.SecureChannelId ?? string.Empty) ==
-                    (session.SecureChannelId ?? string.Empty)) &&
+                    (context.ChannelContext?.SecureChannelId ?? string.Empty) ==
+                        (session.SecureChannelId ?? string.Empty)) &&
                 (session is null ||
                     (Session.Resolve(session) is { } runtime &&
                         ReferenceEquals(context.NotificationAuthorization, runtime.NotificationAuthorization)));
@@ -869,7 +869,7 @@ namespace Opc.Ua.Server
                     {
                         return (StatusCodes.BadUserAccessDenied, null, 0);
                     }
-                    MonitoredReadInputs inputs = MonitoredReadInputs.Capture(item.Session, node);
+                    var inputs = MonitoredReadInputs.Capture(item.Session, node);
                     long epoch = PermissionEpoch;
                     m_metrics?.VerdictValidated(NodeManagerMetrics.SampledPath);
                     (ServiceResult result, MonitoredReadVerdict? verdict) = await MonitoredReadVerdict.ValidateAsync(
@@ -1498,7 +1498,7 @@ namespace Opc.Ua.Server
 
                 bool admitted = NodeManagerEventSources.TryCaptureItemEmission(
                     m_group.m_server, m_group.m_nodeManager, null, out var emission);
-                using var emissionLease = emission;
+                using NodeManagerEventSources.SourceEmissionAdmission? emissionLease = emission;
                 if (!admitted)
                 {
                     return;

@@ -130,7 +130,7 @@ namespace Opc.Ua.Schema.Tests
             IEncodeableFactory factory = EncodeableFactory.Create();
             factory.Builder.AddEnumeratedType(new ExpandedNodeId(localId), standIn).Commit();
             var source = new EncodeableFactoryDefinitionSource(factory, namespaceUris);
-            ExpandedNodeId uriId = NodeId.ToExpandedNodeId(localId, namespaceUris);
+            var uriId = NodeId.ToExpandedNodeId(localId, namespaceUris);
 
             Assert.That(source.TryResolve(localId, out UaTypeDescription? indexed), Is.True);
             Assert.That(indexed!.Definition, Is.SameAs(definition));

@@ -87,7 +87,7 @@ namespace Opc.Ua.Gds.Fdo
                 throw new ServiceResultException(
                     StatusCodes.BadSecurityChecksFailed, "Unexpected enrollment evidence.");
             }
-            ByteString certificate = ByteString.From(leaf.Span);
+            var certificate = ByteString.From(leaf.Span);
             await m_validate(runId, certificate, ct).ConfigureAwait(false);
             m_certificate = certificate;
             m_runId = runId;
@@ -101,7 +101,9 @@ namespace Opc.Ua.Gds.Fdo
             Guid runId, ByteString deviceGuid, ByteString csr, ByteString leaf, CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
-            if (!MatchesRequest(runId, deviceGuid, csr, leaf) || Volatile.Read(ref m_state) != 2 || m_runId != runId ||
+            if (!MatchesRequest(runId, deviceGuid, csr, leaf) ||
+                Volatile.Read(ref m_state) != 2 ||
+                m_runId != runId ||
                 !leaf.Span.SequenceEqual(m_certificate.Span) ||
                 Interlocked.CompareExchange(ref m_state, 3, 2) != 2)
             {
@@ -113,8 +115,10 @@ namespace Opc.Ua.Gds.Fdo
 
         private bool MatchesRequest(Guid runId, ByteString deviceGuid, ByteString csr, ByteString leaf)
         {
-            return runId != Guid.Empty && !leaf.IsEmpty &&
-                deviceGuid.Span.SequenceEqual(m_deviceGuid.Span) && csr.Span.SequenceEqual(m_csr.Span);
+            return runId != Guid.Empty &&
+                !leaf.IsEmpty &&
+                deviceGuid.Span.SequenceEqual(m_deviceGuid.Span) &&
+                csr.Span.SequenceEqual(m_csr.Span);
         }
 
         private static void RequireInitialEnrollment(FdoDeviceEnrollment enrollment)

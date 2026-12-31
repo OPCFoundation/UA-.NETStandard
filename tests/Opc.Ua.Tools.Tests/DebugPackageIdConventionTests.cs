@@ -98,7 +98,7 @@ namespace Opc.Ua.Tools.Tests
             Assert.That(File.Exists(solutionPath), Is.True, "UA.slnx must exist.");
 
             string[] excludedPrefixes = ["/tests/", "/fuzzing/", "/Solution Items/"];
-            XDocument solution = XDocument.Load(solutionPath);
+            var solution = XDocument.Load(solutionPath);
             var projects = new List<string>();
 
             foreach (XElement folder in solution.Root?.Elements("Folder") ?? [])

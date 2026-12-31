@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<!--
+  RenamedType overrides the child Pipe with the same state class and another
+  browse name. The property stays the one of PlainType, which finds the child
+  by the browse name that PlainType declares.
+-->
+<opc:ModelDesign
+  xmlns:opc="http://opcfoundation.org/UA/ModelDesign.xsd"
+  xmlns:ua="http://opcfoundation.org/UA/"
+  xmlns="http://example.com/Names/"
+  TargetNamespace="http://example.com/Names/"
+  TargetXmlNamespace="http://example.com/Names/Types.xsd"
+  TargetVersion="1.0.0"
+  TargetPublicationDate="2026-01-01T00:00:00Z">
+  <opc:Namespaces>
+    <opc:Namespace Name="Names" Prefix="Names"
+      XmlNamespace="http://example.com/Names/Types.xsd"
+      XmlPrefix="Names">http://example.com/Names/</opc:Namespace>
+    <opc:Namespace Name="OpcUa" Prefix="Opc.Ua"
+      XmlNamespace="http://opcfoundation.org/UA/2008/02/Types.xsd"
+      XmlPrefix="OpcUa">http://opcfoundation.org/UA/</opc:Namespace>
+  </opc:Namespaces>
+  <opc:ObjectType SymbolicName="PlainType" BaseType="ua:BaseObjectType">
+    <opc:Children>
+      <opc:Property SymbolicName="Pipe" DataType="ua:Int32" ModellingRule="Mandatory">
+        <opc:BrowseName>PipeX001</opc:BrowseName>
+      </opc:Property>
+    </opc:Children>
+  </opc:ObjectType>
+  <opc:ObjectType SymbolicName="RenamedType" BaseType="PlainType">
+    <opc:Children>
+      <opc:Property SymbolicName="ua:Pipe" DataType="ua:Int32" ModellingRule="Mandatory" />
+    </opc:Children>
+  </opc:ObjectType>
+  <opc:Object SymbolicName="Renamed" TypeDefinition="RenamedType">
+    <opc:References>
+      <opc:Reference IsInverse="true">
+        <opc:ReferenceType>ua:Organizes</opc:ReferenceType>
+        <opc:TargetId>ua:ObjectsFolder</opc:TargetId>
+      </opc:Reference>
+    </opc:References>
+  </opc:Object>
+</opc:ModelDesign>

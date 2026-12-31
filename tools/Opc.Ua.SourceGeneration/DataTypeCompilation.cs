@@ -172,7 +172,7 @@ namespace Opc.Ua.SourceGeneration
                 }
 
                 Model = BuildClassModel(
-                    symbol, dataTypeNamespace, dataTypeId,
+                    symbol, context.SemanticModel.Compilation, dataTypeNamespace, dataTypeId,
                     binaryEncodingId, xmlEncodingId,
                     cancellationToken);
 
@@ -257,14 +257,18 @@ namespace Opc.Ua.SourceGeneration
                 // generated partial declaration would declare a different type.
                 if (type.IsFileLocal)
                 {
-                    return "'" + type.ToDisplayString() + "' is file-local, which generated " +
+                    return "'" +
+                        type.ToDisplayString() +
+                        "' is file-local, which generated " +
                         "code in another file cannot complete or reach";
                 }
                 if (type.DeclaredAccessibility is Accessibility.Private or
                     Accessibility.Protected or
                     Accessibility.ProtectedAndInternal)
                 {
-                    return "'" + type.ToDisplayString() + "' must be public or internal so " +
+                    return "'" +
+                        type.ToDisplayString() +
+                        "' must be public or internal so " +
                         "the generated activator can reach the [DataType] type";
                 }
                 // An enum gets no generated declaration, so only a class
@@ -273,7 +277,8 @@ namespace Opc.Ua.SourceGeneration
                     symbol.TypeKind != TypeKind.Enum &&
                     !IsPartial(type, cancellationToken))
                 {
-                    return "the containing type '" + type.ToDisplayString() +
+                    return "the containing type '" +
+                        type.ToDisplayString() +
                         "' must be declared partial";
                 }
             }
@@ -391,7 +396,7 @@ namespace Opc.Ua.SourceGeneration
                 {
                     continue;
                 }
-                Location location = comp.Location.ToLocation(compilation);
+                var location = comp.Location.ToLocation(compilation);
                 if (comp.UnresolvedBaseDefinition.Length > 0)
                 {
                     sourceContext.ReportDiagnostic(
@@ -470,6 +475,8 @@ namespace Opc.Ua.SourceGeneration
                 .Where(c => !c.HasErrors && c.Model != null)];
             Dictionary<string, (string Namespace, string SymbolName)> renamed =
                 GetUniqueSymbolNames(valid);
+            // Index the whole compilation before splitting it into namespace files.
+            var visitorTypes = TypeSourceGenerator.IndexVisitorTypes(valid.Select(c => c.Model));
             IEnumerable<IGrouping<string, DataTypeCompilation>> validByNamespace =
                 valid.GroupBy(c => c.Model.Namespace);
             foreach (IGrouping<string, DataTypeCompilation> group in validByNamespace)
@@ -507,7 +514,8 @@ namespace Opc.Ua.SourceGeneration
                     first.NamespaceUri,
                     publicExtensions,
                     allTypes,
-                    allActivators);
+                    allActivators,
+                    visitorTypes);
 
                 // Keyed on the namespace itself, not on NamespaceSymbol: the
                 // latter has the dots stripped to form a C# identifier, so
@@ -516,8 +524,10 @@ namespace Opc.Ua.SourceGeneration
                 string hintName = first.Namespace + ".Types.g.cs";
                 for (int ii = 2; !hintNames.Add(hintName); ii++)
                 {
-                    hintName = first.Namespace + ".Types" +
-                        ii.ToString(CultureInfo.InvariantCulture) + ".g.cs";
+                    hintName = first.Namespace +
+                        ".Types" +
+                        ii.ToString(CultureInfo.InvariantCulture) +
+                        ".g.cs";
                 }
                 sourceContext.AddSource(hintName, source);
             }
@@ -594,6 +604,7 @@ namespace Opc.Ua.SourceGeneration
 
         private static TypeSourceModel BuildClassModel(
             INamedTypeSymbol symbol,
+            Compilation compilation,
             string dataTypeNamespace,
             string dataTypeId,
             string binaryEncodingId,
@@ -633,6 +644,10 @@ namespace Opc.Ua.SourceGeneration
                 Fields = EquatableArray<TypeFieldModel>.From(CollectFields(symbol, ct)),
                 BaseClassName = symbol.BaseType?.Name == "Object"
                     ? null : symbol.BaseType?.Name,
+                EncodeableValueVisitorName = AllocateVisitorName(symbol),
+                BaseEncodeableValueVisitorName = baseTypeIsEncodeable
+                    ? ResolveBaseEncodeableValueVisitor(compilation, symbol)
+                    : null,
                 BaseDefinitionActivator = baseTypeIsEncodeable
                     ? ResolveBaseDefinitionActivator(symbol.BaseType)
                     : null,
@@ -902,7 +917,10 @@ namespace Opc.Ua.SourceGeneration
             }
             else if (initializer != null && !IsDefaultLiteral(initializer))
             {
-                if (!isArray && !isMatrix && !isEnum && !isEncodeable &&
+                if (!isArray &&
+                    !isMatrix &&
+                    !isEnum &&
+                    !isEncodeable &&
                     s_literalComparableTypes.Contains(shortName) &&
                     IsSimpleLiteral(initializer))
                 {
@@ -996,6 +1014,76 @@ namespace Opc.Ua.SourceGeneration
         internal static string FormatNodeIdLiteral(uint identifier)
         {
             return $"new global::Opc.Ua.NodeId({identifier}u)";
+        }
+
+        private static string AllocateVisitorName(INamedTypeSymbol symbol)
+        {
+            // Roslyn cannot see helpers emitted in this run. Only ancestors with the same simple
+            // name can generate the same helper, so reserve those names in base-first order.
+            Stack<INamedTypeSymbol> ancestors = null;
+            for (INamedTypeSymbol type = symbol.BaseType; type != null; type = type.BaseType)
+            {
+                if (type.Name == symbol.Name &&
+                    !type.DeclaringSyntaxReferences.IsEmpty &&
+                    type.HasAttribute("DataTypeAttribute"))
+                {
+                    (ancestors ??= new Stack<INamedTypeSymbol>()).Push(type);
+                }
+            }
+            HashSet<string> generated = null;
+            if (ancestors != null)
+            {
+                generated = new HashSet<string>(StringComparer.Ordinal);
+                foreach (INamedTypeSymbol ancestor in ancestors)
+                {
+                    generated.Add(Allocate(ancestor));
+                }
+            }
+            return Allocate(symbol);
+
+            string Allocate(INamedTypeSymbol type)
+            {
+                return DataTypeGenerator.GetEncodeableValueVisitorName(type.Name,
+                    name => generated?.Contains(name) == true || HasMemberInHierarchy(type, name));
+            }
+        }
+
+        private static bool HasMemberInHierarchy(INamedTypeSymbol symbol, string name)
+        {
+            for (INamedTypeSymbol type = symbol; type != null; type = type.BaseType)
+            {
+                if (!type.GetMembers(name).IsEmpty)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static string ResolveBaseEncodeableValueVisitor(Compilation compilation, INamedTypeSymbol derived)
+        {
+            // A user method can have the conventional name and signature. Only call the
+            // generated helper; interface dispatch would re-enter the derived visitor.
+            INamedTypeSymbol parent = derived.BaseType;
+            string prefix = $"Visit{parent.Name}Fields";
+            return parent.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(method =>
+                method.Name.StartsWith(prefix, StringComparison.Ordinal) &&
+                method is
+                {
+                    MethodKind: MethodKind.Ordinary,
+                    IsStatic: false,
+                    IsAbstract: false,
+                    Arity: 0,
+                    ReturnsVoid: true,
+                    Parameters: [{ RefKind: RefKind.None } parameter]
+                } &&
+                SymbolEqualityComparer.Default.Equals(
+                    parameter.Type, compilation.GetTypeByMetadataName("Opc.Ua.IEncodeableVisitor")) &&
+                compilation.IsSymbolAccessibleWithin(method, derived) &&
+                method.GetAttributes().Any(a =>
+                    a.AttributeClass?.ToDisplayString() == "System.CodeDom.Compiler.GeneratedCodeAttribute" &&
+                    a.ConstructorArguments is [{ Value: string tool }, _] &&
+                    tool == typeof(DataTypeGenerator).Assembly.GetName().Name))?.Name;
         }
 
         /// <summary>

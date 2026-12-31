@@ -112,7 +112,7 @@ namespace Opc.Ua.Tools.Tests.McpAuthentication
             UserTokenPolicy policy = endpoint.UserIdentityTokens[0];
             policy.TokenType = type;
             policy.IssuedTokenType = profile;
-            var provider = JwtTestData.Provider();
+            McpJwtIdentityProvider provider = JwtTestData.Provider();
             Assert.That(provider.SupportedTokenTypes, Is.EqualTo(new[] { UserTokenType.IssuedToken }));
             Assert.That(provider.SupportedIssuedTokenProfileUris, Is.EqualTo(new[] { Profiles.JwtUserToken }));
             Assert.That((await provider.CanSatisfyAsync(policy, JwtTestData.Context(endpoint))
@@ -128,7 +128,7 @@ namespace Opc.Ua.Tools.Tests.McpAuthentication
         {
             EndpointDescription endpoint = JwtTestData.Endpoint();
             endpoint.ServerCertificate = default;
-            var provider = JwtTestData.Provider();
+            McpJwtIdentityProvider provider = JwtTestData.Provider();
             Assert.That((await provider.CanSatisfyAsync(endpoint.UserIdentityTokens[0],
                 JwtTestData.Context(endpoint)).ConfigureAwait(false)).CanSatisfy, Is.False);
         }
@@ -168,7 +168,7 @@ namespace Opc.Ua.Tools.Tests.McpAuthentication
         {
             EndpointDescription endpoint = JwtTestData.Endpoint();
             UserTokenPolicy policy = endpoint.UserIdentityTokens[0];
-            var provider = JwtTestData.Provider();
+            McpJwtIdentityProvider provider = JwtTestData.Provider();
             Assert.That((await provider.CanSatisfyAsync(policy, JwtTestData.Context(endpoint))
                 .ConfigureAwait(false)).CanSatisfy, Is.True);
             policy.IssuedTokenType = "urn:example:saml";
@@ -199,7 +199,7 @@ namespace Opc.Ua.Tools.Tests.McpAuthentication
                 .ReturnsAsync(new CertificateValidationResult(trusted,
                     trusted ? StatusCodes.Good : StatusCodes.BadCertificateUntrusted, [], false));
             configuration.CertificateManager = certificates.Object;
-            var provider = JwtTestData.Provider(configuration);
+            McpJwtIdentityProvider provider = JwtTestData.Provider(configuration);
             if (trusted)
             {
                 IUserIdentity identity = await provider.GetIdentityAsync(
@@ -352,13 +352,15 @@ namespace Opc.Ua.Tools.Tests.McpAuthentication
 
         private static byte[] CreateCertificate()
         {
-            using RSA rsa = RSA.Create(2048);
+            using var rsa = RSA.Create(2048);
             var request = new CertificateRequest("CN=McpJwtTests", rsa,
                 HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
             request.CertificateExtensions.Add(new X509KeyUsageExtension(
-                X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment |
-                X509KeyUsageFlags.DataEncipherment | X509KeyUsageFlags.NonRepudiation, true));
+                X509KeyUsageFlags.DigitalSignature |
+                X509KeyUsageFlags.KeyEncipherment |
+                X509KeyUsageFlags.DataEncipherment |
+                X509KeyUsageFlags.NonRepudiation, true));
             var names = new SubjectAlternativeNameBuilder();
             names.AddUri(new Uri("urn:jwt-test:server"));
             names.AddDnsName("jwt-test.invalid");

@@ -46,8 +46,8 @@ namespace Opc.Ua.Gds.Tests
         [Test]
         public async Task EncryptedChannelRoutesIndependentApplicationsAndEnforcesSecurityAdmin()
         {
-            using var first = await TestTarget.CreateAsync("urn:managed:channel:first").ConfigureAwait(false);
-            using var second = await TestTarget.CreateAsync("urn:managed:channel:second").ConfigureAwait(false);
+            using TestTarget first = await TestTarget.CreateAsync("urn:managed:channel:first").ConfigureAwait(false);
+            using TestTarget second = await TestTarget.CreateAsync("urn:managed:channel:second").ConfigureAwait(false);
             // Keep the subject and thumbprint in generated certificate filenames within the net48 path limit.
             string root = Path.Combine(Path.GetTempPath(), "managed-channel", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(root);
@@ -210,7 +210,7 @@ namespace Opc.Ua.Gds.Tests
                     .ConfigureAwait(false), Is.Null);
                 uint fileHandle = await firstFile!.OpenAsync(
                     (byte)(OpenFileMode.Read | OpenFileMode.Write), timeout.Token).ConfigureAwait(false);
-                ByteString content = ByteString.From(new byte[] { 1, 2, 3 });
+                var content = ByteString.From(new byte[] { 1, 2, 3 });
                 await firstFile.WriteAsync(fileHandle, content, timeout.Token).ConfigureAwait(false);
                 var update = await firstFile.CloseAndUpdateAsync(
                     fileHandle, 1,
@@ -277,7 +277,7 @@ namespace Opc.Ua.Gds.Tests
         public async Task CreationIntoEmptySlotStillActivatesTargetApplication()
         {
             using var target = TestTarget.CreateEmpty("urn:managed:empty-slot");
-            await using var manager = CreateManager(target);
+            await using DefaultManagedApplicationsNodeManager manager = CreateManager(target);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                 .ConfigureAwait(false);
             ApplicationConfigurationState node = manager.ApplicationNodes[target.Configuration.ApplicationUri!];
@@ -308,9 +308,9 @@ namespace Opc.Ua.Gds.Tests
         [Test]
         public async Task RotationAndTransactionStateAreIsolatedBetweenApplications()
         {
-            using var first = await TestTarget.CreateAsync("urn:managed:first").ConfigureAwait(false);
-            using var second = await TestTarget.CreateAsync("urn:managed:second").ConfigureAwait(false);
-            await using var manager = CreateManager(first, second);
+            using TestTarget first = await TestTarget.CreateAsync("urn:managed:first").ConfigureAwait(false);
+            using TestTarget second = await TestTarget.CreateAsync("urn:managed:second").ConfigureAwait(false);
+            await using DefaultManagedApplicationsNodeManager manager = CreateManager(first, second);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ApplicationConfigurationState firstNode = manager.ApplicationNodes[first.Configuration.ApplicationUri!];
             ApplicationConfigurationState secondNode = manager.ApplicationNodes[second.Configuration.ApplicationUri!];
@@ -370,9 +370,9 @@ namespace Opc.Ua.Gds.Tests
         [Test]
         public async Task TrustListCommitUsesOnlyTargetApplicationEffects()
         {
-            using var first = await TestTarget.CreateAsync("urn:managed:trust:first").ConfigureAwait(false);
-            using var second = await TestTarget.CreateAsync("urn:managed:trust:second").ConfigureAwait(false);
-            await using var manager = CreateManager(first, second);
+            using TestTarget first = await TestTarget.CreateAsync("urn:managed:trust:first").ConfigureAwait(false);
+            using TestTarget second = await TestTarget.CreateAsync("urn:managed:trust:second").ConfigureAwait(false);
+            await using DefaultManagedApplicationsNodeManager manager = CreateManager(first, second);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ApplicationConfigurationState node = manager.ApplicationNodes[first.Configuration.ApplicationUri!];
             TrustListState trustList = node.CertificateGroups!.DefaultApplicationGroup!.TrustList!;
@@ -407,9 +407,9 @@ namespace Opc.Ua.Gds.Tests
         [Test]
         public async Task UploadRejectsForeignApplicationUriAndManagementGroupId()
         {
-            using var first = await TestTarget.CreateAsync("urn:managed:uri:first").ConfigureAwait(false);
-            using var second = await TestTarget.CreateAsync("urn:managed:uri:second").ConfigureAwait(false);
-            await using var manager = CreateManager(first);
+            using TestTarget first = await TestTarget.CreateAsync("urn:managed:uri:first").ConfigureAwait(false);
+            using TestTarget second = await TestTarget.CreateAsync("urn:managed:uri:second").ConfigureAwait(false);
+            await using DefaultManagedApplicationsNodeManager manager = CreateManager(first);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ApplicationConfigurationState node = manager.ApplicationNodes[first.Configuration.ApplicationUri!];
             using CertificateEntry? foreign = second.Configuration.CertificateManager!
@@ -438,9 +438,9 @@ namespace Opc.Ua.Gds.Tests
         [TestCase(false)]
         public async Task BindingRejectsSiblingCertificateManagerOrTrustStoreAliases(bool shareManager)
         {
-            using var first = await TestTarget.CreateAsync("urn:managed:alias:first").ConfigureAwait(false);
-            using var second = await TestTarget.CreateAsync("urn:managed:alias:second").ConfigureAwait(false);
-            await using var manager = CreateManager(first);
+            using TestTarget first = await TestTarget.CreateAsync("urn:managed:alias:first").ConfigureAwait(false);
+            using TestTarget second = await TestTarget.CreateAsync("urn:managed:alias:second").ConfigureAwait(false);
+            await using DefaultManagedApplicationsNodeManager manager = CreateManager(first);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             ICertificateManager? originalManager = second.Configuration.CertificateManager;
             CertificateTrustList originalTrust = second.Configuration.SecurityConfiguration.TrustedPeerCertificates;
@@ -515,7 +515,7 @@ namespace Opc.Ua.Gds.Tests
         public async Task DeviceHandoffRetainsManagedTargetWithoutRepeatingProviderRecovery(
             bool holdFileHandle, CancellationToken cancellationToken)
         {
-            using var target = await TestTarget.CreateAsync("urn:managed:handoff").ConfigureAwait(false);
+            using TestTarget target = await TestTarget.CreateAsync("urn:managed:handoff").ConfigureAwait(false);
             Mock<IRecoverableApplicationConfigurationFileProvider> file = CreateConfigurationFileProvider();
             var application = new ManagedApplicationPushRegistration(
                 target, Mock.Of<IPushConfigurationAuthorization>(), configurationFileProvider: file.Object);
@@ -546,7 +546,7 @@ namespace Opc.Ua.Gds.Tests
                 long revision = lifecycle.Revision;
                 if (holdFileHandle)
                 {
-                    var context = ((AsyncCustomNodeManager)old.NodeManager).SystemContext;
+                    ServerSystemContext context = ((AsyncCustomNodeManager)old.NodeManager).SystemContext;
                     ApplicationConfigurationFileState originalFile = original.ConfigurationFile!;
                     OpenMethodStateResult opened = await originalFile.Open!.OnCall!(
                         new NodeCallbackContext(context, cancellationToken),
@@ -611,7 +611,7 @@ namespace Opc.Ua.Gds.Tests
                 Assert.That(successor.NodeId, Is.EqualTo(original.NodeId));
                 Assert.That(successor.ConfigurationFile, Is.Not.SameAs(original.ConfigurationFile));
                 Assert.That(successor.ConfigurationFile!.CurrentVersion!.Value, Is.EqualTo(1u));
-                var certificates = await successor.GetCertificates!.OnCall!(
+                Ua.GetCertificatesMethodStateResult certificates = await successor.GetCertificates!.OnCall!(
                     new NodeCallbackContext(((AsyncCustomNodeManager)current.NodeManager).SystemContext, cancellationToken),
 
                     successor.GetCertificates, successor.NodeId, NodeId.Null)
@@ -650,7 +650,7 @@ namespace Opc.Ua.Gds.Tests
                     StatusCode actual;
                     try
                     {
-                        var result = await node.GetCertificates!.OnCall!(
+                        Ua.GetCertificatesMethodStateResult result = await node.GetCertificates!.OnCall!(
                             new NodeCallbackContext(context, cancellationToken),
                             node.GetCertificates,
                             node.NodeId,
@@ -678,9 +678,9 @@ namespace Opc.Ua.Gds.Tests
         [Test]
         public async Task BindingRejectsSiblingPendingKeyStore()
         {
-            using var first = await TestTarget.CreateAsync("urn:managed:keys:first").ConfigureAwait(false);
-            using var second = await TestTarget.CreateAsync("urn:managed:keys:second").ConfigureAwait(false);
-            var pendingKeys = Mock.Of<IPendingCertificateKeyStore>();
+            using TestTarget first = await TestTarget.CreateAsync("urn:managed:keys:first").ConfigureAwait(false);
+            using TestTarget second = await TestTarget.CreateAsync("urn:managed:keys:second").ConfigureAwait(false);
+            IPendingCertificateKeyStore pendingKeys = Mock.Of<IPendingCertificateKeyStore>();
             var provider = new Mock<IManagedApplicationPushProvider>();
             provider.Setup(p => p.GetApplicationsAsync(It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<ArrayOf<ManagedApplicationPushRegistration>>(
@@ -705,7 +705,7 @@ namespace Opc.Ua.Gds.Tests
             MessageSecurityMode mode,
             bool administrator)
         {
-            using var target = await TestTarget.CreateAsync("urn:managed:standard-access").ConfigureAwait(false);
+            using TestTarget target = await TestTarget.CreateAsync("urn:managed:standard-access").ConfigureAwait(false);
             var policy = new Mock<IPushConfigurationAuthorization>(MockBehavior.Strict);
             var provider = new Mock<IManagedApplicationPushProvider>();
             provider.Setup(p => p.GetApplicationsAsync(It.IsAny<CancellationToken>()))
@@ -803,7 +803,7 @@ namespace Opc.Ua.Gds.Tests
         [Test]
         public async Task ReadSurfacesRequireApplicationAuthorizationBeforeOpeningTrustFiles()
         {
-            using var target = await TestTarget.CreateAsync("urn:managed:read-gate").ConfigureAwait(false);
+            using TestTarget target = await TestTarget.CreateAsync("urn:managed:read-gate").ConfigureAwait(false);
             var policy = new Mock<IPushConfigurationAuthorization>();
             policy.Setup(p => p.AuthorizeAsync(It.IsAny<ISystemContext>(), It.IsAny<CancellationToken>()))
                 .Throws(new ServiceResultException(StatusCodes.BadUserAccessDenied));
@@ -844,7 +844,7 @@ namespace Opc.Ua.Gds.Tests
         [Test]
         public async Task DisposalDrainsActiveCallsBeforeReleasingApplicationSecurity()
         {
-            using var target = await TestTarget.CreateAsync("urn:managed:drain").ConfigureAwait(false);
+            using TestTarget target = await TestTarget.CreateAsync("urn:managed:drain").ConfigureAwait(false);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var policy = new Mock<IPushConfigurationAuthorization>();
@@ -950,7 +950,7 @@ namespace Opc.Ua.Gds.Tests
         public async Task CompletedApplicationActivationFailureRemainsObservableDuringDisposal()
         {
             using var target = TestTarget.CreateEmpty("urn:managed:failed-activation");
-            await using var manager = CreateManager();
+            await using DefaultManagedApplicationsNodeManager manager = CreateManager();
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             var expected = new InvalidOperationException("The target certificate activation failed.");
             var runtime = new Mock<IApplicationConfigurationPushTarget>(MockBehavior.Strict);
@@ -1012,7 +1012,7 @@ namespace Opc.Ua.Gds.Tests
         public async Task DisposalPublishesSharedCompletionAndDrainsReentrantTrustCallback(bool throwOnCancellation)
         {
             using var target = await TestTarget.CreateAsync("urn:managed:reentrant-disposal").ConfigureAwait(false);
-            await using var manager = CreateManager();
+            await using DefaultManagedApplicationsNodeManager manager = CreateManager();
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1213,7 +1213,7 @@ namespace Opc.Ua.Gds.Tests
                 NodeHandle handle = (await retryManager.GetManagerHandleAsync(applicationNodeId).ConfigureAwait(false))!;
 
                 Assert.That(handle, Is.TypeOf<NodeHandle>());
-                var node = ((NodeHandle)handle).Node;
+                NodeState node = ((NodeHandle)handle).Node;
                 Assert.That(node, Is.TypeOf<ApplicationConfigurationState>());
                 Assert.That(((ApplicationConfigurationState)node).ApplicationUri!.Value, Is.EqualTo(applicationUri));
                 retryApplications.Verify(provider =>
@@ -1346,7 +1346,7 @@ namespace Opc.Ua.Gds.Tests
         {
             using var target = await TestTarget.CreateAsync("urn:managed:device:file-recovery").ConfigureAwait(false);
             Mock<IRecoverableApplicationConfigurationFileProvider> fileProvider = CreateConfigurationFileProvider();
-            Uuid updateId = Uuid.NewUuid();
+            var updateId = Uuid.NewUuid();
             var pending = new PendingApplicationConfigurationUpdate(
                 updateId, DateTime.UtcNow.AddMinutes(-10),
                 state == "expired" ? DateTime.UtcNow.AddMinutes(-5) : null,

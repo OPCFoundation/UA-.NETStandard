@@ -35,7 +35,7 @@ namespace Opc.Ua.Server.Tests.Fluent
         {
             var builder = (IVariantBuilder<T>)(object)default(VariantBuilder);
             Variant expected = builder.WithValue(value);
-            Variant actual = FluentVariant.ToVariant(value);
+            var actual = FluentVariant.ToVariant(value);
             Assert.That(
                 actual.TypeInfo.BuiltInType,
                 Is.EqualTo(expected.TypeInfo.BuiltInType));
@@ -380,14 +380,14 @@ namespace Opc.Ua.Server.Tests.Fluent
         [Test]
         public void EnumMapsToInt32WireValue()
         {
-            Variant v = FluentVariant.ToVariant(TestEnum.Second);
+            var v = FluentVariant.ToVariant(TestEnum.Second);
             Assert.That(v, Is.EqualTo(Variant.From(TestEnum.Second)));
         }
 
         [Test]
         public void NullReferenceValueBecomesVariantNull()
         {
-            Variant v = FluentVariant.ToVariant<string>(null!);
+            var v = FluentVariant.ToVariant<string>(null!);
             Assert.That(v, Is.EqualTo(Variant.Null));
         }
 

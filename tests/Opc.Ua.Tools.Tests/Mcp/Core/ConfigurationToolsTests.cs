@@ -25,7 +25,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             string json = await ConfigurationTools.GetConfigurationAsync(
                 McpTestEnvironment.SessionManager).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             Assert.That(root.TryGetProperty("error", out _), Is.False);
@@ -85,7 +85,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     rejectSha1SignedCertificates: !originalRejectSha1,
                     minimumCertificateKeySize: 3072).ConfigureAwait(false);
 
-                using JsonDocument document = JsonDocument.Parse(json);
+                using var document = JsonDocument.Parse(json);
                 JsonElement root = document.RootElement;
                 JsonElement changes = GetRequiredProperty(root, "changes");
 
@@ -170,7 +170,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 AssertSuccessfulChange(transportJson, "OperationTimeout");
                 AssertSuccessfulChange(clientJson, "DefaultSessionTimeout");
                 AssertSuccessfulChange(securityJson, "MinimumCertificateKeySize");
-                using JsonDocument readDocument = JsonDocument.Parse(readJson);
+                using var readDocument = JsonDocument.Parse(readJson);
                 Assert.That(readDocument.RootElement.TryGetProperty("error", out _), Is.False);
                 Assert.That(quotas.OperationTimeout, Is.EqualTo(originalOperationTimeout + 1));
                 Assert.That(client.DefaultSessionTimeout, Is.EqualTo(originalSessionTimeout + 1));
@@ -192,7 +192,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             string json = await ConfigurationTools.SetConfigurationAsync(
                 McpTestEnvironment.SessionManager).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             Assert.That(GetRequiredProperty(root, "success").GetBoolean(), Is.False);
@@ -221,9 +221,9 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 manager,
                 defaultSessionTimeout: 1000).ConfigureAwait(false);
 
-            using JsonDocument getDocument = JsonDocument.Parse(getJson);
-            using JsonDocument setDocument = JsonDocument.Parse(setJson);
-            using JsonDocument focusedDocument = JsonDocument.Parse(focusedJson);
+            using var getDocument = JsonDocument.Parse(getJson);
+            using var setDocument = JsonDocument.Parse(setJson);
+            using var focusedDocument = JsonDocument.Parse(focusedJson);
 
             Assert.That(
                 GetRequiredProperty(getDocument.RootElement, "error").GetBoolean(),
@@ -238,7 +238,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
 
         private static void AssertSuccessfulChange(string json, string expectedChangeName)
         {
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             Assert.That(GetRequiredProperty(root, "success").GetBoolean(), Is.True);

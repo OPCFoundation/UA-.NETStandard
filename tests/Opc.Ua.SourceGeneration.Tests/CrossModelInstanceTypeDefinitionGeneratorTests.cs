@@ -9,6 +9,7 @@ using System.Linq;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
 using NUnit.Framework;
 
 namespace Opc.Ua.SourceGeneration
@@ -186,9 +187,9 @@ namespace Opc.Ua.SourceGeneration
                 out ImmutableArray<Diagnostic> diagnostics);
             Assert.That(diagnostics, Is.Empty, string.Join("\n", diagnostics));
             using var stream = new MemoryStream();
-            var emitted = outputCompilation.Emit(stream);
+            EmitResult emitted = outputCompilation.Emit(stream);
             Assert.That(emitted.Success, Is.True, string.Join("\n", emitted.Diagnostics));
-            Assembly assembly = Assembly.Load(stream.ToArray());
+            var assembly = Assembly.Load(stream.ToArray());
             string result = (string)assembly.GetType("InitializationProbe")!.GetMethod("Run")!
                 .Invoke(null, [prepareOptional, operation])!;
             Assert.That(result, Is.Empty);
@@ -277,9 +278,11 @@ namespace Opc.Ua.SourceGeneration
                 new Dictionary<string, string>
                 {
                     ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
-                    ["build_property.ModelSourceGeneratorOmitEventRecords"] = "true"
+                    ["build_property.ModelSourceGeneratorOmitEventRecords"] = "true",
+                    // The test checks the text of the generated code.
+                    ["build_property.ModelSourceGeneratorNodeStateFormat"] = "Code"
                 });
-            var parseOptions = new CSharpParseOptions()
+            CSharpParseOptions parseOptions = new CSharpParseOptions()
                 .WithKind(SourceCodeKind.Regular)
                 .WithLanguageVersion(LanguageVersion.CSharp11);
 

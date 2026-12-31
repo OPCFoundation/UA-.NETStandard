@@ -240,7 +240,9 @@ namespace Opc.Ua.Server
         private RefreshRequest? m_running;
         private Task? m_task;
 
-        // written under m_lock, read without it by the worker.
+        /// <summary>
+        /// written under m_lock, read without it by the worker.
+        /// </summary>
         private volatile bool m_stopRequested = true;
     }
 }

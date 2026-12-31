@@ -528,9 +528,11 @@ namespace Opc.Ua.Gds.Server.Onboarding
             for (int index = 0; index < references.Count; index++)
             {
                 ReferenceDescription reference = references[index];
-                NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
-                NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, session.NamespaceUris);
-                if (!node.IsNull && !type.IsNull && !seen.Contains(node) &&
+                var node = ExpandedNodeId.ToNodeId(reference.NodeId, session.NamespaceUris);
+                var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, session.NamespaceUris);
+                if (!node.IsNull &&
+                    !type.IsNull &&
+                    !seen.Contains(node) &&
                     await session.NodeCache.IsTypeOfAsync(
                         type, Opc.Ua.ObjectTypeIds.ApplicationConfigurationType, ct).ConfigureAwait(false))
                 {
@@ -592,8 +594,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 {
                     DeviceRegistrarManagedApplicationTarget target =
                         await managedApplications.GetTargetAsync(applicationUri, metadataToken)
-                            .ConfigureAwait(false) ?? throw new ServiceResultException(
-                                StatusCodes.BadConfigurationError, "The managed application target is missing.");
+                            .ConfigureAwait(false) ??
+                        throw new ServiceResultException(
+                            StatusCodes.BadConfigurationError, "The managed application target is missing.");
                     managedTarget = SnapshotManagedApplicationTarget(target);
                     certificateTypeId = ResolveManagedCertificateType(
                         managedTarget.CertificateTypeId, connection.CertificateTypeId, session.NamespaceUris);
@@ -645,8 +648,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     {
                         DeviceRegistrarManagedApplicationTarget target =
                             await m_managedApplications.GetTargetAsync(record.ApplicationUri!, metadataToken)
-                                .ConfigureAwait(false) ?? throw new ServiceResultException(
-                                    StatusCodes.BadConfigurationError, "The managed application target is missing.");
+                                .ConfigureAwait(false) ??
+                            throw new ServiceResultException(
+                                StatusCodes.BadConfigurationError, "The managed application target is missing.");
                         certificateTypeId = ResolveManagedCertificateType(
                             target.CertificateTypeId, connection.CertificateTypeId, session.NamespaceUris);
                     };
@@ -766,7 +770,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
             }
             if (!holdsCertificate)
             {
-                ArrayOf<ByteString> issuers = issuance.IssuerCertificates.ToList()
+                var issuers = issuance.IssuerCertificates.ToList()
                     .Select(static issuer => ByteString.From(issuer.Span)).ToArrayOf();
                 await RequireManagedApprovalAsync(identity, dcaApplicationId, applicationId, ct)
                     .ConfigureAwait(false);
@@ -824,8 +828,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
             {
                 return defaultType;
             }
-            NodeId type = ExpandedNodeId.ToNodeId(selected, namespaces);
-            if (selected.ServerIndex != 0 || type.IsNull ||
+            var type = ExpandedNodeId.ToNodeId(selected, namespaces);
+            if (selected.ServerIndex != 0 ||
+                type.IsNull ||
                 (selected.NamespaceIndex != 0 && string.IsNullOrEmpty(selected.NamespaceUri)))
             {
                 throw new ServiceResultException(
@@ -896,7 +901,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
         private static DeviceRegistrarManagedApplicationTarget SnapshotManagedApplicationTarget(
             DeviceRegistrarManagedApplicationTarget target)
         {
-            if (target.DiscoveryUrls.IsNull || target.DiscoveryUrls.IsEmpty ||
+            if (target.DiscoveryUrls.IsNull ||
+                target.DiscoveryUrls.IsEmpty ||
                 target.InstalledCertificate.IsEmpty ||
                 target.Endpoint == null ||
                 target.UserIdentity == null ||
@@ -1016,8 +1022,10 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 .ConfigureAwait(false);
             Variant type = await ReadChildAsync(session, node, Ua.BrowseNames.ApplicationType, ct)
                 .ConfigureAwait(false);
-            if (!uri.TryGetValue(out string applicationUri) || string.IsNullOrEmpty(applicationUri) ||
-                !product.TryGetValue(out string productUri) || !type.TryGetValue(out int applicationType))
+            if (!uri.TryGetValue(out string applicationUri) ||
+                string.IsNullOrEmpty(applicationUri) ||
+                !product.TryGetValue(out string productUri) ||
+                !type.TryGetValue(out int applicationType))
             {
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch);
             }
@@ -1117,7 +1125,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
             NodeId applicationId = registered[0].ApplicationId;
             DeviceRegistrarApplicationBinding? binding =
                 await m_certificates.FindApplicationAsync(applicationId, ct).ConfigureAwait(false);
-            if (binding == null || binding.IsDca ||
+            if (binding == null ||
+                binding.IsDca ||
                 !string.Equals(binding.ProductInstanceUri, identity.ProductInstanceUri, StringComparison.Ordinal))
             {
                 throw new ServiceResultException(StatusCodes.BadCertificateInvalid);
@@ -1401,7 +1410,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 applicationId = existing[0].ApplicationId;
                 DeviceRegistrarApplicationBinding? binding = await m_certificates.FindApplicationAsync(
                     applicationId, ct).ConfigureAwait(false);
-                if (binding == null || !binding.IsDca ||
+                if (binding == null ||
+                    !binding.IsDca ||
                     binding.ProductInstanceUri != identity.ProductInstanceUri ||
                     (!record.ApplicationId.IsNull && record.ApplicationId != applicationId))
                 {
@@ -1445,7 +1455,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 ApplicationRecordDataType[]? approved =
                     m_applications.FindApplications(external.Decision.Application.ApplicationUri!);
                 if (external.ProductInstanceUri != identity.ProductInstanceUri ||
-                    approved is not { Length: 1 } || approved[0].ApplicationId != applicationId)
+                    approved is not { Length: 1 } ||
+                    approved[0].ApplicationId != applicationId)
                 {
                     throw new ServiceResultException(StatusCodes.BadRequestNotAllowed);
                 }
@@ -1458,8 +1469,10 @@ namespace Opc.Ua.Gds.Server.Onboarding
             }
             DeviceRegistrarIdentityCandidate? candidate = await m_candidates.FindCandidateByCertificateAsync(
                 identity.SelectedIdentity, ct).ConfigureAwait(false);
-            if (candidate == null || candidate.ProductInstanceUri != identity.ProductInstanceUri ||
-                candidate.ApplicationId != applicationId || !candidate.CertificateIssuanceAllowed)
+            if (candidate == null ||
+                candidate.ProductInstanceUri != identity.ProductInstanceUri ||
+                candidate.ApplicationId != applicationId ||
+                !candidate.CertificateIssuanceAllowed)
             {
                 throw new ServiceResultException(StatusCodes.BadRequestNotAllowed);
             }
@@ -1697,16 +1710,22 @@ namespace Opc.Ua.Gds.Server.Onboarding
         {
             EndpointDescription offered = connection.OfferedEndpoint;
             EndpointDescription actual = session.TransportChannel.EndpointDescription;
-            if (offered == null || offered.SecurityMode != MessageSecurityMode.SignAndEncrypt ||
-                string.IsNullOrEmpty(offered.SecurityPolicyUri) || offered.SecurityPolicyUri == SecurityPolicies.None ||
+            if (offered == null ||
+                offered.SecurityMode != MessageSecurityMode.SignAndEncrypt ||
+                string.IsNullOrEmpty(offered.SecurityPolicyUri) ||
+                offered.SecurityPolicyUri == SecurityPolicies.None ||
                 !Uri.TryCreate(offered.EndpointUrl, UriKind.Absolute, out _) ||
                 offered.Server?.ApplicationUri != application.ApplicationUri ||
-                actual.EndpointUrl != offered.EndpointUrl || actual.SecurityMode != offered.SecurityMode ||
+                actual.EndpointUrl != offered.EndpointUrl ||
+                actual.SecurityMode != offered.SecurityMode ||
                 actual.SecurityPolicyUri != offered.SecurityPolicyUri ||
                 actual.Server?.ApplicationUri != application.ApplicationUri ||
-                connection.ProvisionableDeviceId.IsNull || connection.IsSingletonId.IsNull ||
-                connection.ServerConfigurationId.IsNull || connection.CertificateGroupId.IsNull ||
-                connection.CertificateTypeId.IsNull || connection.TrustListId.IsNull)
+                connection.ProvisionableDeviceId.IsNull ||
+                connection.IsSingletonId.IsNull ||
+                connection.ServerConfigurationId.IsNull ||
+                connection.CertificateGroupId.IsNull ||
+                connection.CertificateTypeId.IsNull ||
+                connection.TrustListId.IsNull)
             {
                 throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
             }
@@ -1740,16 +1759,19 @@ namespace Opc.Ua.Gds.Server.Onboarding
             OnboardingIdentitySelection identity,
             NodeId applicationId)
         {
-            if (enrollment == null || enrollment.Identity == null ||
+            if (enrollment == null ||
+                enrollment.Identity == null ||
                 enrollment.Identity.ProductInstanceUri != identity.ProductInstanceUri ||
                 enrollment.Identity.SelectedIdentity != identity.SelectedIdentity ||
                 enrollment.Identity.IsExternalAuthentication != identity.IsExternalAuthentication ||
                 enrollment.Identity.EncodedTicket != identity.EncodedTicket ||
                 enrollment.Identity.EncodedComposite != identity.EncodedComposite ||
-                enrollment.ApplicationId != applicationId || enrollment.RequestId.IsNull ||
+                enrollment.ApplicationId != applicationId ||
+                enrollment.RequestId.IsNull ||
                 string.IsNullOrEmpty(enrollment.CertificateGroupId) ||
                 string.IsNullOrEmpty(enrollment.CertificateTypeId) ||
-                enrollment.TrustList == null || enrollment.TrustList.SpecifiedLists != (uint)TrustListMasks.All ||
+                enrollment.TrustList == null ||
+                enrollment.TrustList.SpecifiedLists != (uint)TrustListMasks.All ||
                 enrollment.CertificateRequest.IsEmpty)
             {
                 throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
@@ -1790,7 +1812,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
                 }
                 CertificateGroup.VerifySigningRequestKey(certificateType, enrollment.CertificateRequest);
-                using Certificate certificate = Certificate.FromRawData(issuance.Certificate);
+                using var certificate = Certificate.FromRawData(issuance.Certificate);
                 if (!certificate.RawData.AsSpan().SequenceEqual(issuance.Certificate.Span) ||
                     !CertificateIdentifier.ValidateCertificateType(certificate, certificateType) ||
                     !X509Utils.GetApplicationUrisFromCertificate(certificate).Contains(applicationUri))
@@ -1809,7 +1831,8 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 using System.Security.Cryptography.X509Certificates.X509Certificate2 leaf =
                     certificate.AsX509Certificate2();
                 ReadOnlySpan<byte> certificateParameters = leaf.PublicKey.EncodedParameters?.RawData;
-                if (padding != 0 || !string.Equals(oid, leaf.PublicKey.Oid?.Value, StringComparison.Ordinal) ||
+                if (padding != 0 ||
+                    !string.Equals(oid, leaf.PublicKey.Oid?.Value, StringComparison.Ordinal) ||
                     !parameters.Span.SequenceEqual(certificateParameters) ||
                     !key.AsSpan().SequenceEqual(leaf.PublicKey.EncodedKeyValue.RawData))
                 {

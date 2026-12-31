@@ -72,7 +72,8 @@ namespace Opc.Ua.WotCon.Tests
                     $"[Category(\"{Category}\")]. Add it to the test, or to its " +
                     "fixture when all of the fixture's tests start a server.");
             }
-            if (!startedServer && categorized &&
+            if (!startedServer &&
+                categorized &&
                 TestContext.CurrentContext.Result.Outcome.Status == TestStatus.Passed)
             {
                 Assert.Fail(

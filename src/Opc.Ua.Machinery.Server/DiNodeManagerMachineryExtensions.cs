@@ -25,6 +25,9 @@ namespace Opc.Ua.Machinery.Server
         /// <summary>
         /// Gives an integrated companion runtime the same lifetime as the Machinery manager.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Forwards to <see cref="DiNodeManager.RegisterResource"/>.
         /// </remarks>
@@ -46,6 +49,9 @@ namespace Opc.Ua.Machinery.Server
         /// <param name="manager">The custom DI node manager.</param>
         /// <param name="options">The Machinery options to build against.</param>
         /// <param name="cancellationToken">The cancellation token.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IMachineryBuildContext CreateMachineryBuildContext(
             this DiNodeManager manager,
             MachineryServerOptions options,

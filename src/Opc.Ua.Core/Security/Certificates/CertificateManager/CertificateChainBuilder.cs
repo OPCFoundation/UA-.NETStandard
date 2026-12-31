@@ -195,14 +195,15 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Returns the encoded certificate, which is read through its safe handle.
+        /// Exports only the encoded certificate through its safe handle.
         /// </summary>
         /// <exception cref="ArgumentException">The certificate is disposed.</exception>
         private static byte[] GetEncoded(X509Certificate2 certificate, string parameterName)
         {
             try
             {
-                return certificate.RawData;
+                // .NET Framework's Reset clears the RawData cache while its getter can still be cloning it.
+                return certificate.Export(X509ContentType.Cert);
             }
             catch (Exception ex) when (ex is CryptographicException or ObjectDisposedException)
             {

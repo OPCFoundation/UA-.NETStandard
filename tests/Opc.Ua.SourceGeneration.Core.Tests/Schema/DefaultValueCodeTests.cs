@@ -132,7 +132,9 @@ namespace Opc.Ua.Schema.Model.Tests
                 expression,
                 Is.EqualTo(
                     "global::Opc.Ua.NodeId.Parse(\"i=5000\").WithNamespaceIndex(" +
-                    "namespaceUris.GetIndexOrAppend(\"" + OtherUri + "\"))"));
+                    "namespaceUris.GetIndexOrAppend(\"" +
+                    OtherUri +
+                    "\"))"));
 
             var runtimeTable = new NamespaceTable();
             runtimeTable.Append("urn:unrelated");
@@ -252,14 +254,20 @@ namespace Opc.Ua.Schema.Model.Tests
             Assert.That(lines, Has.Some.EqualTo(
                 "baseState.WrappedValue = global::Opc.Ua.Variant.From(" +
                 "global::Opc.Ua.NodeId.Parse(\"i=5000\").WithNamespaceIndex(" +
-                "context.NamespaceUris.GetIndexOrAppend(\"" + OtherUri + "\")));"));
+                "context.NamespaceUris.GetIndexOrAppend(\"" +
+                OtherUri +
+                "\")));"));
             Assert.That(lines, Has.Some.EqualTo(
                 "baseState.WrappedValue = global::Opc.Ua.Variant.From(" +
                 "new global::Opc.Ua.QualifiedName(\"Foo\", " +
-                "context.NamespaceUris.GetIndexOrAppend(\"" + TargetUri + "\")));"));
+                "context.NamespaceUris.GetIndexOrAppend(\"" +
+                TargetUri +
+                "\")));"));
             Assert.That(lines, Has.Some.EqualTo(
                 "baseState.WrappedValue = global::Opc.Ua.Variant.From(" +
-                "global::Opc.Ua.ExpandedNodeId.Parse(\"nsu=" + OtherUri + ";i=5000\"));"));
+                "global::Opc.Ua.ExpandedNodeId.Parse(\"nsu=" +
+                OtherUri +
+                ";i=5000\"));"));
         }
 
         /// <summary>
@@ -280,11 +288,15 @@ namespace Opc.Ua.Schema.Model.Tests
             Assert.That(lines, Has.Some.EqualTo(
                 "baseState.WrappedValue = global::Opc.Ua.Variant.From(" +
                 "global::Opc.Ua.NodeId.Parse(\"i=5000\").WithNamespaceIndex(" +
-                "context.NamespaceUris.GetIndexOrAppend(\"" + OtherUri + "\")));"));
+                "context.NamespaceUris.GetIndexOrAppend(\"" +
+                OtherUri +
+                "\")));"));
             Assert.That(lines, Has.Some.EqualTo(
                 "baseState.WrappedValue = global::Opc.Ua.Variant.From(" +
                 "new global::Opc.Ua.QualifiedName(\"Bar\", " +
-                "context.NamespaceUris.GetIndexOrAppend(\"" + OtherUri + "\")));"));
+                "context.NamespaceUris.GetIndexOrAppend(\"" +
+                OtherUri +
+                "\")));"));
             Assert.That(
                 lines.Where(l => l.Contains("ns=1;i=5000", StringComparison.Ordinal) ||
                     l.Contains("QualifiedName(\"Bar\", 1)", StringComparison.Ordinal)),
@@ -378,7 +390,9 @@ namespace Opc.Ua.Schema.Model.Tests
         {
             string code =
                 "public static class Probe { public static object Value(" +
-                "global::Opc.Ua.NamespaceTable namespaceUris) => " + expression + "; }" +
+                "global::Opc.Ua.NamespaceTable namespaceUris) => " +
+                expression +
+                "; }" +
                 extraCode;
             CSharpCompilation compilation = OptimizationLevel.Debug
                 .CreateCompilation()
@@ -388,10 +402,12 @@ namespace Opc.Ua.Schema.Model.Tests
             Assert.That(
                 result.Success,
                 Is.True,
-                expression + Environment.NewLine + string.Join(
+                expression +
+                Environment.NewLine +
+                string.Join(
                     Environment.NewLine,
                     result.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
-            Assembly assembly = Assembly.Load(pe.ToArray());
+            var assembly = Assembly.Load(pe.ToArray());
             return assembly.GetType("Probe")!
                 .GetMethod("Value")!
                 .Invoke(null, [namespaceUris ?? new NamespaceTable()])!;
@@ -414,7 +430,11 @@ namespace Opc.Ua.Schema.Model.Tests
                 fileSystem,
                 string.Empty,
                 telemetry,
-                new GeneratorOptions { OmitFluentApi = true });
+                new GeneratorOptions
+                {
+                    NodeStateFormat = NodeStateFormat.Code,
+                    OmitFluentApi = true
+                });
             return fileSystem.CreatedFiles
                 .Where(c => Path.GetExtension(c) == ".cs")
                 .ToDictionary(c => c, c => Encoding.UTF8.GetString(fileSystem.Get(c)));
@@ -443,7 +463,9 @@ namespace Opc.Ua.Schema.Model.Tests
             </UANodeSet>
             """;
 
-        // The dependency is listed first, so ns=1 is OtherUri and ns=2 the target.
+        /// <summary>
+        /// The dependency is listed first, so ns=1 is OtherUri and ns=2 the target.
+        /// </summary>
         private const string TargetNodeSet = $"""
             <?xml version="1.0" encoding="utf-8"?>
             <UANodeSet xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

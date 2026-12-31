@@ -224,7 +224,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
             byte[] actual = await asset.File.DownloadAllAsync().ConfigureAwait(false);
 
             Assert.That(actual, Is.Not.Empty);
-            using JsonDocument document = JsonDocument.Parse(actual);
+            using var document = JsonDocument.Parse(actual);
             Assert.That(document.RootElement.GetProperty("name").GetString(), Is.EqualTo("Discovered"));
             Assert.That(
                 document.RootElement.GetProperty("base").GetString(),

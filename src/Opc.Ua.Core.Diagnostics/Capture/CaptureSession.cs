@@ -140,7 +140,6 @@ namespace Opc.Ua.Pcap.Capture
                     m_logger.CaptureSessionStartFailed(ex, Id);
                     throw;
                 }
-
             }
             finally
             {
@@ -280,5 +279,4 @@ namespace Opc.Ua.Pcap.Capture
             Exception exception,
             string sessionId);
     }
-
 }

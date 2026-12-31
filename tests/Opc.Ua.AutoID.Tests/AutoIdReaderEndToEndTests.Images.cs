@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.AutoID.Client;
 using Opc.Ua.AutoID.Server;
+using Opc.Ua.AutoID.Server.Builders;
 using Opc.Ua.Client;
 using Opc.Ua.Client.FileSystem;
 using Opc.Ua.Server.FileSystem;
@@ -315,7 +316,7 @@ namespace Opc.Ua.AutoID.Tests
         {
             await using var fixture = new AutoIdManagerFixture();
             await fixture.StartAsync().ConfigureAwait(false);
-            var builder = fixture.Runtime.Reader(
+            IAutoIdReaderBuilder builder = fixture.Runtime.Reader(
                 fixture.Name("IODataRetry"), new MinimalProvider(AutoIdReaderKind.Ocr));
             Assert.Throws<ArgumentNullException>(() => builder.WithIOData(null!));
             builder.WithIOData((_, _) => throw new InvalidOperationException("Injected IOData setup failure."));
@@ -362,7 +363,7 @@ namespace Opc.Ua.AutoID.Tests
             await using var fixture = new AutoIdManagerFixture();
             await fixture.StartAsync(fileBinder: binder).ConfigureAwait(false);
             var provider = new MinimalProvider(AutoIdReaderKind.Ocr);
-            var builder = fixture.Runtime.Reader(fixture.Name("Camera"), provider)
+            IAutoIdReaderBuilder builder = fixture.Runtime.Reader(fixture.Name("Camera"), provider)
                 .WithImages(
                 [
                     new AutoIdImageSlot(fixture.Name("First"), "image/png", ByteString.Empty),

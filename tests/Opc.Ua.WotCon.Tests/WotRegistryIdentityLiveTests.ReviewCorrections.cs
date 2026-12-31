@@ -28,6 +28,40 @@ namespace Opc.Ua.WotCon.Tests
     public sealed partial class WotRegistryIdentityLiveTests
     {
         /// <summary>
+        /// A projection failure on typed provisioning releases the exact Version, not the logical Resource.
+        /// </summary>
+        [TestCase(WoTDocumentKindEnum.ThingDescription, false)]
+        [TestCase(WoTDocumentKindEnum.ThingModel, true)]
+        public async Task TypedAllocationProjectionFailureReleasesVersionAsync(
+            WoTDocumentKindEnum kind, bool getOrCreate)
+        {
+            WotRegistryGroupClient group = await m_client.CreateDocumentGroupAsync(kind, "urn:catalogue")
+                .ConfigureAwait(false);
+            MethodState method = FindTypedMethod(group, kind, getOrCreate);
+            MethodCallHandler original = method.OnCall!;
+            int calls = 0;
+            method.OnCall = async (context, call) =>
+            {
+                Interlocked.Increment(ref calls);
+                ServiceResult status = await original(context, call).ConfigureAwait(false);
+                call.OutputArguments[2] = Variant.From(17);
+                return status;
+            };
+
+            MethodOutputException? error = await Assert.ThrowsAsync<MethodOutputException>(() =>
+                InvokeTypedAsync(group, getOrCreate, "urn:thing", "v1", requestFileOpen: true))
+                .ConfigureAwait(false);
+
+            ArrayOf<Variant> outputs = error!.Response.Results[0].OutputArguments;
+            Assert.That(outputs[1].TryGetValue(out NodeId version), Is.True);
+            Assert.That(outputs[4].TryGetValue(out uint handle), Is.True);
+            Assert.That(handle, Is.Not.Zero);
+            Assert.That(calls, Is.EqualTo(1));
+            Assert.That(m_manager.FindPredefinedNode<FileState>(version)!.OpenCount!.Value, Is.Zero);
+            Assert.That(error.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
         /// Verifies that session discard before store commit rejects prepared native allocation.
         /// </summary>
         /// <param name="getOrCreate">The get-or-create flag for this test case.</param>
@@ -380,11 +414,11 @@ namespace Opc.Ua.WotCon.Tests
                 m_client.Session.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri),
                 "Versions", StatusCodes.BadNodeIdUnknown, "Typed Versions container is missing.", default)
                 .ConfigureAwait(false);
-            NodeId expectedVersionsType = ExpandedNodeId.ToNodeId(
+            var expectedVersionsType = ExpandedNodeId.ToNodeId(
                 kind == WoTDocumentKindEnum.ThingModel
                     ? ObjectTypeIds.ThingModelVersionsType : ObjectTypeIds.ThingDescriptionVersionsType,
                 m_client.Session.NamespaceUris);
-            NodeId expectedDocumentType = ExpandedNodeId.ToNodeId(
+            var expectedDocumentType = ExpandedNodeId.ToNodeId(
                 kind == WoTDocumentKindEnum.ThingModel
                     ? ObjectTypeIds.ThingModelFileType : ObjectTypeIds.ThingDescriptionFileType,
                 m_client.Session.NamespaceUris);
@@ -607,6 +641,7 @@ namespace Opc.Ua.WotCon.Tests
         {
             public readonly TaskCompletionSource<bool> Completed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             public Ua.Server.ISession? Owner;
             public StatusCode Status;
             public NodeId Version;

@@ -18,6 +18,12 @@ namespace Opc.Ua.Client.ModelChange
     /// streaming subscription on the Server object's
     /// <c>GeneralModelChangeEventType</c> notifier.
     /// </summary>
+    /// <remarks>
+    /// The tracker invalidates lazy type definitions through the owning session supplied as
+    /// the acknowledgement or namespace facet, or through the built-in session node cache.
+    /// When only a custom cache or a stream is supplied and no session can be identified,
+    /// the application is responsible for refreshing any private type definitions.
+    /// </remarks>
     public sealed class ModelChangeTracker : IModelChangeTracker
     {
         private readonly IStreamingSubscription? m_streaming;
@@ -474,14 +480,18 @@ namespace Opc.Ua.Client.ModelChange
             {
                 foreach (ExtensionObject ext in extObjs)
                 {
-                    if (ext.TryGetValue(out ModelChangeStructureDataType? change) &&
-                        change != null)
+                    ModelChangeStructureDataType? change = ReadChange(ext);
+                    if (change == null)
                     {
-                        changes.Add(new ModelChange(
-                            (ModelChangeVerb)change.Verb,
-                            change.Affected,
-                            change.AffectedType));
+                        // A partial list cannot establish which cached nodes are still valid.
+                        changes.Clear();
+                        requiresFullInvalidation = true;
+                        break;
                     }
+                    changes.Add(new ModelChange(
+                        (ModelChangeVerb)change.Verb,
+                        change.Affected,
+                        change.AffectedType));
                 }
             }
             else
@@ -516,6 +526,29 @@ namespace Opc.Ua.Client.ModelChange
                 m_logger.ModelChangeTrackerFailedInvalidateCache(ex);
             }
 
+            // The dedicated tracker can receive the same session through both facets.
+            // Refresh its private definitions once, even if node cache invalidation failed.
+            try
+            {
+                ITypeMetadataInvalidator? owner =
+                    GetMetadataOwner(m_acknowledgements) ??
+                    GetMetadataOwner(m_namespaceTables) ??
+                    GetMetadataOwner((m_nodeCache as NodeCache)?.Session);
+                if (owner != null)
+                {
+                    owner.InvalidateTypeMetadata();
+                }
+                else
+                {
+                    m_logger.ModelChangeTrackerNoMetadataOwner();
+                }
+            }
+            catch (Exception ex)
+            {
+                succeeded = false;
+                m_logger.ModelChangeTrackerFailedInvalidateCache(ex);
+            }
+
             try
             {
                 ModelChanged?.Invoke(this,
@@ -528,6 +561,43 @@ namespace Opc.Ua.Client.ModelChange
                 m_logger.ModelChangeTrackerSubscriberThrew(ex);
             }
             return succeeded;
+        }
+
+        private static ITypeMetadataInvalidator? GetMetadataOwner(object? source)
+        {
+            // Resolve a movable facade on every event, not when the tracker is constructed.
+            return source as ITypeMetadataInvalidator ??
+                (source as IActiveSessionSource)?.Current as ITypeMetadataInvalidator;
+        }
+
+        private ModelChangeStructureDataType? ReadChange(ExtensionObject entry)
+        {
+            if (entry.TryGetValue(out ModelChangeStructureDataType? change))
+            {
+                return change;
+            }
+
+            // This field belongs to the tracker's own select clause. Decode only
+            // the standard control record, without discovery or changing the event.
+            if (entry.CapturePolicy is not ComplexValueOrigin origin ||
+                (entry.TypeId != DataTypeIds.ModelChangeStructureDataType &&
+                    entry.TypeId != ObjectIds.ModelChangeStructureDataType_Encoding_DefaultBinary &&
+                    entry.TypeId != ObjectIds.ModelChangeStructureDataType_Encoding_DefaultXml))
+            {
+                return null;
+            }
+            try
+            {
+                ComplexTypeCoordinator owner = origin.GetOwner();
+                return entry.TryDecodeRetained(owner.Source, out IEncodeable? decoded) && owner.IsCurrent
+                    ? decoded as ModelChangeStructureDataType
+                    : null;
+            }
+            catch (ServiceResultException ex)
+            {
+                m_logger.ModelChangeRecordDecodeFailed(ex.StatusCode);
+                return null;
+            }
         }
 
         /// <summary>
@@ -543,14 +613,17 @@ namespace Opc.Ua.Client.ModelChange
             CancellationToken ct)
         {
             INamespaceTableRefresher? namespaceTables = m_namespaceTables;
-            if (namespaceTables == null ||
-                !RequiresNamespaceTableRefresh(namespaceTables, changes,
-                    requiresFullInvalidation))
+            if (namespaceTables == null)
             {
                 return (false, true);
             }
             try
             {
+                // A redundant session can lose its leader while we inspect NamespaceUris.
+                if (!RequiresNamespaceTableRefresh(namespaceTables, changes, requiresFullInvalidation))
+                {
+                    return (false, true);
+                }
                 await namespaceTables.FetchNamespaceTablesAsync(ct)
                     .ConfigureAwait(false);
                 return (true, true);
@@ -642,5 +715,19 @@ namespace Opc.Ua.Client.ModelChange
         [LoggerMessage(EventId = ClientEventIds.ModelChangeTracker + 4, Level = LogLevel.Warning,
             Message = "ModelChangeTracker received an incomplete event with {FieldCount} fields")]
         public static partial void ModelChangeTrackerInvalidNotification(this ILogger logger, int fieldCount);
+
+        /// <summary>
+        /// Reports fallback to full invalidation when a retained control record cannot be read.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.ModelChangeTrackerContinued + 0, Level = LogLevel.Warning,
+            Message = "Could not decode a model change ({StatusCode}); invalidating the entire node cache.")]
+        public static partial void ModelChangeRecordDecodeFailed(this ILogger logger, StatusCode statusCode);
+
+        /// <summary>
+        /// Reports when a standalone tracker cannot refresh a session's private definitions.
+        /// </summary>
+        [LoggerMessage(EventId = ClientEventIds.ModelChangeTrackerContinued + 1, Level = LogLevel.Debug,
+            Message = "No owning session was available to invalidate lazy type definitions after a model change.")]
+        public static partial void ModelChangeTrackerNoMetadataOwner(this ILogger logger);
     }
 }

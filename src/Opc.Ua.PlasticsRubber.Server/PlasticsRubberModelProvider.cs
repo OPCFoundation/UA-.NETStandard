@@ -30,7 +30,7 @@ namespace Opc.Ua.PlasticsRubber.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            NodeId commonType = ExpandedNodeId.ToNodeId(ObjectTypeIds.StartDeviceType, context.NamespaceUris);
+            var commonType = ExpandedNodeId.ToNodeId(ObjectTypeIds.StartDeviceType, context.NamespaceUris);
             if (!nodes.Any(node => node.NodeId == commonType))
             {
                 nodes.AddOpcUaPlasticsRubber(context);

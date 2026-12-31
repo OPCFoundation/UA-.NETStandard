@@ -1267,7 +1267,7 @@ namespace Opc.Ua.Server.Tests
             try
             {
                 IStoredMonitoredItem stored;
-                using (var source = CreateDurableMonitoredItem(
+                using (MonitoredItem source = CreateDurableMonitoredItem(
                     sourceFactory,
                     telemetry,
                     queueSize: 4))

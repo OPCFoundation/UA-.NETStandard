@@ -335,7 +335,8 @@ namespace Opc.Ua.Server
         {
             lock (m_operationLifetimeLock)
             {
-                if (m_disposed && m_operationContext.Value?.Active != true &&
+                if (m_disposed &&
+                    m_operationContext.Value?.Active != true &&
                     (!m_disposeAsyncCoreActive || !m_disposeAsyncCoreContext.Value))
                 {
                     throw new ObjectDisposedException(GetType().Name);
@@ -1131,7 +1132,8 @@ namespace Opc.Ua.Server
                 monitoredItem,
                 adoption,
                 cancellationToken).ConfigureAwait(false);
-            if (changed && ServiceResult.IsGood(result) &&
+            if (changed &&
+                ServiceResult.IsGood(result) &&
                 monitoredItem.ManagerHandle is { } handle)
             {
                 ServerSystemContext context =
@@ -1283,7 +1285,7 @@ namespace Opc.Ua.Server
                 {
                     MonitoredItemSourceSnapshot source = binding.CaptureSource();
                     if (source.Revision != expectedSourceRevision ||
-                        source.Generation is not null && !source.Generation.Identifies(generation))
+                        (source.Generation is not null && !source.Generation.Identifies(generation)))
                     {
                         return ServiceResult.Good;
                     }
@@ -1318,8 +1320,10 @@ namespace Opc.Ua.Server
                     using (await AcquireMonitoredItemCommitAsync().ConfigureAwait(false))
                     {
                         MonitoredItemSourceSnapshot current = binding.CaptureSource();
-                        if (current.Revision == sourceRevision && current.Generation is null &&
-                            !binding.IsRemoved && !MonitoredItems.ContainsKey(monitoredItem.Id))
+                        if (current.Revision == sourceRevision &&
+                            current.Generation is null &&
+                            !binding.IsRemoved &&
+                            !MonitoredItems.ContainsKey(monitoredItem.Id))
                         {
                             try
                             {
@@ -1398,7 +1402,6 @@ namespace Opc.Ua.Server
                     await OnMonitoredItemDetachedAsync(context, handle, monitoredItem, ct).ConfigureAwait(false);
                 }
             }
-
         }
 
         /// <summary>
@@ -4446,7 +4449,8 @@ namespace Opc.Ua.Server
             NodeState node = removal.Node;
 
             // remove from type table.
-            if (node is BaseTypeState type && removal.RegistrationVersion != 0 &&
+            if (node is BaseTypeState type &&
+                removal.RegistrationVersion != 0 &&
                 !await IsTypeOwnedByAnotherNodeManagerAsync(type.NodeId, cancellationToken).ConfigureAwait(false))
             {
                 MasterNodeManager.RemoveTypeRegistration(
@@ -4941,7 +4945,8 @@ namespace Opc.Ua.Server
 
                 DisposeValueReadAuthorization(node);
                 await OnNodeRemovedAsync(node, cancellationToken).ConfigureAwait(false);
-                if (node is BaseTypeState type && registrationVersion != 0 &&
+                if (node is BaseTypeState type &&
+                    registrationVersion != 0 &&
                     !await IsTypeOwnedByAnotherNodeManagerAsync(type.NodeId, cancellationToken).ConfigureAwait(false))
                 {
                     MasterNodeManager.RemoveTypeRegistration(
@@ -5964,8 +5969,7 @@ namespace Opc.Ua.Server
             // request; created by the first validation.
             IDictionary<NodeId, NodeState>? operationCache = null;
 
-            // The Value reads of variables with an external source, read with one call of
-            // each provider after the other operations.
+            // The Value reads of variables with an external source, batched by provider.
             List<ExternalReadOperation>? externalReads = null;
 
             // a read whose values exceed the response byte budget fails as a whole, so the
@@ -5986,6 +5990,7 @@ namespace Opc.Ua.Server
                 ServiceResult? error;
 
                 NodeState? node = operation.Node;
+                BaseVariableState? variable;
                 if (node == null)
                 {
                     if (operation.Handle is not { } handle)
@@ -6006,6 +6011,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
+                    variable = nodeToRead.AttributeId == Attributes.Value ? source as BaseVariableState : null;
                     // the value of a validated node is read without stamping its timestamps.
                     (error, value) = await ReadNodeAttributeAsync(
                         systemContext, middleware, source, nodeToRead, indexRange, value, cancellationToken)
@@ -6020,8 +6026,8 @@ namespace Opc.Ua.Server
                     DateTimeUtc readTime = DateTimeUtc.Now;
                     DateTimeUtc servedFromCacheAt = DateTimeUtc.MinValue;
 
-                    if (nodeToRead.AttributeId == Attributes.Value &&
-                        node is BaseVariableState { ValueSource: ExternalValueSource external } variable &&
+                    variable = nodeToRead.AttributeId == Attributes.Value ? node as BaseVariableState : null;
+                    if (variable?.ValueSource is ExternalValueSource external &&
                         variable.Middleware.Count == 0)
                     {
                         // checked now, read with the other values of the provider below.
@@ -6082,7 +6088,7 @@ namespace Opc.Ua.Server
                     }
                 }
 
-                operation.SetResult(value, error);
+                responseBytes += SetReadResult(context, operation, variable, value, error, responseBytesLeft);
 #if DEBUG
                 if (nodeToRead.AttributeId == Attributes.Value)
                 {
@@ -6090,19 +6096,16 @@ namespace Opc.Ua.Server
                 }
 #endif
 
-                if (responseBytesLeft >= 0)
+                if (responseBytesLeft >= 0 && responseBytes > responseBytesLeft)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
-                    if (responseBytes > responseBytesLeft)
-                    {
-                        return;
-                    }
+                    return;
                 }
             }
 
             if (externalReads != null)
             {
                 await ReadExternalValuesAsync(
+                    context,
                     systemContext,
                     middleware,
                     operations,
@@ -6242,11 +6245,33 @@ namespace Opc.Ua.Server
             return value;
         }
 
+        private long SetReadResult(
+            OperationContext context,
+            ReadOperation operation,
+            BaseVariableState? variable,
+            in DataValue value,
+            ServiceResult? error,
+            long limit)
+        {
+            if (context.FitsOptionalResults && variable?.OmitValueOnResponseOverflow == true &&
+                ServiceResult.IsGoodOrUncertain(error) && StatusCode.IsNotBad(value.StatusCode) &&
+                !value.WrappedValue.IsNull)
+            {
+                DataValue translated = NodeManagerServiceDispatcher.TranslateValue(Server, context, value);
+                operation.SetOptionalResult(translated, error, Server.MessageContext, limit);
+                // Even a reduced result retains its DataValue encoding mask.
+                return 1;
+            }
+            operation.SetResult(value, error);
+            return limit >= 0 ? ResponseSizeEstimator.EstimateValue(value, context.ResponseEncoding) : 0;
+        }
+
         /// <summary>
-        /// Reads the values of the variables with an external source with one call of each
-        /// provider, and completes their operations in request order.
+        /// Batches external reads by provider and completes them in request order. Optional
+        /// results waiting for an earlier provider share a bounded read-ahead allowance.
         /// </summary>
         private async ValueTask ReadExternalValuesAsync(
+            OperationContext context,
             ServerSystemContext systemContext,
             AttributeMiddleware[]? middleware,
             ReadOnlyMemory<ReadOperation> operations,
@@ -6256,24 +6281,42 @@ namespace Opc.Ua.Server
         {
             var callbackContext = new NodeCallbackContext(systemContext, cancellationToken);
             var results = new ValueReadResult[externalReads.Count];
-            var done = new bool[externalReads.Count];
-            for (int ii = 0; ii < externalReads.Count; ii++)
+            // Zero is unread, -1 needs no reservation, positive entries reserve the
+            // maximum size of an optional result waiting behind another provider.
+            var reservations = new long[externalReads.Count];
+            long responseBytes = 0;
+            int next = 0;
+            while (next < externalReads.Count)
             {
-                if (done[ii])
-                {
-                    continue;
-                }
-
                 // the reads of one value I/O, in request order.
-                IValueIo provider = externalReads[ii].Source.Io;
+                IValueIo provider = externalReads[next].Source.Io;
                 var indexes = new List<int>();
-                for (int jj = ii; jj < externalReads.Count; jj++)
+                bool gap = false;
+                for (int jj = next; jj < externalReads.Count; jj++)
                 {
-                    if (!done[jj] && ReferenceEquals(externalReads[jj].Source.Io, provider))
+                    if (reservations[jj] != 0)
                     {
-                        indexes.Add(jj);
-                        done[jj] = true;
+                        continue;
                     }
+                    ExternalReadOperation read = externalReads[jj];
+                    if (!ReferenceEquals(read.Source.Io, provider))
+                    {
+                        gap = true;
+                        continue;
+                    }
+                    long reservation = -1;
+                    if (gap && responseBytesLeft >= 0 &&
+                        read.Access.Node is BaseVariableState { OmitValueOnResponseOverflow: true } variable)
+                    {
+                        reservation = ReadAheadSize(variable);
+                        if (!operations.Span[read.Index].TryReserveReadAhead(
+                            reservation, responseBytesLeft - responseBytes))
+                        {
+                            break;
+                        }
+                    }
+                    indexes.Add(jj);
+                    reservations[jj] = reservation;
                 }
 
                 var batch = new ValueIoRead[indexes.Count];
@@ -6291,7 +6334,7 @@ namespace Opc.Ua.Server
                 catch (Exception e) when (e is not OperationCanceledException ||
                     !cancellationToken.IsCancellationRequested)
                 {
-                    ServiceResult error = ServiceResult.Create(
+                    var error = ServiceResult.Create(
                         e, StatusCodes.BadUnexpectedError, "Failed to read the external values.");
                     for (int jj = 0; jj < batch.Length; jj++)
                     {
@@ -6302,31 +6345,57 @@ namespace Opc.Ua.Server
                 for (int jj = 0; jj < batch.Length; jj++)
                 {
                     results[indexes[jj]] = batch[jj].Result;
+                    batch[jj] = default;
                 }
-            }
 
-            long responseBytes = 0;
-            for (int ii = 0; ii < externalReads.Count; ii++)
-            {
-                ExternalReadOperation read = externalReads[ii];
-                var variable = (BaseVariableState)read.Access.Node;
-                (ServiceResult error, DataValue value) = variable.CompleteValueRead(
-                    systemContext, read.Request, results[ii], new DataValue());
-                AttributeMiddlewarePipeline.OnRead(middleware, read.Access, ref value, ref error);
-                value = StampReadTimestamps(Attributes.Value, value, error, read.ReadTime);
-
-                ReadOperation operation = operations.Span[read.Index];
-                operation.SetResult(value, error);
-
-                if (responseBytesLeft >= 0)
+                while (next < externalReads.Count && reservations[next] != 0)
                 {
-                    responseBytes += ResponseSizeEstimator.EstimateValue(value);
-                    if (responseBytes > responseBytesLeft)
+                    ExternalReadOperation read = externalReads[next];
+                    ReadOperation operation = operations.Span[read.Index];
+                    if (reservations[next] > 0)
+                    {
+                        operation.ReleaseReadAhead(reservations[next]);
+                    }
+                    var variable = (BaseVariableState)read.Access.Node;
+                    (ServiceResult error, DataValue value) = variable.CompleteValueRead(
+                        systemContext, read.Request, results[next], new DataValue());
+                    results[next++] = default;
+                    AttributeMiddlewarePipeline.OnRead(middleware, read.Access, ref value, ref error);
+                    value = StampReadTimestamps(Attributes.Value, value, error, read.ReadTime);
+                    responseBytes += SetReadResult(
+                        context, operation, variable, value, error, responseBytesLeft);
+                    if (responseBytesLeft >= 0 && responseBytes > responseBytesLeft)
                     {
                         return;
                     }
                 }
             }
+        }
+
+        private long ReadAheadSize(BaseVariableState variable)
+        {
+            // Cached lengths are not bounds on the next sample. Fixed-width scalars
+            // occupy at most a Guid plus the Variant tag. For variable-length data
+            // reserve the encoding quota, or defer if there is no finite bound.
+            if (variable.ValueRank == ValueRanks.Scalar)
+            {
+                BuiltInType type = TypeInfo.GetBuiltInType(variable.DataType);
+                if (TypeInfo.IsValueType(type) || type == BuiltInType.Enumeration)
+                {
+                    return 1 + 16;
+                }
+                int maximum = type switch
+                {
+                    BuiltInType.String => Server.MessageContext.MaxStringLength,
+                    BuiltInType.ByteString => Server.MessageContext.MaxByteStringLength,
+                    _ => 0
+                };
+                if (maximum > 0)
+                {
+                    return 1L + sizeof(int) + maximum;
+                }
+            }
+            return long.MaxValue;
         }
 
         /// <summary>
@@ -6999,7 +7068,7 @@ namespace Opc.Ua.Server
                 }
                 catch (Exception e)
                 {
-                    ServiceResult error = ServiceResult.Create(
+                    var error = ServiceResult.Create(
                         e, StatusCodes.BadUnexpectedError, "Failed to write the external values.");
                     for (int jj = 0; jj < batch.Length; jj++)
                     {
@@ -7795,7 +7864,8 @@ namespace Opc.Ua.Server
         {
             OperationContext? operation = context.OperationContext;
             return SessionContinuationPoints.Resolve(operation?.Session?.ContinuationPoints)?
-                .GetRestoredHistoryProvider(node.NodeId, operation!.Execution.HistoryFlow) ?? ResolveHistorianProvider(node);
+                .GetRestoredHistoryProvider(node.NodeId, operation!.Execution.HistoryFlow) ??
+                ResolveHistorianProvider(node);
         }
 
         /// <summary>
@@ -9240,12 +9310,20 @@ namespace Opc.Ua.Server
 
                 // call the method.
                 var result = new CallMethodResult();
-                operation.SetResult(result, await CallAsync(
+                ServiceResult error = await CallAsync(
                     systemContext,
                     operation.Request,
                     method,
                     result,
-                    cancellationToken).ConfigureAwait(false));
+                    cancellationToken).ConfigureAwait(false);
+                if (method.OnResponseBudgetFallback is { } fallback &&
+                    ServiceResult.IsGoodOrUncertain(error) && !result.OutputArguments.IsEmpty &&
+                    context.FitsOptionalResults)
+                {
+                    MethodCallResultBuilder.RetainOutputs(
+                        context, operation, result, fallback, Server.MessageContext, m_logger);
+                }
+                operation.SetResult(result, error);
             }
         }
 
@@ -9278,7 +9356,8 @@ namespace Opc.Ua.Server
             ).ConfigureAwait(false);
 
             return MethodCallResultBuilder.Apply(
-                callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger);
+                callResult, argumentErrors, outputArguments, result, systemContext?.OperationContext, m_logger,
+                method.OnResponseBudgetFallback != null);
         }
 
         /// <summary>
@@ -9790,8 +9869,8 @@ namespace Opc.Ua.Server
                     (!IsCurrentRootNotifier(source) ||
                         (change.Owner is { Active: false }) ||
                         (change.Owner is null &&
-                        m_allEventsSubscriptions.TryGetValue(monitoredItem, out AllEventsSubscription? current) &&
-                        current.ActiveOwnerCount == 0)))
+                            m_allEventsSubscriptions.TryGetValue(monitoredItem, out AllEventsSubscription? current) &&
+                            current.ActiveOwnerCount == 0)))
                 {
                     return ServiceResult.Good;
                 }
@@ -10744,7 +10823,7 @@ namespace Opc.Ua.Server
             if (decision.Kind == MonitoredItemCreateDecisionKind.Custom)
             {
                 bool admitted = NodeManagerEventSources.TryBeginCustomSourceCreation(Server, this, out var admission);
-                using var creationAdmission = admission;
+                using NodeManagerEventSources.SourceEmissionAdmission? creationAdmission = admission;
                 if (!admitted || m_monitoredItemManager is not ICustomMonitoredItemManager customManager)
                 {
                     prepared.Error = StatusCodes.BadNotSupported;
@@ -11376,7 +11455,7 @@ namespace Opc.Ua.Server
         {
             // an error has no SourceTimestamp: with one, an aggregate monitored item would take
             // it for a raw value with a Bad StatusCode and pass it to its calculator.
-            DataValue value = DataValue.FromStatusCode(error.StatusCode, serverTimestamp);
+            var value = DataValue.FromStatusCode(error.StatusCode, serverTimestamp);
             QueueInitialValue(
                 monitoredItem,
                 value,
@@ -12531,7 +12610,8 @@ namespace Opc.Ua.Server
             {
                 NodeId key = handle.NodeId;
                 if (!uniqueNodesServiceAttributesCache.TryGetValue(key, out values) ||
-                    values.Length != 3 || RequiresDynamicPermissionReads(target))
+                    values.Length != 3 ||
+                    RequiresDynamicPermissionReads(target))
                 {
                     values = ReadAndCacheValidationAttributes(
                         uniqueNodesServiceAttributesCache,
@@ -12631,7 +12711,8 @@ namespace Opc.Ua.Server
                 {
                     if (reference.TryGetTarget(out NodeState? node) &&
                         s_securityAdminCallPermissions.TryGetValue(node, out SecurityAdminCallPermissionGrant? grant) &&
-                        grant.Owner.TryGetTarget(out AsyncCustomNodeManager? owner) && ReferenceEquals(owner, this))
+                        grant.Owner.TryGetTarget(out AsyncCustomNodeManager? owner) &&
+                        ReferenceEquals(owner, this))
                     {
                         grant.Retire(node);
                     }
@@ -12730,7 +12811,8 @@ namespace Opc.Ua.Server
             {
                 (ServiceResult result, DataValue readValue) = await node.ReadAttributeAsync(
                     context, attributeId, indexRange, dataEncoding, value, cancellationToken).ConfigureAwait(false);
-                if (ServiceResult.IsGood(result) && snapshot.UsedDefaults &&
+                if (ServiceResult.IsGood(result) &&
+                    snapshot.UsedDefaults &&
                     defaults.Generation != NamespaceDefaultPermissionReader.Generation)
                 {
                     NamespaceDefaultPermissions current = await NamespaceDefaultPermissionReader.ReadAsync(
@@ -12946,7 +13028,8 @@ namespace Opc.Ua.Server
                     _ => false
                 };
                 if ((attributeId is Attributes.RolePermissions or Attributes.UserRolePermissions or
-                    Attributes.AccessRestrictions) && !ServiceResult.IsGood(result) &&
+                    Attributes.AccessRestrictions) &&
+                    !ServiceResult.IsGood(result) &&
                     (result.StatusCode != StatusCodes.BadAttributeIdInvalid || !absentAttribute))
                 {
                     throw new ServiceResultException(result);
@@ -13054,9 +13137,11 @@ namespace Opc.Ua.Server
             public bool IsCurrent(NodeState node)
             {
                 return Volatile.Read(ref m_active) != 0 &&
-                    Owner.TryGetTarget(out AsyncCustomNodeManager? owner) && !owner.m_disposed &&
+                    Owner.TryGetTarget(out AsyncCustomNodeManager? owner) &&
+                    !owner.m_disposed &&
                     s_securityAdminCallPermissions.TryGetValue(node, out SecurityAdminCallPermissionGrant? current) &&
-                    ReferenceEquals(current, this) && node.OnReadRolePermissions == ReadRolePermissions;
+                    ReferenceEquals(current, this) &&
+                    node.OnReadRolePermissions == ReadRolePermissions;
             }
 
             /// <summary>
@@ -13092,9 +13177,11 @@ namespace Opc.Ua.Server
                     return result;
                 }
                 if (Volatile.Read(ref m_active) == 0 ||
-                    !Owner.TryGetTarget(out AsyncCustomNodeManager? owner) || owner.m_disposed ||
+                    !Owner.TryGetTarget(out AsyncCustomNodeManager? owner) ||
+                    owner.m_disposed ||
                     !s_securityAdminCallPermissions.TryGetValue(node, out SecurityAdminCallPermissionGrant? current) ||
-                    !ReferenceEquals(current, this) || node.OnReadRolePermissions != ReadRolePermissions)
+                    !ReferenceEquals(current, this) ||
+                    node.OnReadRolePermissions != ReadRolePermissions)
                 {
                     return StatusCodes.BadInvalidState;
                 }
@@ -13124,9 +13211,11 @@ namespace Opc.Ua.Server
                         ? ArrayOf<RolePermissionType>.Empty : defaults.DefaultRolePermissions;
                 }
                 value = AddSecurityAdminCallPermissions(value);
-                if (Volatile.Read(ref m_active) == 0 || owner.m_disposed ||
+                if (Volatile.Read(ref m_active) == 0 ||
+                    owner.m_disposed ||
                     !s_securityAdminCallPermissions.TryGetValue(node, out current) ||
-                    !ReferenceEquals(current, this) || node.OnReadRolePermissions != ReadRolePermissions)
+                    !ReferenceEquals(current, this) ||
+                    node.OnReadRolePermissions != ReadRolePermissions)
                 {
                     value = default;
                     return StatusCodes.BadInvalidState;
@@ -13355,7 +13444,8 @@ namespace Opc.Ua.Server
             if (uniqueNodesServiceAttributesCache != null)
             {
                 if (!uniqueNodesServiceAttributesCache.TryGetValue(key, out values) ||
-                    values.Length != 3 || RequiresDynamicPermissionReads(target))
+                    values.Length != 3 ||
+                    RequiresDynamicPermissionReads(target))
                 {
                     values = ReadAndCacheValidationAttributes(
                         uniqueNodesServiceAttributesCache,

@@ -54,7 +54,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var identities = new Mock<IOnboardingIdentitySelector>(MockBehavior.Strict);
             Mock<ITransportChannel> channel = Channel();
             string[] sourceTickets = ["signed-ticket"];
-            ByteString peer = ByteString.From(m_peer.RawData.AsSpan());
+            var peer = ByteString.From(m_peer.RawData.AsSpan());
             OnboardingIdentitySelection accepted = Selection(m_peer);
             identities.Setup(selector => selector.SelectAsync(
                     It.Is<ArrayOf<ByteString>>(values =>
@@ -69,7 +69,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         Assert.That(tickets[0], Is.EqualTo("signed-ticket"));
                     })
                 .ReturnsAsync(accepted);
-            var validator = Validator(identities);
+            OnboardingPushIdentityValidator validator = Validator(identities);
 
             OnboardingIdentitySelection result = await validator.ValidatePeerAsync(channel.Object, sourceTickets)
                 .ConfigureAwait(false);
@@ -375,8 +375,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             leafBytes.CopyTo(chain, 0);
             issuerBytes.CopyTo(chain, leafBytes.Length);
             channel.SetupGet(value => value.ServerChannelCertificate).Returns(chain);
-            ByteString leaf = ByteString.From(leafBytes.AsSpan());
-            ByteString issuer = ByteString.From(issuerBytes.AsSpan());
+            var leaf = ByteString.From(leafBytes.AsSpan());
+            var issuer = ByteString.From(issuerBytes.AsSpan());
             identities.Setup(selector => selector.SelectAsync(
                     It.Is<ArrayOf<ByteString>>(values => values.Count == 1 && values[0] == leaf),
                     It.Is<ArrayOf<ByteString>>(values => values.Count == 1 && values[0] == issuer),

@@ -110,6 +110,89 @@ namespace Opc.Ua.Client.Tests.FileSystem
             }
         }
 
+        /// <summary>
+        /// A second delivery failure during disposal adds cleanup information to the original write exception.
+        /// </summary>
+        [Test]
+        public async Task CloseDeliveryFailureDoesNotReplaceCompletedWriteFailureAsync()
+        {
+            var write = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadNodeIdUnknown));
+            var close = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadDecodingError));
+            m_session.OnWrite((_, _) => throw write);
+            m_session.OnClose(_ => throw close);
+            ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(async () =>
+            {
+                UaFileStream stream = NewStream(UaFileMode.Write, length: 0);
+                await using (stream.ConfigureAwait(false))
+                {
+                    await stream.WriteAsync([1], 0, 1, CancellationToken.None).ConfigureAwait(false);
+                }
+            }).ConfigureAwait(false);
+            Assert.That(thrown, Is.SameAs(write));
+            Assert.That(write.CleanupResult!.StatusCode, Is.EqualTo(close.StatusCode));
+        }
+
+        /// <summary>
+        /// Invalid diagnostics do not undo the confirmed byte count, and a later close error remains secondary.
+        /// </summary>
+        [Test]
+        public async Task ConfirmedWriteAdvancesCursorDespiteInvalidDiagnosticsAsync()
+        {
+            var failure = new MethodOutputException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                new ServiceResultException(StatusCodes.BadUnexpectedError));
+            m_session.OnWrite((_, _) => throw failure);
+            m_session.OnClose(_ => throw new ServiceResultException(StatusCodes.BadNotFound));
+            UaFileStream stream = NewStream(UaFileMode.Write, length: 0);
+            await using (stream.ConfigureAwait(false))
+            {
+                MethodOutputException? thrown = await Assert.ThrowsAsync<MethodOutputException>(
+                    () => stream.WriteAsync([1, 2, 3], 0, 3, CancellationToken.None)).ConfigureAwait(false);
+                Assert.That(thrown, Is.SameAs(failure));
+                Assert.That(stream.Position, Is.EqualTo(3));
+                Assert.That(stream.Length, Is.EqualTo(3));
+            }
+            Assert.That(failure.CleanupResult!.StatusCode, Is.EqualTo(StatusCodes.BadNotFound));
+        }
+
+        /// <summary>
+        /// A subsequent write resumes after the confirmed chunk even if its response header could not be decoded.
+        /// </summary>
+        [Test]
+        public async Task ConfirmedWriteAdvancesCursorDespiteHeaderFailureAsync()
+        {
+            var failure = new ComplexTypeDeliveryException(
+                new CallResponse { Results = [new CallMethodResult { StatusCode = StatusCodes.Good }] },
+                ["ResponseHeader.AdditionalHeader"], new ServiceResultException(StatusCodes.BadNodeIdUnknown));
+            byte[] stored = new byte[6];
+            int cursor = 0;
+            m_session.OnSetPosition((_, value) => cursor = checked((int)value));
+            m_session.OnWrite((_, bytes) =>
+            {
+                bytes.CopyTo(stored, cursor);
+                cursor += bytes.Length;
+                if (cursor == 4)
+                {
+                    throw failure;
+                }
+            });
+            UaFileStream stream = NewStream(UaFileMode.Write, length: 0);
+            await using (stream.ConfigureAwait(false))
+            {
+                ComplexTypeDeliveryException? thrown = await Assert.ThrowsAsync<ComplexTypeDeliveryException>(
+                    () => stream.WriteAsync([1, 2, 3, 4, 5], 0, 5, CancellationToken.None)).ConfigureAwait(false);
+                Assert.That(thrown, Is.SameAs(failure));
+                Assert.That(stream.Position, Is.EqualTo(4));
+                Assert.That(stream.Length, Is.EqualTo(4));
+                await stream.WriteAsync([5, 6], 0, 2, CancellationToken.None).ConfigureAwait(false);
+                Assert.That(stored, Is.EqualTo(new byte[] { 1, 2, 3, 4, 5, 6 }));
+            }
+        }
+
         [TestCase(1)]
         [TestCase(2)]
         public async Task WriteRetryRestoresServerPositionAfterLostReplyAsync(int failedChunk)
@@ -365,6 +448,68 @@ namespace Opc.Ua.Client.Tests.FileSystem
                 async () => await stream
                     .ReadAsync(buffer, 0, 1, CancellationToken.None)
                     .ConfigureAwait(false));
+        }
+
+        [Test]
+        public async Task ReadsQueuedBehindDisposeThrowObjectDisposedAsync()
+        {
+            using var release = new ManualResetEventSlim();
+            UaFileStream stream = NewStream(UaFileMode.Read);
+            Task<int> held = await StartHeldReadAsync(stream, release).ConfigureAwait(false);
+
+            Task dispose = stream.DisposeAsync().AsTask();
+            Task<int> first = stream.ReadAsync(new byte[1], 0, 1, CancellationToken.None);
+            Task<int> second = stream.ReadAsync(new byte[1], 0, 1, CancellationToken.None);
+            release.Set();
+
+            Assert.That(await held.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.EqualTo(1));
+            await dispose.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            ObjectDisposedException? firstError = await Assert.ThrowsAsync<ObjectDisposedException>(
+                async () => await first.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false));
+            Assert.That(firstError!.ObjectName, Is.EqualTo(nameof(UaFileStream)));
+            ObjectDisposedException? secondError = await Assert.ThrowsAsync<ObjectDisposedException>(
+                async () => await second.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false));
+            Assert.That(secondError!.ObjectName, Is.EqualTo(nameof(UaFileStream)));
+        }
+
+        [Test]
+        public async Task DisposeAsyncQueuedBehindDisposeAsyncDoesNotThrowAsync()
+        {
+            int closeCount = 0;
+            m_session.OnClose(_ => closeCount++);
+            using var release = new ManualResetEventSlim();
+            UaFileStream stream = NewStream(UaFileMode.Read);
+            Task<int> held = await StartHeldReadAsync(stream, release).ConfigureAwait(false);
+
+            Task first = stream.DisposeAsync().AsTask();
+            Task second = stream.DisposeAsync().AsTask();
+            release.Set();
+
+            Assert.That(await held.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false), Is.EqualTo(1));
+            await first.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            await second.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            Assert.That(closeCount, Is.EqualTo(1));
+        }
+
+        /// <summary>
+        /// Starts a read whose server call holds the stream's lock until
+        /// <paramref name="release"/> is set.
+        /// </summary>
+        private async Task<Task<int>> StartHeldReadAsync(UaFileStream stream, ManualResetEventSlim release)
+        {
+            var started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            m_session.OnRead((_, _) =>
+            {
+                started.TrySetResult(true);
+                if (!release.Wait(TimeSpan.FromSeconds(5)))
+                {
+                    throw new TimeoutException("The held read was not released.");
+                }
+                return [1];
+            });
+            Task<int> read = Task.Run(() => stream.ReadAsync(new byte[1], 0, 1, CancellationToken.None));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            return read;
         }
 
         [Test]

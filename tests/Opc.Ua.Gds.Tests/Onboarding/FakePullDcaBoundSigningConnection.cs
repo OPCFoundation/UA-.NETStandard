@@ -31,13 +31,15 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// Gets or sets the callback for finishing a signing request.
         /// </summary>
         public Func<NodeId, NodeId, CancellationToken, ValueTask<(ByteString Certificate, ArrayOf<ByteString> Issuers)>>
-            Finish { get; set; } = (_, _, _) => throw new NotSupportedException();
+            Finish
+        { get; set; } = (_, _, _) => throw new NotSupportedException();
 
         /// <summary>
         /// Gets or sets the callback for reading assigned certificates.
         /// </summary>
         public Func<NodeId, NodeId, CancellationToken,
-            ValueTask<(ArrayOf<NodeId> Types, ArrayOf<ByteString> Certificates)>> GetCertificates { get; set; } =
+            ValueTask<(ArrayOf<NodeId> Types, ArrayOf<ByteString> Certificates)>> GetCertificates
+        { get; set; } =
             (_, _, _) => throw new NotSupportedException();
 
         /// <summary>
@@ -50,7 +52,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// Gets or sets the callback for checking managers on the installed channel.
         /// </summary>
         public Func<PullDcaSigningBinding?, ByteString, CancellationToken, ValueTask<ArrayOf<ManagerDescription>>>
-            GetManagersOnInstalledChannel { get; set; } =
+            GetManagersOnInstalledChannel
+        { get; set; } =
                 (_, _, _) => throw new NotSupportedException();
 
         /// <summary>

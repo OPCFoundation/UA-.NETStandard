@@ -237,8 +237,10 @@ namespace Opc.Ua.Core.Tests.Security.Identity
         }
 
         private static readonly UserTokenType[] s_anonymousTokenTypes = [UserTokenType.Anonymous];
+
         private static readonly UserTokenType[] s_userNameAndCertificateTokenTypes =
             [UserTokenType.UserName, UserTokenType.Certificate];
+
         private static readonly string[] s_jwtProfileUris = [Profiles.JwtUserToken];
         private static readonly string[] s_stubProfileUris = ["urn:profile:a", "urn:profile:b"];
 

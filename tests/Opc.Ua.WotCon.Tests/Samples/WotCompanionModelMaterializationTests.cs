@@ -55,18 +55,18 @@ namespace Opc.Ua.WotCon.Tests.Samples
             for (int modelIndex = 0; modelIndex < WotAggregationDocumentGenerator.CompanionModels.Count; modelIndex++)
             {
                 ModelSource model = WotAggregationDocumentGenerator.CompanionModels[modelIndex];
-                ByteString standalone = ByteString.From(WotAggregationDocumentGenerator.GenerateThingModel(
+                var standalone = ByteString.From(WotAggregationDocumentGenerator.GenerateThingModel(
                     Path.Combine(WotAggregationDocumentGenerator.RepositoryRoot, model.SourcePath), model.Title));
                 await WotAggregationDocumentGenerator.WriteBytesAsync(
                     Path.Combine(DocumentsDirectory, model.StandaloneFile), standalone).ConfigureAwait(false);
             }
-            ByteString legacyPump = ByteString.From(WotAggregationDocumentGenerator.GeneratePumpThingDescription(
+            var legacyPump = ByteString.From(WotAggregationDocumentGenerator.GeneratePumpThingDescription(
                 Path.Combine(DocumentsDirectory, "SamplePump.NodeSet2.xml")));
             await WotAggregationDocumentGenerator.WriteBytesAsync(
                 Path.Combine(DocumentsDirectory, "SamplePump.td.json"), legacyPump).ConfigureAwait(false);
 
             var generatedDocuments = generated.ToList();
-            foreach (var group in generatedDocuments.GroupBy(document =>
+            foreach (IGrouping<string, SampleDocument> group in generatedDocuments.GroupBy(document =>
                 document.Path.Contains('/', StringComparison.Ordinal)
                     ? document.Path[..document.Path.IndexOf('/', StringComparison.Ordinal)]
                     : "asset-projections"))

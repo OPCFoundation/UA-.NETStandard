@@ -135,7 +135,7 @@ static async Task RunHttpServerAsync(
 
     // Every HTTP request must carry the host's bearer token; the token maps to a stable
     // caller identity so session tools work and caller grants can name HTTP clients.
-    McpHttpSecurityOptions httpSecurity = McpHttpSecurityOptions.Read(builder.Configuration);
+    var httpSecurity = McpHttpSecurityOptions.Read(builder.Configuration);
     builder.Services.AddMcpHttpSecurity(httpSecurity);
 
     IMcpServerBuilder mcpServerBuilder = builder.Services

@@ -67,7 +67,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task DurableStartupRequiresRecoveryProcessor()
         {
-            using var workStore = new Mock<IDeviceRegistrarPushWorkStore>().Object;
+            using IDeviceRegistrarPushWorkStore workStore = new Mock<IDeviceRegistrarPushWorkStore>().Object;
             using var scheduler = new DeviceRegistrarPushScheduler(
                 new Processor(), NUnitTelemetryContext.Create(), capacity: 32, workStore: workStore);
 
@@ -119,8 +119,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using var files = new VirtualFileSystem();
             const string path = "push-publication-failure.bin";
-            var telemetry = NUnitTelemetryContext.Create();
-            Guid previousId = Guid.NewGuid();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var previousId = Guid.NewGuid();
             using (var original = new FileSystemDeviceRegistrarPushWorkStore(path, telemetry, files))
             {
                 await original.EnqueueAsync(previousId, Application("previous"), 2).ConfigureAwait(false);
@@ -155,8 +155,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using var files = new VirtualFileSystem();
             const string path = "push-publication-cleanup-failure.bin";
-            var telemetry = NUnitTelemetryContext.Create();
-            Guid previousId = Guid.NewGuid();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var previousId = Guid.NewGuid();
             using (var original = new FileSystemDeviceRegistrarPushWorkStore(path, telemetry, files))
             {
                 await original.EnqueueAsync(previousId, Application("previous"), 2).ConfigureAwait(false);
@@ -208,8 +208,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Mock<IFileSystem> fileSystem = ForwardPushWorkFileSystem(files);
             fileSystem.Setup(value => value.Replace(It.IsAny<string>(), path))
                 .Callback((string source, string destination) => files.Replace(source, destination));
-            var barrierEntered = Signal();
-            var barrierRelease = Signal();
+            TaskCompletionSource<bool> barrierEntered = Signal();
+            TaskCompletionSource<bool> barrierRelease = Signal();
             var firstProcessor = new ScriptedRecoveryProcessor(
                 blockedProcessingUri: "urn:worker-barrier",
                 processingEntered: barrierEntered,
@@ -411,8 +411,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             telemetry.SetupGet(value => value.LoggerFactory).Returns(logs);
             const string path = "push-disposed-after-publication.bin";
             Mock<IFileSystem> fileSystem = ForwardPushWorkFileSystem(files);
-            var barrierEntered = Signal();
-            var barrierRelease = Signal();
+            TaskCompletionSource<bool> barrierEntered = Signal();
+            TaskCompletionSource<bool> barrierRelease = Signal();
             var firstProcessor = new ScriptedRecoveryProcessor(
                 blockedProcessingUri: "urn:disposal-barrier",
                 processingEntered: barrierEntered,
@@ -523,7 +523,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using var files = new VirtualFileSystem();
             const string path = "push-stop-during-publication.bin";
-            var telemetry = NUnitTelemetryContext.Create();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             Mock<IFileSystem> fileSystem = ForwardPushWorkFileSystem(files);
             using var store = new FileSystemDeviceRegistrarPushWorkStore(path, telemetry, fileSystem.Object);
             using var scheduler = new DeviceRegistrarPushScheduler(
@@ -585,8 +585,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         cancellation.Cancel();
                     }
                 });
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             var processor = new ScriptedRecoveryProcessor(
                 blockedProcessingUri: "urn:canceled-after-publication",
                 processingEntered: entered,
@@ -626,8 +626,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using var files = new VirtualFileSystem();
             using var cancellation = new CancellationTokenSource();
             const string path = "push-canceled-before-publication.bin";
-            var telemetry = NUnitTelemetryContext.Create();
-            Guid previousId = Guid.NewGuid();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var previousId = Guid.NewGuid();
             using (var original = new FileSystemDeviceRegistrarPushWorkStore(path, telemetry, files))
             {
                 await original.EnqueueAsync(previousId, Application("previous"), 2).ConfigureAwait(false);
@@ -638,7 +638,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .Returns((string staging) =>
                     new CancelAfterFlushStream(files.OpenWrite(staging), cancellation));
             using var store = new FileSystemDeviceRegistrarPushWorkStore(path, telemetry, fileSystem.Object);
-            Guid canceledId = Guid.NewGuid();
+            var canceledId = Guid.NewGuid();
 
             OperationCanceledException? actual = await Assert.ThrowsAsync<OperationCanceledException>(async () =>
                 await store.EnqueueAsync(canceledId, Application("canceled"), 2, cancellation.Token)
@@ -672,16 +672,16 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         {
             using var files = new VirtualFileSystem();
             using var cancellation = new CancellationTokenSource();
-            var telemetry = NUnitTelemetryContext.Create();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             const string path = "push-canceled-recovery-load.bin";
-            Guid acceptedId = Guid.NewGuid();
+            var acceptedId = Guid.NewGuid();
             using (var seed = new FileSystemDeviceRegistrarPushWorkStore(path, telemetry, files))
             {
                 await seed.EnqueueAsync(acceptedId, Application("accepted-before-start"), 1).ConfigureAwait(false);
             }
             byte[] previous = files.Get(path).ToArray();
-            var reading = Signal();
-            var releaseRead = Signal();
+            TaskCompletionSource<bool> reading = Signal();
+            TaskCompletionSource<bool> releaseRead = Signal();
             using var originalStore = new FileSystemDeviceRegistrarPushWorkStore(path, telemetry, files);
             var delayedStore = new Mock<IDeviceRegistrarPushWorkStore>(MockBehavior.Strict);
             delayedStore.Setup(value => value.ReadAsync(It.IsAny<CancellationToken>()))
@@ -722,8 +722,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(retained[0].State, Is.EqualTo(DeviceRegistrarPushWorkState.Pending));
             }
 
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             var recoveredProcessor = new ScriptedRecoveryProcessor(
                 blockedProcessingUri: "urn:accepted-before-start",
                 processingEntered: entered,
@@ -776,10 +776,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task RestartCountsPreviouslyProcessingWorkAgainstPendingCapacity()
         {
             using var fileSystem = new VirtualFileSystem();
-            var telemetry = NUnitTelemetryContext.Create();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             const string path = "push-restart-capacity.bin";
-            Guid pendingId = Guid.Parse("00000000-0000-0000-0000-000000000001");
-            Guid interruptedId = Guid.Parse("00000000-0000-0000-0000-000000000002");
+            var pendingId = Guid.Parse("00000000-0000-0000-0000-000000000001");
+            var interruptedId = Guid.Parse("00000000-0000-0000-0000-000000000002");
             using (var original = new FileSystemDeviceRegistrarPushWorkStore(path, telemetry, fileSystem))
             {
                 await original.EnqueueAsync(interruptedId, Application("interrupted"), 1).ConfigureAwait(false);
@@ -787,8 +787,8 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 await original.EnqueueAsync(pendingId, Application("pending"), 1).ConfigureAwait(false);
             }
 
-            var entered = Signal();
-            var release = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
             var processor = new ScriptedRecoveryProcessor(
                 blockedProcessingUri: "urn:pending", processingEntered: entered, processingRelease: release);
             using var store = new FileSystemDeviceRegistrarPushWorkStore(path, telemetry, fileSystem);
@@ -860,9 +860,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task QueueBoundsPendingWorkAndProcessesDetachedDescriptionsSerially()
         {
-            var entered = Signal();
-            var release = Signal();
-            var completed = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
+            TaskCompletionSource<bool> completed = Signal();
             var received = new ConcurrentQueue<ApplicationDescription>();
             int running = 0;
             var processor = new Processor
@@ -930,7 +930,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using var logs = new WorkerLogs();
             var telemetry = new Mock<ITelemetryContext>(MockBehavior.Strict);
             telemetry.SetupGet(value => value.LoggerFactory).Returns(logs);
-            var completed = Signal();
+            TaskCompletionSource<bool> completed = Signal();
             var calls = new ConcurrentQueue<string?>();
             Exception failure = scenario == "cancellation"
                 ? new OperationCanceledException()
@@ -976,7 +976,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using var logs = new WorkerLogs();
             var telemetry = new Mock<ITelemetryContext>(MockBehavior.Strict);
             telemetry.SetupGet(value => value.LoggerFactory).Returns(logs);
-            var entered = Signal();
+            TaskCompletionSource<bool> entered = Signal();
             int calls = 0;
             CancellationToken processingToken = default;
             var processor = new Processor
@@ -1015,9 +1015,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task CallerCancellationOnlyGovernsQueueAcceptance()
         {
-            var entered = Signal();
-            var release = Signal();
-            var completed = Signal();
+            TaskCompletionSource<bool> entered = Signal();
+            TaskCompletionSource<bool> release = Signal();
+            TaskCompletionSource<bool> completed = Signal();
             int calls = 0;
             var processor = new Processor
             {
@@ -1118,7 +1118,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             services.AddSingleton<ITelemetryContext>(NUnitTelemetryContext.Create());
             Assert.That(services.AddDeviceRegistrarPushScheduler<Processor>(1), Is.SameAs(services));
             using ServiceProvider provider = services.BuildServiceProvider();
-            var scheduler = provider.GetRequiredService<DeviceRegistrarPushScheduler>();
+            DeviceRegistrarPushScheduler scheduler = provider.GetRequiredService<DeviceRegistrarPushScheduler>();
             Assert.That(provider.GetRequiredService<IDeviceRegistrarPushScheduler>(), Is.SameAs(scheduler));
             Assert.That(provider.GetServices<IHostedService>().Single(), Is.SameAs(scheduler));
             Assert.That(provider.GetRequiredService<IDeviceRegistrarPushProcessor>(), Is.TypeOf<Processor>());
@@ -1185,10 +1185,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             System.IO.Directory.CreateDirectory(checkpointDirectory);
             string checkpointPath = System.IO.Path.Combine(checkpointDirectory, "push-work.bin");
 
-            var firstEntered = Signal();
-            var firstRelease = Signal();
-            var reconciliationEntered = Signal();
-            var reconciliationRelease = Signal();
+            TaskCompletionSource<bool> firstEntered = Signal();
+            TaskCompletionSource<bool> firstRelease = Signal();
+            TaskCompletionSource<bool> reconciliationEntered = Signal();
+            TaskCompletionSource<bool> reconciliationRelease = Signal();
             using var logs = new WorkerLogs();
             var telemetry = new Mock<ITelemetryContext>(MockBehavior.Strict);
             telemetry.SetupGet(value => value.LoggerFactory).Returns(logs);
@@ -1386,9 +1386,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task EnqueueAsyncDetachesLocalizedNamesFromCallerMutation()
         {
-            var firstEntered = Signal();
-            var releaseFirst = Signal();
-            var targetProcessed = Signal();
+            TaskCompletionSource<bool> firstEntered = Signal();
+            TaskCompletionSource<bool> releaseFirst = Signal();
+            TaskCompletionSource<bool> targetProcessed = Signal();
             var received = new ConcurrentQueue<ApplicationDescription>();
             int processCount = 0;
             var processor = new Processor
@@ -1456,9 +1456,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task EnqueueAsyncDetachesSelfCloningApplicationDescription()
         {
-            var firstEntered = Signal();
-            var releaseFirst = Signal();
-            var targetProcessed = Signal();
+            TaskCompletionSource<bool> firstEntered = Signal();
+            TaskCompletionSource<bool> releaseFirst = Signal();
+            TaskCompletionSource<bool> targetProcessed = Signal();
             var received = new ConcurrentQueue<ApplicationDescription>();
             int processCount = 0;
             var processor = new Processor
@@ -1566,7 +1566,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             string directory = System.IO.Path.Combine(
                 System.IO.Path.GetTempPath(), "Opc.Ua.Gds.Tests", Guid.NewGuid().ToString("N"));
             string path = System.IO.Path.Combine(directory, "push-work.bin");
-            Guid id = Guid.NewGuid();
+            var id = Guid.NewGuid();
             try
             {
                 System.IO.Directory.CreateDirectory(directory);
@@ -1988,6 +1988,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// The registrar URIs accepted and processed by the queue-capacity test.
         /// </summary>
         private static readonly string[] s_expectedAcceptedApplicationUris = ["urn:first", "urn:second"];
+
         /// <summary>
         /// The registrar URIs processed when the first handler invocation fails.
         /// </summary>

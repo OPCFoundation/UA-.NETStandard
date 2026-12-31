@@ -6,59 +6,62 @@ using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 using UaLens.Views;
 
-namespace UaLens.Plugins.GdsDiscovery;
-
-/// <summary>
-/// Edits a <see cref="QueryServersFilter"/> in place. Returns the
-/// edited filter on OK or <c>null</c> on cancel.
-/// </summary>
-internal sealed partial class QueryServersFilterDialog : Window
+namespace UaLens.Plugins.GdsDiscovery
 {
-    public QueryServersFilterDialog(QueryServersFilter initial)
+    /// <summary>
+    /// Edits a <see cref="QueryServersFilter"/> in place. Returns the
+    /// edited filter on OK or <c>null</c> on cancel.
+    /// </summary>
+    internal sealed partial class QueryServersFilterDialog : Window
     {
-        InitializeComponent();
-        var appName = this.RequiredControl<TextBox>("AppNameBox");
-        var appUri = this.RequiredControl<TextBox>("AppUriBox");
-        var productUri = this.RequiredControl<TextBox>("ProductUriBox");
-        var caps = this.RequiredControl<TextBox>("CapabilitiesBox");
-        var ok = this.RequiredControl<Button>("OkButton");
-        var cancel = this.RequiredControl<Button>("CancelButton");
-
-        appName.Text = initial.ApplicationName ?? string.Empty;
-        appUri.Text = initial.ApplicationUri ?? string.Empty;
-        productUri.Text = initial.ProductUri ?? string.Empty;
-        caps.Text = string.Join(", ", initial.ServerCapabilities);
-
-        ok.Click += (_, _) =>
+        public QueryServersFilterDialog(QueryServersFilter initial)
         {
-            var next = new QueryServersFilter
+            InitializeComponent();
+            TextBox appName = this.RequiredControl<TextBox>("AppNameBox");
+            TextBox appUri = this.RequiredControl<TextBox>("AppUriBox");
+            TextBox productUri = this.RequiredControl<TextBox>("ProductUriBox");
+            TextBox caps = this.RequiredControl<TextBox>("CapabilitiesBox");
+            Button ok = this.RequiredControl<Button>("OkButton");
+            Button cancel = this.RequiredControl<Button>("CancelButton");
+
+            appName.Text = initial.ApplicationName ?? string.Empty;
+            appUri.Text = initial.ApplicationUri ?? string.Empty;
+            productUri.Text = initial.ProductUri ?? string.Empty;
+            caps.Text = string.Join(", ", initial.ServerCapabilities);
+
+            ok.Click += (_, _) =>
             {
-                ApplicationName = NullIfBlank(appName.Text),
-                ApplicationUri = NullIfBlank(appUri.Text),
-                ProductUri = NullIfBlank(productUri.Text)
-            };
-            string raw = (caps.Text ?? string.Empty).Trim();
-            if (raw.Length > 0)
-            {
-                foreach (string part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                var next = new QueryServersFilter
                 {
-                    string trimmed = part.Trim();
-                    if (trimmed.Length > 0)
+                    ApplicationName = NullIfBlank(appName.Text),
+                    ApplicationUri = NullIfBlank(appUri.Text),
+                    ProductUri = NullIfBlank(productUri.Text)
+                };
+                string raw = (caps.Text ?? string.Empty).Trim();
+                if (raw.Length > 0)
+                {
+                    foreach (string part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
                     {
-                        next.ServerCapabilities.Add(trimmed);
+                        string trimmed = part.Trim();
+                        if (trimmed.Length > 0)
+                        {
+                            next.ServerCapabilities.Add(trimmed);
+                        }
                     }
                 }
-            }
-            Close(next);
-        };
-        cancel.Click += (_, _) => Close(null);
-    }
+                Close(next);
+            };
+            cancel.Click += (_, _) => Close(null);
+        }
 
-    private static string? NullIfBlank(string? s) =>
-        string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+        private static string? NullIfBlank(string? s)
+        {
+            return string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+        }
 
-    private void InitializeComponent()
-    {
-        AvaloniaXamlLoader.Load(this);
+        private void InitializeComponent()
+        {
+            AvaloniaXamlLoader.Load(this);
+        }
     }
 }

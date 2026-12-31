@@ -200,7 +200,7 @@ namespace Opc.Ua.Server.Tests
                     }
                 ]
             };
-            using var monitoredItem = TestMonitoredItems.CreateEvent(
+            using EventMonitoredItem monitoredItem = TestMonitoredItems.CreateEvent(
                 server.Object,
                 new Mock<IAsyncNodeManager>().Object,
                 null!,

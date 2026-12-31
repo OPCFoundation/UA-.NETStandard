@@ -254,6 +254,31 @@ namespace Opc.Ua.Types.Tests.BuiltIn
                 "French translation should be the same");
         }
 
+        [Test]
+        public void LocalizedText_MulLocale_WithTranslations_DoesNotAddMulEntry()
+        {
+            // Arrange
+            const string mulLocale = "mul";
+            const string jsonText = /*lang=json,strict*/
+                "{\"t\":[[\"en-US\",\"Hello\"],[\"de-DE\",\"Hallo\"]]}";
+            var localizedText = new LocalizedText(mulLocale, jsonText);
+
+            // Act
+            LocalizedText merged = localizedText.WithTranslations(
+                new Dictionary<string, string> { { "fr-FR", "Bonjour" } });
+
+            // Assert
+            Assert.That(merged.IsMultiLanguage, Is.True, "Should be mul locale");
+            Assert.That(merged.Translations, Is.Not.Null, "Translations should not be null");
+            Assert.That(
+                merged.Translations,
+                Has.Count.EqualTo(3),
+                "Translations should have 3 entries");
+            Assert.That(merged.Translations["en-US"], Is.EqualTo("Hello"));
+            Assert.That(merged.Translations["de-DE"], Is.EqualTo("Hallo"));
+            Assert.That(merged.Translations["fr-FR"], Is.EqualTo("Bonjour"));
+        }
+
         [TestCase(null, null)]
         [TestCase("", null)]
         [TestCase(null, "")]

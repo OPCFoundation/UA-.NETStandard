@@ -100,7 +100,8 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                     script.OpenForEndpoint(endpoint);
                     ConfigureChannel(script);
                     script.RequestHandler = (request, _) => new ValueTask<IServiceResponse>(
-                        readRedundancy != null && request is ReadRequest { NodesToRead.Count: > 0 } read &&
+                        readRedundancy != null &&
+                        request is ReadRequest { NodesToRead.Count: > 0 } read &&
                         read.NodesToRead[0].NodeId == VariableIds.Server_ServerRedundancy_RedundancySupport
                             ? readRedundancy()
                             : CreateResponse(script, request));

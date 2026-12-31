@@ -26,7 +26,7 @@ namespace Opc.Ua.Server.Tests
         public void ValuesSurviveEncodingAfterTheBufferWasReturned()
         {
             // not retained, so no other test can rent it while it is inspected.
-            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(3);
+            var buffer = ReadResultBuffer.CreateUnpooled(3);
             DataValue[] values = buffer.Values;
             buffer.Values[0] = new DataValue(new Variant(42));
             buffer.Values[1] = new DataValue(new Variant("text"));
@@ -63,11 +63,11 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ReuseReturnsTheBufferOnce()
         {
-            ReadResultBuffer buffer = ReadResultBuffer.Rent(2);
+            var buffer = ReadResultBuffer.Rent(2);
             var response = new PooledReadResponse(buffer);
 
             ((IPooledEncodeable)response).Reuse();
-            ReadResultBuffer next = ReadResultBuffer.Rent(2);
+            var next = ReadResultBuffer.Rent(2);
             next.Values[0] = new DataValue(new Variant(7));
 
             // a second reuse must not return the buffer another request may have rented.
@@ -88,7 +88,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void CloneKeepsItsValuesAfterTheOriginalWasReused()
         {
-            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(2);
+            var buffer = ReadResultBuffer.CreateUnpooled(2);
             buffer.Values[0] = new DataValue(new Variant(1));
             buffer.Values[1] = new DataValue(new Variant(2));
             var response = new PooledReadResponse(buffer);
@@ -114,7 +114,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void MemberwiseCopyDoesNotOwnTheBuffer()
         {
-            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(2);
+            var buffer = ReadResultBuffer.CreateUnpooled(2);
             DataValue[] values = buffer.Values;
             buffer.Values[0] = new DataValue(new Variant(11));
             buffer.Values[1] = new DataValue(new Variant("twelve"));
@@ -152,7 +152,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ResultsHaveTheRequestLength()
         {
-            ReadResultBuffer buffer = ReadResultBuffer.Rent(3);
+            var buffer = ReadResultBuffer.Rent(3);
             try
             {
                 buffer.Values[2] = new DataValue(new Variant(5));
@@ -171,6 +171,7 @@ namespace Opc.Ua.Server.Tests
                 buffer.Return();
             }
         }
+
         /// <summary>
         /// The operation results and the attribute cache are cleared once the dispatch is
         /// done, while the values stay for the response.
@@ -178,7 +179,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ReleaseDispatchStateKeepsTheValues()
         {
-            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(2);
+            var buffer = ReadResultBuffer.CreateUnpooled(2);
             buffer.Values[0] = new DataValue(new Variant(3));
             buffer.Errors[0] = new ServiceResult(StatusCodes.BadNotReadable);
             buffer.AttributeCache[new NodeId(1)] = [new Variant(1)];
@@ -201,7 +202,7 @@ namespace Opc.Ua.Server.Tests
         public void OversizedRequestGetsAnExactBuffer()
         {
             int count = ReadResultBuffer.MaxPooledCapacity + 1;
-            ReadResultBuffer buffer = ReadResultBuffer.Rent(count);
+            var buffer = ReadResultBuffer.Rent(count);
             buffer.Values[count - 1] = new DataValue(new Variant(9));
             DataValue[] values = buffer.Values;
 
@@ -221,7 +222,7 @@ namespace Opc.Ua.Server.Tests
         public void RentResponseReusesTheResponseAndResetsItsHeader()
         {
             // not retained, so no other test can rent it while it is inspected.
-            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(1);
+            var buffer = ReadResultBuffer.CreateUnpooled(1);
             buffer.Values[0] = new DataValue(new Variant(1));
             PooledReadResponse first = buffer.RentResponse(default);
             ResponseHeader header = first.ResponseHeader;
@@ -277,7 +278,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ReturnTakesTheBufferBackFromTheResponse()
         {
-            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(1);
+            var buffer = ReadResultBuffer.CreateUnpooled(1);
             buffer.Values[0] = new DataValue(new Variant(5));
             PooledReadResponse response = buffer.RentResponse(default);
 
@@ -297,7 +298,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void ReuseReleasesTheHeaderOfTheLastRequest()
         {
-            ReadResultBuffer buffer = ReadResultBuffer.CreateUnpooled(1);
+            var buffer = ReadResultBuffer.CreateUnpooled(1);
             PooledReadResponse response = buffer.RentResponse(default);
             ResponseHeader own = response.ResponseHeader;
             own.ServiceDiagnostics = new DiagnosticInfo { SymbolicId = 1 };
@@ -317,7 +318,7 @@ namespace Opc.Ua.Server.Tests
 
         private static byte[] Encode(ReadResponse response)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             using var encoder = new BinaryEncoder(context);
             response.Encode(encoder);
             return encoder.CloseAndReturnBuffer()!;
@@ -325,7 +326,7 @@ namespace Opc.Ua.Server.Tests
 
         private static ReadResponse Decode(byte[] encoded)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             using var decoder = new BinaryDecoder(encoded, context);
             var decoded = new ReadResponse();
             decoded.Decode(decoder);

@@ -31,7 +31,7 @@ public sealed class LadsCompanionProviderTests
         var provider = new LadsCompanionProvider();
         NodeId device = session.Id("device");
         var target = new CompanionTarget("lads", device, "Device", "LADSDevice");
-        var context = session.Context();
+        CompanionContext context = session.Context();
 
         Assert.That(provider.Descriptor.ModelUri, Is.EqualTo(LadsModel.NamespaceUri));
         await Assert.ThatAsync(
@@ -139,7 +139,7 @@ public sealed class LadsCompanionProviderTests
     public async Task RemoteCommandsRequireEncryptedChannelAndConfirmationAsync(string operationId)
     {
         var fixture = new LadsTaskFixture();
-        var policy = CreateGrantPolicy(() => "1");
+        Mock<ICompanionDeploymentPolicy> policy = CreateGrantPolicy(() => "1");
         fixture.Endpoint.SecurityMode = MessageSecurityMode.None;
         await using var workspace = new CompanionWorkspace(
             [fixture.Provider], fixture.Services.Telemetry, deploymentPolicy: policy.Object);
@@ -166,7 +166,7 @@ public sealed class LadsCompanionProviderTests
     {
         var fixture = new LadsTaskFixture();
         string revision = "1";
-        var policy = CreateGrantPolicy(() => revision);
+        Mock<ICompanionDeploymentPolicy> policy = CreateGrantPolicy(() => revision);
         await using var workspace = new CompanionWorkspace(
             [fixture.Provider], fixture.Services.Telemetry, deploymentPolicy: policy.Object);
         CompanionTarget target = await fixture.InspectAsync(workspace).ConfigureAwait(false);
@@ -189,7 +189,7 @@ public sealed class LadsCompanionProviderTests
     {
         var fixture = new LadsTaskFixture();
         fixture.EnableExecution();
-        var policy = CreateGrantPolicy(() => "1");
+        Mock<ICompanionDeploymentPolicy> policy = CreateGrantPolicy(() => "1");
         await using var workspace = new CompanionWorkspace(
             [fixture.Provider], fixture.Services.Telemetry, deploymentPolicy: policy.Object);
         CompanionTarget target = await fixture.InspectAsync(workspace).ConfigureAwait(false);

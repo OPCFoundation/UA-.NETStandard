@@ -35,8 +35,11 @@ namespace Opc.Ua.PlasticsRubber.Client
         /// </summary>
         internal void Validate()
         {
-            if (MaximumFileBytes <= 0 || MaximumDatasetCount <= 0 || ChunkSize <= 0 ||
-                ChunkSize > MaximumFileBytes || OperationTimeout < TimeSpan.FromMilliseconds(1) ||
+            if (MaximumFileBytes <= 0 ||
+                MaximumDatasetCount <= 0 ||
+                ChunkSize <= 0 ||
+                ChunkSize > MaximumFileBytes ||
+                OperationTimeout < TimeSpan.FromMilliseconds(1) ||
                 OperationTimeout > TimeSpan.FromDays(1))
             {
                 throw new ArgumentOutOfRangeException(nameof(ProductionDatasetClientOptions));

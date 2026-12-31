@@ -12,8 +12,8 @@ using Opc.Ua.RobotIntent;
 using UaLens.Plugins.Companions;
 using UaLens.Plugins.Companions.Providers;
 using UaLens.Tests.Observe;
-using RI = Opc.Ua.RobotIntent;
 using static UaLens.Tests.Companions.RoboticsTaskTestContext;
+using RI = Opc.Ua.RobotIntent;
 
 namespace UaLens.Tests.Companions;
 

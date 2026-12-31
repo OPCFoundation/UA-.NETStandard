@@ -21,7 +21,8 @@ namespace Opc.Ua.Server
     /// implemented the 2.0.3 interface directly must implement
     /// <see cref="IAsyncNodeManager"/>.
     /// </remarks>
-    [Obsolete(MigrationShim.Removed + "Implement IAsyncNodeManager, or derive from AsyncCustomNodeManager." +
+    [Obsolete(MigrationShim.Removed +
+        "Implement IAsyncNodeManager, or derive from AsyncCustomNodeManager." +
         MigrationShim.NodeManagerGuide)]
     public interface INodeManager : IAsyncNodeManager
     {

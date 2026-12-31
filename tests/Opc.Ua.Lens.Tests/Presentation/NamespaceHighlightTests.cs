@@ -19,7 +19,6 @@ namespace UaLens.Tests.Presentation
     [TestFixture]
     public sealed partial class NamespaceHighlightTests
     {
-
         [Test]
         public void ServerOptionsIncludeCoreAndResetOnReplacementAndDisconnect()
         {
@@ -183,6 +182,7 @@ namespace UaLens.Tests.Presentation
             Assert.That(browser.SelectedNamespace, Is.EqualTo(NamespaceOption.None));
             Assert.That(browser.NamespaceOptions[2].NamespaceUri, Is.EqualTo("urn:server"));
         }
+
         private static readonly bool[] s_highlightChanges = [true, false];
     }
 }

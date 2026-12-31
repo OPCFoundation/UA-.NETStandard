@@ -2723,8 +2723,8 @@ namespace Opc.Ua.Types.Tests.State
             BaseObjectState loaded = reuseChildren
                 ? CreateBinaryNestingTree(setValues: false)
                 : new BaseObjectState(null);
-            QualifiedName branchName = QualifiedName.From("Branch");
-            QualifiedName firstName = QualifiedName.From("First");
+            var branchName = QualifiedName.From("Branch");
+            var firstName = QualifiedName.From("First");
             BaseInstanceState? existingBranch = loaded.FindChild(m_context, branchName);
             BaseInstanceState? existingFirst = existingBranch?.FindChild(m_context, firstName);
 
@@ -2776,7 +2776,7 @@ namespace Opc.Ua.Types.Tests.State
             Assert.That(ex.StatusCode, Is.EqualTo(StatusCodes.BadEncodingLimitsExceeded));
 
             stream.Position = shallowPosition;
-            NodeState recovered = NodeState.LoadNode(m_context, decoder);
+            var recovered = NodeState.LoadNode(m_context, decoder);
             var recoveredChild = recovered.FindChild(m_context, child.BrowseName) as BaseVariableState;
             Assert.That(recoveredChild, Is.Not.Null);
             Assert.That(recoveredChild!.Value, Is.EqualTo(child.Value));

@@ -47,6 +47,7 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
         private ServiceMessageContext? m_messageContext;
         private X509Certificate2? m_serverCert;
         private int m_requestCount;
+
         /// <summary>Whether the test endpoint redirects instead of returning an empty response.</summary>
         private bool m_returnRedirect;
 

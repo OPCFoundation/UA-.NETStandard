@@ -11,8 +11,8 @@ using Opc.Ua.PubSub.Security;
 using Opc.Ua.PubSub.Security.Policies;
 using Opc.Ua.PubSub.Security.Sks;
 using Opc.Ua.Tests;
-using UadpEncoder = Opc.Ua.PubSub.Encoding.Uadp.UadpEncoder;
 using static Opc.Ua.PubSub.Tests.Transcoding.TranscodingTestUtilities;
+using UadpEncoder = Opc.Ua.PubSub.Encoding.Uadp.UadpEncoder;
 
 namespace Opc.Ua.PubSub.Tests.Security.Sks
 {

@@ -93,6 +93,9 @@ namespace Opc.Ua.ISA95.Server.Providers
         /// of them.
         /// </summary>
         /// <param name="receiver">The receiver endpoint to complete.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="receiver"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void AddReceiverMethods(V2.ISA95JobOrderReceiverObjectState receiver)
         {
             if (receiver == null)
@@ -163,6 +166,11 @@ namespace Opc.Ua.ISA95.Server.Providers
         /// </summary>
         /// <param name="endpoint">The receiver endpoint.</param>
         /// <param name="provider">The provider that applies the operations.</param>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="endpoint"/> compares equal to <see langword="null"/>;
+        /// <paramref name="provider"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void BindOrderReceiver(
             V2.ISA95JobOrderReceiverObjectState endpoint,
             IIsa95JobOrderReceiverV2 provider)
@@ -337,6 +345,11 @@ namespace Opc.Ua.ISA95.Server.Providers
         /// Binds the two request methods of a Job Control V2 response provider
         /// to <paramref name="provider"/>.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="endpoint"/> compares equal to <see langword="null"/>;
+        /// <paramref name="provider"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void BindResponseProvider(
             V2.ISA95JobResponseProviderObjectState endpoint,
             IIsa95JobResponseProviderV2 provider)
@@ -390,6 +403,11 @@ namespace Opc.Ua.ISA95.Server.Providers
         /// Binds the receive method of a Job Control V2 response receiver to
         /// <paramref name="provider"/>.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="endpoint"/> compares equal to <see langword="null"/>;
+        /// <paramref name="provider"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void BindResponseReceiver(
             V2.ISA95JobResponseReceiverObjectState endpoint,
             IIsa95JobResponseReceiverV2 provider)
@@ -428,6 +446,9 @@ namespace Opc.Ua.ISA95.Server.Providers
         /// <param name="maxDownloadableJobOrders">
         /// The value published on <c>MaxDownloadableJobOrders</c>.
         /// </param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="endpoint"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void InitializeOrderVariables(
             V2.ISA95JobOrderReceiverObjectState endpoint,
             ushort maxDownloadableJobOrders)
@@ -452,6 +473,9 @@ namespace Opc.Ua.ISA95.Server.Providers
         /// Qualifies the substate browse paths inside a job response with the
         /// Job Control V2 namespace index of this address space.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="response"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public V2.ISA95JobResponseDataType NormalizeResponse(
             V2.ISA95JobResponseDataType response)
         {

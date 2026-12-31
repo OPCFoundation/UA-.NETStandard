@@ -402,7 +402,7 @@ namespace Opc.Ua.Wot
                 return ContextTermState.Defined;
             }
             if ((context.ValueKind == JsonValueKind.String &&
-                    context.GetString() is not (WotVocabulary.WotContext or WotVocabulary.BindingContext)) ||
+                context.GetString() is not (WotVocabulary.WotContext or WotVocabulary.BindingContext)) ||
                 (context.ValueKind == JsonValueKind.Object && context.TryGetProperty("@import", out _)))
             {
                 return ContextTermState.Unknown;
@@ -1626,8 +1626,10 @@ namespace Opc.Ua.Wot
         /// <summary>Original source authority retained only for this live resolution result.</summary>
         private readonly Dictionary<JsonElement, (string Receiver, string Endpoint)> m_sourceCallReceivers = [];
         private readonly Dictionary<JsonElement, string> m_sourceCallComponentOf = [];
+
         private readonly Dictionary<(WotAffordanceKind Kind, JsonElement Affordance), WotPayloadSchema>
             m_payloadSchemas;
+
         private HashSet<(WotAffordanceKind Kind, string Name)>? m_supportOnly;
         private IReadOnlyList<string>? m_typeTokens;
         private IReadOnlyDictionary<string, JsonElement>? m_properties;

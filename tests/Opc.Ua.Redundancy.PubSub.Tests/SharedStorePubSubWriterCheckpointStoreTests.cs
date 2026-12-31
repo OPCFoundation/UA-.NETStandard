@@ -129,8 +129,8 @@ namespace Opc.Ua.PubSub.Redundancy
             using var payload = new SimulatedSharedKeyValueStore();
             using var authority = new SimulatedSharedKeyValueStore();
             using var protector = new AesCbcHmacRecordProtector(new byte[32]);
-            Guid deployment = Guid.NewGuid();
-            Guid epoch = Guid.NewGuid();
+            var deployment = Guid.NewGuid();
+            var epoch = Guid.NewGuid();
             var fresh = new FreshnessProtectedKeyValueStore(payload, authority, protector, deployment, epoch);
             await fresh.EnrollAsync().ConfigureAwait(false);
             var first = new SharedStorePubSubWriterCheckpointStore(fresh);

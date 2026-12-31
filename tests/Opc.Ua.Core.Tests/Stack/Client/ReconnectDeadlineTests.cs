@@ -198,7 +198,7 @@ namespace Opc.Ua.Core.Tests.Stack.Client
                 await start.Task.ConfigureAwait(false);
                 return deadline.TryComplete();
             });
-            Task expiration = Task.Run(async () =>
+            var expiration = Task.Run(async () =>
             {
                 await start.Task.ConfigureAwait(false);
                 time.Advance(TimeSpan.FromSeconds(1));

@@ -361,7 +361,8 @@ namespace Opc.Ua.Machinery.Client
                 RequireGood(dataType.StatusCode, fields[ii]);
                 RequireGood(valueRank.StatusCode, fields[ii]);
                 if (!HasType(dataType.WrappedValue, BuiltInType.NodeId) ||
-                    !dataType.WrappedValue.TryGetValue(out NodeId type) || type.IsNull ||
+                    !dataType.WrappedValue.TryGetValue(out NodeId type) ||
+                    type.IsNull ||
                     !HasType(valueRank.WrappedValue, BuiltInType.Int32) ||
                     !valueRank.WrappedValue.TryGetValue(out int rank) ||
                     rank < ValueRanks.ScalarOrOneDimension)
@@ -396,7 +397,8 @@ namespace Opc.Ua.Machinery.Client
             }
             Variant checkedValue = value;
             if (HasType(value, BuiltInType.ExtensionObject) &&
-                value.TryGetValue(out ExtensionObject encoded) && !encoded.IsNull)
+                value.TryGetValue(out ExtensionObject encoded) &&
+                !encoded.IsNull)
             {
                 IEncodeable? decoded;
                 try

@@ -75,6 +75,9 @@ namespace Opc.Ua.PADIM.Server
         /// <summary>
         /// Selects a declared nested group, such as a condition set or calibration point set.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public PadimGroupBuilder Group(
             QualifiedName declarationName,
             Action<PadimGroupBuilder> configure,

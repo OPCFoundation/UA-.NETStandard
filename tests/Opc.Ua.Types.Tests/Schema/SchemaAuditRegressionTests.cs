@@ -164,7 +164,7 @@ namespace Opc.Ua.Types.Tests.Schema
 
             Assert.That(
                 nodeSet.ServerUris is null ||
-                    nodeSet.ServerUris.All(uri => uri is not null),
+                nodeSet.ServerUris.All(uri => uri is not null),
                 Is.True,
                 "no null entry may be appended to the export table");
         }
@@ -304,7 +304,7 @@ namespace Opc.Ua.Types.Tests.Schema
             DataTypeState dataType = nodes.OfType<DataTypeState>().Single();
             Assert.That(
                 dataType.DataTypeDefinition.TryGetValue(out IEncodeable? body) &&
-                    body is StructureDefinition,
+                body is StructureDefinition,
                 Is.True);
             Assert.That(
                 ((StructureDefinition)body!).BaseDataType,
@@ -324,8 +324,12 @@ namespace Opc.Ua.Types.Tests.Schema
                     "<UADataType NodeId=\"ns=1;i=3001\" BrowseName=\"1:MyStructure\">" +
                     "<DisplayName>MyStructure</DisplayName>" +
                     "<References><Reference ReferenceType=\"i=45\" IsForward=\"false\">ns=1;i=3000</Reference></References>" +
-                    "<RolePermissions><RolePermission Permissions=\"3\">" + role + "</RolePermission></RolePermissions>" +
-                    "<Definition Name=\"1:MyStructure\" BaseType=\"" + baseType + "\">" +
+                    "<RolePermissions><RolePermission Permissions=\"3\">" +
+                    role +
+                    "</RolePermission></RolePermissions>" +
+                    "<Definition Name=\"1:MyStructure\" BaseType=\"" +
+                    baseType +
+                    "\">" +
                     "<Field Name=\"Value\" DataType=\"i=6\" /></Definition>" +
                     "</UADataType>" +
                     "</UANodeSet>";

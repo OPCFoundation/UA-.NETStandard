@@ -602,7 +602,9 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                     .Replace(
                         "<Uri>http://test.org/UA/DeclarationBackedMethod/</Uri>",
                         "<Uri>http://test.org/UA/DeclarationBackedMethod/</Uri>" +
-                            "<Uri>" + companionUri + "</Uri>",
+                        "<Uri>" +
+                        companionUri +
+                        "</Uri>",
                         StringComparison.Ordinal)
                     .Replace(
                         "BrowseName=\"1:Device\"",
@@ -610,15 +612,19 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                         StringComparison.Ordinal)
                     .Replace(
                         "<RequiredModel ModelUri=\"http://opcfoundation.org/UA/\"",
-                        "<RequiredModel ModelUri=\"" + companionUri +
-                            "\" PublicationDate=\"2024-01-01T00:00:00Z\" Version=\"1.0.0\"/>" +
-                            "<RequiredModel ModelUri=\"http://opcfoundation.org/UA/\"",
+                        "<RequiredModel ModelUri=\"" +
+                        companionUri +
+                        "\" PublicationDate=\"2024-01-01T00:00:00Z\" Version=\"1.0.0\"/>" +
+                        "<RequiredModel ModelUri=\"http://opcfoundation.org/UA/\"",
                         StringComparison.Ordinal),
                 ("Companion.NodeSet2.xml",
                     "<?xml version=\"1.0\" encoding=\"utf-8\"?>" +
                     "<UANodeSet xmlns=\"http://opcfoundation.org/UA/2011/03/UANodeSet.xsd\">" +
-                    "<NamespaceUris><Uri>" + companionUri + "</Uri></NamespaceUris>" +
-                    "<Models><Model ModelUri=\"" + companionUri +
+                    "<NamespaceUris><Uri>" +
+                    companionUri +
+                    "</Uri></NamespaceUris>" +
+                    "<Models><Model ModelUri=\"" +
+                    companionUri +
                     "\" PublicationDate=\"2024-01-01T00:00:00Z\" Version=\"1.0.0\">" +
                     "<RequiredModel ModelUri=\"http://opcfoundation.org/UA/\"" +
                     " PublicationDate=\"2024-01-01T00:00:00Z\" Version=\"1.05.03\"/>" +
@@ -686,6 +692,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = NodeStateFormat.Code,
                     OmitFluentApi = false
                 },
                 nodeManagerBindings:

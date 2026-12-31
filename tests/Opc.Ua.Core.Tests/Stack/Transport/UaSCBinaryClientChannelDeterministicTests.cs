@@ -214,8 +214,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 roundTrip.StatusCode.Code, Is.EqualTo((uint)StatusCodes.BadTcpEndpointUrlInvalid));
         }
 
-        // Snapshots the process-wide Certificate counters, so no other
-        // certificate-allocating fixture may run alongside it.
+        /// <summary>
+        /// Snapshots the process-wide Certificate counters, so no other
+        /// certificate-allocating fixture may run alongside it.
+        /// </summary>
         [Test]
         [NonParallelizable]
         public void ReadAsymmetricMessageHeaderDisposesSenderChainWhenReceiverThumbprintMismatches()
@@ -253,8 +255,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 "header validation fails instead of being abandoned as a leaked handle.");
         }
 
-        // Snapshots the process-wide Certificate counters, so no other
-        // certificate-allocating fixture may run alongside it.
+        /// <summary>
+        /// Snapshots the process-wide Certificate counters, so no other
+        /// certificate-allocating fixture may run alongside it.
+        /// </summary>
         [Test]
         [NonParallelizable]
         public void ReadAsymmetricMessageHeaderDisposesSenderChainWhenReceiverCertificateMissing()
@@ -289,8 +293,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 "the parsed sender chain must be disposed when the receiver certificate is missing.");
         }
 
-        // Snapshots the process-wide Certificate counters, so no other
-        // certificate-allocating fixture may run alongside it.
+        /// <summary>
+        /// Snapshots the process-wide Certificate counters, so no other
+        /// certificate-allocating fixture may run alongside it.
+        /// </summary>
         [Test]
         [NonParallelizable]
         public void ReadAsymmetricMessageHeaderDisposesSenderChainWhenReceiverThumbprintMissing()
@@ -817,7 +823,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                 nameof(ClosedTransportWriteCompletesWithoutGateReentryAsync));
             var buffers = new BufferCollection { new ArraySegment<byte>(buffer, 0, 16) };
 
-            Task beginWrite = Task.Run(() => channel.BeginClosedTransportWriteUnderGate(buffers));
+            var beginWrite = Task.Run(() => channel.BeginClosedTransportWriteUnderGate(buffers));
 
             Assert.That(
                 await CompletesWithinAsync(beginWrite, 30).ConfigureAwait(false),
@@ -868,6 +874,89 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             }
             Assert.That(pool.OutstandingCount, Is.Zero);
             Assert.That(pool.DuplicateReturns, Is.Zero);
+        }
+
+        /// <summary>
+        /// A generation retired at dispatch fails with BadInvalidState before the transport starts a send.
+        /// </summary>
+        [Test]
+        public async Task RetiredGenerationCannotSubmitAWriteAsync()
+        {
+            var transport = new RecordingByteTransport();
+            using var channel = new TestClientChannel(
+                m_buffers, new RecordingByteTransportFactory(transport), m_quotas, null,
+                BuildEndpoint(MessageSecurityMode.None, SecurityPolicies.None), m_telemetry, new FakeTimeProvider());
+            channel.OpenForAbortTest(transport, chunkLimit: false);
+            var factory = new TestResponseContextFactory
+            {
+                OnDispatch = () => throw new ServiceResultException(StatusCodes.BadInvalidState)
+            };
+            ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(
+                async () => await channel.SendRequestAsync(new WriteRequest(), 30000, factory, CancellationToken.None)
+                    .AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false)).ConfigureAwait(false);
+            Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            Assert.That(transport.FirstSendTask.IsCompleted, Is.False);
+        }
+
+        /// <summary>
+        /// A retired wire id and a later request reusing its operation cannot change
+        /// the decoder selected for another outstanding request.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task OutOfOrderRepliesUseOnlyTheMatchedResponseContextAsync(bool split)
+        {
+            var transport = new RecordingByteTransport();
+            using var channel = new TestClientChannel(
+                m_buffers, new RecordingByteTransportFactory(transport), m_quotas, null,
+                BuildEndpoint(MessageSecurityMode.None, SecurityPolicies.None), m_telemetry, new FakeTimeProvider());
+            channel.OpenForAbortTest(transport, chunkLimit: false);
+            channel.ResetResponseLimitsForTest();
+            using var cancellation = new CancellationTokenSource();
+            var retiredFactory = new TestResponseContextFactory();
+            Task<IServiceResponse> retired = channel.SendRequestAsync(
+                new ReadRequest(), 30000, retiredFactory, cancellation.Token).AsTask();
+            await transport.FirstSendTask.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            uint retiredId = BitConverter.ToUInt32(transport.LastSent, 20);
+            cancellation.Cancel();
+            await Assert.ThatAsync(
+                () => retired.WaitAsync(TimeSpan.FromSeconds(5)),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadRequestInterrupted));
+
+            var limitedFactory = new TestResponseContextFactory(maxArrayLength: 1);
+            Task<IServiceResponse> limited = channel.SendRequestAsync(
+                new ReadRequest(), 30000, limitedFactory, CancellationToken.None).AsTask();
+            Task<IServiceResponse> ordinary = channel.SendRequestAsync(new ReadRequest(), 30000, CancellationToken.None)
+                .AsTask();
+            byte[] body = BinaryEncoder.EncodeMessage(
+                new ReadResponse { Results = [new DataValue(new Variant(11)), new DataValue(new Variant(22))] },
+                m_context);
+            await channel.FeedPooledReplyAsync(retiredId, 1, TcpMessageType.Final, body).ConfigureAwait(false);
+            await channel.FeedPooledReplyAsync(retiredId + 2, 2, TcpMessageType.Final, body).ConfigureAwait(false);
+            var normal = (ReadResponse)await ordinary.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            Assert.That(normal.Results[1].WrappedValue, Is.EqualTo(new Variant(22)));
+            Assert.That(limited.IsCompleted, Is.False);
+            Assert.That(retiredFactory.CreateCount, Is.Zero);
+            Assert.That(limitedFactory.CreateCount, Is.Zero);
+
+            uint sequence = 3;
+            if (split)
+            {
+                await channel.FeedPooledReplyAsync(
+                    retiredId + 1, sequence++, TcpMessageType.Intermediate, body.AsSpan(0, 8).ToArray())
+                    .ConfigureAwait(false);
+                body = body.AsSpan(8).ToArray();
+            }
+            await channel.FeedPooledReplyAsync(retiredId + 1, sequence, TcpMessageType.Final, body)
+                .ConfigureAwait(false);
+            await Assert.ThatAsync(
+                () => limited.WaitAsync(TimeSpan.FromSeconds(5)),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            Assert.That(limitedFactory.CreateCount, Is.EqualTo(1));
         }
 
         /// <summary>
@@ -993,7 +1082,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                         .SendRequestAsync(new GetEndpointsRequest(), 60000, CancellationToken.None)
                         .AsTask();
                 });
-                Task dispose = Task.Run(() =>
+                var dispose = Task.Run(() =>
                 {
                     start.SignalAndWait();
                     channel.Dispose();

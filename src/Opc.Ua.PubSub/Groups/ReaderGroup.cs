@@ -339,5 +339,4 @@ namespace Opc.Ua.PubSub.Groups
             Message = "Reader {Reader} dispatch threw.")]
         public static partial void ReaderDispatchThrew(this ILogger logger, Exception exception, string reader);
     }
-
 }

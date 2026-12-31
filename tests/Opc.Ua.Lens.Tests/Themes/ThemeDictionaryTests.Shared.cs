@@ -16,7 +16,6 @@ namespace UaLens.Tests.Themes
 {
     public sealed partial class ThemeDictionaryTests
     {
-
         private static void AssertChartColors()
         {
             using var plot = new ScottPlot.Plot();

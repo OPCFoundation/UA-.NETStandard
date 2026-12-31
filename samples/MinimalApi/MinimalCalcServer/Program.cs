@@ -41,7 +41,7 @@ builder.Services
         o.IncludeEccPolicies = false;
         o.UserTokenPolicies.Add(new OpcUaUserTokenPolicy
         {
-            TokenType = UserTokenType.Anonymous,
+            TokenType = UserTokenType.Anonymous
         });
         o.EndpointUrls.Add($"opc.tcp://localhost:{port}/MinimalCalcServer");
     })

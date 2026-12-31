@@ -440,7 +440,7 @@ namespace Opc.Ua.Client.StateMachines
                 return [];
             }
 
-            NodeId availablePropertyId = ExpandedNodeId.ToNodeId(
+            var availablePropertyId = ExpandedNodeId.ToNodeId(
                 propertyPathResponse.Results[0].Targets[0].TargetId,
                 client.Session.MessageContext.NamespaceUris);
             if (availablePropertyId.IsNull)
@@ -501,7 +501,7 @@ namespace Opc.Ua.Client.StateMachines
                     }
                 };
             }
-            ArrayOf<BrowsePath> numberPaths = ArrayOf.Wrapped(numberPathArray);
+            var numberPaths = ArrayOf.Wrapped(numberPathArray);
             TranslateBrowsePathsToNodeIdsResponse numberPathResponse = await client.Session
                 .TranslateBrowsePathsToNodeIdsAsync(null, numberPaths, ct)
                 .ConfigureAwait(false);
@@ -522,7 +522,7 @@ namespace Opc.Ua.Client.StateMachines
                 BrowsePathResult pr = numberPathResponse.Results[i];
                 if (StatusCode.IsGood(pr.StatusCode) && pr.Targets.Count > 0)
                 {
-                    NodeId numberPropertyId = ExpandedNodeId.ToNodeId(
+                    var numberPropertyId = ExpandedNodeId.ToNodeId(
                         pr.Targets[0].TargetId,
                         client.Session.MessageContext.NamespaceUris);
                     if (numberPropertyId.IsNull)
@@ -538,7 +538,7 @@ namespace Opc.Ua.Client.StateMachines
                 }
             }
 
-            ArrayOf<ReadValueId> wrappedDetailReads = ArrayOf.Wrapped(detailReads.ToArray());
+            var wrappedDetailReads = ArrayOf.Wrapped(detailReads.ToArray());
             ReadResponse detailReadResponse = await client.Session.ReadAsync(
                 null, 0, TimestampsToReturn.Neither, wrappedDetailReads, ct)
                 .ConfigureAwait(false);

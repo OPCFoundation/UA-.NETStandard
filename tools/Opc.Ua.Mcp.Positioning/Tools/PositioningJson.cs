@@ -156,7 +156,7 @@ namespace Opc.Ua.Mcp.Tools
         internal static NodeId ParseNodeId(string? nodeId)
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(nodeId);
-            NodeId parsed = NodeId.Parse(nodeId);
+            var parsed = NodeId.Parse(nodeId);
             if (parsed.IsNull)
             {
                 throw new ArgumentException("A non-null target NodeId is required.", nameof(nodeId));

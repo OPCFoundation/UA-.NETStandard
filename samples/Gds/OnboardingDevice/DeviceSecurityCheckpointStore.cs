@@ -85,7 +85,8 @@ namespace OnboardingDevice
         private void RequireIdentifier(SecretIdentifier id)
         {
             ArgumentNullException.ThrowIfNull(id);
-            if (id.StoreType != StoreType || id.StorePath != null ||
+            if (id.StoreType != StoreType ||
+                id.StorePath != null ||
                 (!string.Equals(id.Name, m_securityKey, StringComparison.Ordinal) &&
                     !string.Equals(id.Name, m_defaultsKey, StringComparison.Ordinal)))
             {

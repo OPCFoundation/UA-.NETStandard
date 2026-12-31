@@ -258,5 +258,4 @@ namespace Opc.Ua.PubSub.Server.Internal
             Exception exception,
             PubSubState @new);
     }
-
 }

@@ -71,7 +71,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                     .CreateAndActivateSessionAsync(TestContext.CurrentContext.Test.Name).ConfigureAwait(false);
                 DataValue initialValue = await ReadStartupMembershipValueAsync(initial).ConfigureAwait(false);
                 DataValue runtimeValue = await ReadStartupMembershipValueAsync(runtime).ConfigureAwait(false);
-                List<NodeManagerRegistration> registrations = m_server.NodeManagerLifecycle.Registrations.ToList();
+                var registrations = m_server.NodeManagerLifecycle.Registrations.ToList();
                 NodeManagerRegistration initialRegistration = registrations
                     .Single(candidate => candidate.NamespaceUris.Contains(initial.NamespaceUri));
                 NodeManagerRegistration runtimeRegistration = registrations
@@ -82,7 +82,7 @@ namespace Opc.Ua.WotCon.Tests.RuntimeNodeSet
                 Assert.That(registration.NamespaceUris.Contains(initial.NamespaceUri), Is.False);
                 Assert.That(registration.NamespaceUris.Contains(runtime.NamespaceUri), Is.True);
                 Assert.That(registration.Generation, Is.EqualTo(1));
-                List<NodeManagerRegistration> retainedRegistrations = registrations
+                var retainedRegistrations = registrations
                     .Where(candidate => !ReferenceEquals(candidate, registration)).ToList();
 
                 using var removal = new CancellationTokenSource(TimeSpan.FromSeconds(5));

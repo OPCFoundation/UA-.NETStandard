@@ -176,10 +176,10 @@ internal sealed class CommandRegistry : ObservableObject
     {
         command = null;
         string gesture = NormalizeShortcut(shortcut);
-        if (IsTextEditingShortcut(gesture)
-            || !m_shortcuts.TryGetValue(gesture, out CommandDescriptor? candidate)
-            || (isTextInput && !candidate.AllowInTextInput)
-            || !candidate.IsApplicable)
+        if (IsTextEditingShortcut(gesture) ||
+            !m_shortcuts.TryGetValue(gesture, out CommandDescriptor? candidate) ||
+            (isTextInput && !candidate.AllowInTextInput) ||
+            !candidate.IsApplicable)
         {
             return false;
         }
@@ -199,7 +199,9 @@ internal sealed class CommandRegistry : ObservableObject
     }
 
     private static bool IsTextEditingShortcut(string shortcut)
-        => shortcut is "CTRL+A" or "CTRL+C" or "CTRL+V" or "CTRL+X" or "CTRL+Z" or "CTRL+Y";
+    {
+        return shortcut is "CTRL+A" or "CTRL+C" or "CTRL+V" or "CTRL+X" or "CTRL+Z" or "CTRL+Y";
+    }
 
     private static string NormalizeShortcut(string shortcut)
     {

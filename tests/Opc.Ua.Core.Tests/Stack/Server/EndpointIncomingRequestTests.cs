@@ -154,7 +154,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                 field.SetValue(
                     incomingRequest,
                     System.Diagnostics.Stopwatch.GetTimestamp() -
-                        (long)(age.TotalSeconds * System.Diagnostics.Stopwatch.Frequency));
+                    (long)(age.TotalSeconds * System.Diagnostics.Stopwatch.Frequency));
             }
 
             public void TestEquality(IServiceRequest req1, IServiceRequest req2, IServiceRequest req3)

@@ -230,8 +230,10 @@ namespace Opc.Ua.Redundancy.Server.Tests.Compliance
         private readonly ApplicationInstance m_client;
         private readonly string m_root;
         private readonly InMemorySharedKeyValueStore m_peerStatusStore = new();
+
         private readonly AesCbcHmacRecordProtector m_peerStatusProtector =
             new(Nonce.CreateRandomNonceData(32));
+
         private ApplicationConfiguration? m_configuration;
     }
 
@@ -247,7 +249,9 @@ namespace Opc.Ua.Redundancy.Server.Tests.Compliance
             IsLeader = index == 0;
             CurrentServerId = "replica-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
             ApplicationUri = Utils.ReplaceLocalhost(
-                "urn:localhost:UA:RedundancyCompliance:" + Guid.NewGuid().ToString("N") + ":" +
+                "urn:localhost:UA:RedundancyCompliance:" +
+                Guid.NewGuid().ToString("N") +
+                ":" +
                 CurrentServerId);
             m_port = ServerFixtureUtils.GetNextFreeIPPort();
             Fixture = new ServerFixture<ReferenceServer>(context => new ReferenceServer(context))

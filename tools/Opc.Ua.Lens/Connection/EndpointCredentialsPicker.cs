@@ -14,12 +14,15 @@ using UaLens.Views;
 namespace UaLens.Connection;
 
 /// <summary>
+/// <para>
 /// Unifies the "pick an endpoint and supply credentials" flow used by the
 /// main <see cref="Views.MainWindow"/> Connect button and by the GDS Push /
 /// GDS Management plugins.
-///
+/// </para>
+/// <para>
 /// The flow is: <see cref="DiscoveryService"/> → <see cref="EndpointPickerDialog"/>
 /// → (if the picked policy is UserName) <see cref="CredentialsDialog"/>.
+/// </para>
 /// </summary>
 internal static class EndpointCredentialsPicker
 {
@@ -289,11 +292,11 @@ internal static class EndpointCredentialsPicker
         {
             return false;
         }
-        return ConnectionProfile.EndpointUrlsMatch(a.EndpointUrl, b.EndpointUrl)
-               && a.SecurityMode == b.SecurityMode
-               && string.Equals(
-                   a.SecurityPolicyUri ?? string.Empty,
-                   b.SecurityPolicyUri ?? string.Empty,
-                   StringComparison.Ordinal);
+        return ConnectionProfile.EndpointUrlsMatch(a.EndpointUrl, b.EndpointUrl) &&
+            a.SecurityMode == b.SecurityMode &&
+            string.Equals(
+                a.SecurityPolicyUri ?? string.Empty,
+                b.SecurityPolicyUri ?? string.Empty,
+                StringComparison.Ordinal);
     }
 }

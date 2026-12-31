@@ -12,6 +12,7 @@ using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Emit;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
@@ -75,7 +76,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 OutputFolder = "TestOutput",
                 ModelDesign = m_mockModelDesign.Object,
                 Telemetry = m_mockTelemetry.Object,
-                Options = new GeneratorOptions()
+                Options = new GeneratorOptions { NodeStateFormat = NodeStateFormat.Code }
             };
 
             // Act
@@ -301,7 +302,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 OutputFolder = "TestOutput",
                 ModelDesign = m_mockModelDesign.Object,
                 Telemetry = m_mockTelemetry.Object,
-                Options = new GeneratorOptions()
+                Options = new GeneratorOptions { NodeStateFormat = NodeStateFormat.Code }
             };
 
             var generator = new NodeStateGenerator(m_context);
@@ -362,6 +363,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Generators.GenerateStack(StackGenerationType.All, fileSystem, string.Empty, telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = NodeStateFormat.Code,
                     OmitFluentApi = true,
                     OmitEventRecords = true
                 });
@@ -610,7 +612,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 .Single(method => method.SymbolicId.Name == "StringConvertMethodType");
             Assert.That(stringMethodType.InputArguments, Has.Length.EqualTo(1));
             Assert.That(stringMethodType.OutputArguments, Has.Length.EqualTo(1));
-            MethodDesign mergedMethod = (MethodDesign)derivedType.Hierarchy.Nodes["Convert"].Instance!;
+            var mergedMethod = (MethodDesign)derivedType.Hierarchy.Nodes["Convert"].Instance!;
             Parameter[] inputs =
                 MethodDesignArgumentResolver.ResolveMethodInputs(mergedMethod!);
             Parameter[] outputs =
@@ -812,7 +814,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             using var fileSystem = new VirtualFileSystem();
 
             // Act
-            Generators.GenerateStack(StackGenerationType.All, fileSystem, string.Empty, telemetry);
+            Generators.GenerateStack(StackGenerationType.All, fileSystem, string.Empty, telemetry,
+                new GeneratorOptions { NodeStateFormat = NodeStateFormat.Code });
 
             // Find NodeStateGenerator files
             var predefinedNodesFiles = fileSystem.CreatedFiles
@@ -865,6 +868,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Generators.GenerateStack(StackGenerationType.All, fileSystem, string.Empty, telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = NodeStateFormat.Code,
                     OmitFluentApi = true
                 });
 
@@ -912,6 +916,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = NodeStateFormat.Code,
                     OmitFluentApi = true
                 });
 
@@ -973,6 +978,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Generators.GenerateStack(StackGenerationType.All, fileSystem, string.Empty, telemetry,
                 new GeneratorOptions
                 {
+                    NodeStateFormat = NodeStateFormat.Code,
                     OmitFluentApi = true
                 });
 
@@ -1492,8 +1498,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(
                 castTypes,
                 Is.All.StartsWith("global::"),
-                "every clone cast must name the type fully qualified: "
-                    + string.Join(", ", castTypes));
+                "every clone cast must name the type fully qualified: " +
+                string.Join(", ", castTypes));
         }
 
         /// <summary>
@@ -1663,7 +1669,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 .Where(n => !NodeStateGenerator.RequiresNewModifier(parent!, n))
                 .OrderBy(n => n, StringComparer.Ordinal)];
             string[] extra = [.. candidates
-                .Where(n => !inherited.Contains(n) && n != "Value" &&
+                .Where(n => !inherited.Contains(n) &&
+                    n != "Value" &&
                     NodeStateGenerator.RequiresNewModifier(parent!, n))
                 .OrderBy(n => n, StringComparer.Ordinal)];
 
@@ -1678,8 +1685,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
 
         private static HashSet<string> GetMembersVisibleToDerivedClasses(Type type)
         {
-            const BindingFlags kFlags = BindingFlags.Public | BindingFlags.NonPublic |
-                BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            const BindingFlags kFlags = BindingFlags.Public |
+                BindingFlags.NonPublic |
+                BindingFlags.Instance |
+                BindingFlags.Static |
+                BindingFlags.DeclaredOnly;
             var names = new HashSet<string>(StringComparer.Ordinal);
             for (Type current = type; current != null; current = current.BaseType!)
             {
@@ -1863,7 +1873,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 fileSystem,
                 string.Empty,
                 telemetry,
-                new GeneratorOptions { OmitFluentApi = true });
+                new GeneratorOptions
+                {
+                    NodeStateFormat = NodeStateFormat.Code,
+                    OmitFluentApi = true
+                });
 
             return fileSystem.CreatedFiles
                 .Where(c => Path.GetExtension(c) == ".cs")
@@ -1888,7 +1902,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 fileSystem,
                 string.Empty,
                 telemetry,
-                new GeneratorOptions { OmitFluentApi = true });
+                new GeneratorOptions
+                {
+                    NodeStateFormat = NodeStateFormat.Code,
+                    OmitFluentApi = true
+                });
 
             return fileSystem.CreatedFiles
                 .Where(c => Path.GetExtension(c) == ".cs")
@@ -1968,7 +1986,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 .Where(file => !file.Key.EndsWith(
                     ".TypeProxies.g.cs",
                     StringComparison.Ordinal));
-            var emitResult = OptimizationLevel.Debug
+            EmitResult emitResult = OptimizationLevel.Debug
                 .CreateCompilation("TypedMethodArguments.Generated")
                 .AddCode(
                     generatedNodeStateFiles.WithOpcUaCoreStubs(),

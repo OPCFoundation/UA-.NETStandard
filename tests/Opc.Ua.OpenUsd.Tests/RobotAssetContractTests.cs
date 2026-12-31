@@ -7,8 +7,8 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using Opc.Ua;
-using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Scene;
+using Opc.Ua.OpenUsd.Scene.Conversion;
 
 namespace Opc.Ua.OpenUsd.Tests
 {
@@ -213,7 +213,7 @@ namespace Opc.Ua.OpenUsd.Tests
             // A connector opens on the first camera the served root layer authors, because
             // framing the bounds of an enclosed scene automatically puts the eye inside the
             // fence. The overview therefore has to come before the overhead camera.
-            List<UsdPrim> cameras = stage.AllPrims()
+            var cameras = stage.AllPrims()
                 .Where(p => string.Equals(p.TypeName, "Camera", StringComparison.Ordinal))
                 .ToList();
 

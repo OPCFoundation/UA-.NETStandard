@@ -203,7 +203,7 @@ namespace Opc.Ua.Client.Tests.Roles
                     DiagnosticInfos = []
                 }));
 
-            var roles = await m_client.ListRolesAsync().ConfigureAwait(false);
+            IReadOnlyList<RoleInfo> roles = await m_client.ListRolesAsync().ConfigureAwait(false);
 
             Assert.That(roles, Has.Count.EqualTo(1));
             RoleInfo role = roles[0];

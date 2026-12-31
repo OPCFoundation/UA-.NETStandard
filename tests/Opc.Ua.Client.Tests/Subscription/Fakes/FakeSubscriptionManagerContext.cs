@@ -284,7 +284,8 @@ namespace Opc.Ua.Client.Subscriptions.Fakes
         /// Optional override of <see cref="WaitForSessionSubscriptionRoomAsync"/>.
         /// </summary>
         public Func<uint, IIngressWaitPolicy, CancellationToken, ValueTask<bool>>?
-            SessionSubscriptionRoomHandler { get; set; }
+            SessionSubscriptionRoomHandler
+        { get; set; }
 
         public ValueTask<bool> WaitForSessionSubscriptionRoomAsync(
             uint subscriptionId,

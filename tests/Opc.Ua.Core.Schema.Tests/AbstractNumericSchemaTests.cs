@@ -200,7 +200,7 @@ namespace Opc.Ua.Schema.Tests
 
         private static EvaluationResults Evaluate(IUaSchema schema, JsonNode instance)
         {
-            JsonSchema compiled = JsonSchema.FromText(
+            var compiled = JsonSchema.FromText(
                 schema.ToSchemaString(), new BuildOptions { SchemaRegistry = new SchemaRegistry() });
             return compiled.Evaluate(
                 JsonSerializer.SerializeToElement(instance),

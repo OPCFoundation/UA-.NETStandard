@@ -80,8 +80,9 @@ namespace Opc.Ua.Fuzzing
                     return 2;
                 }
                 if ((playback && parseResult.GetValue(outputOption) != null) ||
-                    (testcases && (parseResult.GetValue(inputOption) != null ||
-                        parseResult.GetValue(targetOption) != null)))
+                    (testcases &&
+                        (parseResult.GetValue(inputOption) != null ||
+                            parseResult.GetValue(targetOption) != null)))
                 {
                     Console.Error.WriteLine("--output is for generation; --input and --target are for playback.");
                     return 2;

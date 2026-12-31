@@ -280,8 +280,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 ClientEndpoints = new ArrayOf<ReverseConnectClientEndpoint>(
                 new ReverseConnectClientEndpoint[]
                 {
-                    new ReverseConnectClientEndpoint
-                    {
+                    new() {
                         EndpointUrl = endpointUrl
                     }
                 })
@@ -363,12 +362,10 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 ClientEndpoints = new ArrayOf<ReverseConnectClientEndpoint>(
                 new ReverseConnectClientEndpoint[]
                 {
-                    new ReverseConnectClientEndpoint
-                    {
+                    new() {
                         EndpointUrl = "opc.first://localhost:4840"
                     },
-                    new ReverseConnectClientEndpoint
-                    {
+                    new() {
                         EndpointUrl = "opc.missing://localhost:4840"
                     }
                 })
@@ -430,8 +427,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
                 new ArrayOf<ReverseConnectClientEndpoint>(
                 new ReverseConnectClientEndpoint[]
                 {
-                    new ReverseConnectClientEndpoint
-                    {
+                    new() {
                         EndpointUrl = "not a uri"
                     }
                 });

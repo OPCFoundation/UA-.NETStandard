@@ -26,12 +26,16 @@ namespace OpcUaPubSubJsonTests
     {
         private static readonly string[] s_applicationLayout =
             ["MessageId", "MessageType", "PublisherId", "Timestamp", "Description", "ServerCapabilities"];
+
         private static readonly string[] s_endpointsLayout =
             ["MessageId", "MessageType", "PublisherId", "Timestamp", "Endpoints"];
+
         private static readonly string[] s_cyclicStatusLayout =
             ["MessageId", "MessageType", "PublisherId", "Timestamp", "IsCyclic", "Status", "NextReportTime"];
+
         private static readonly string[] s_statusLayout =
             ["MessageId", "MessageType", "PublisherId", "IsCyclic", "Status"];
+
         private static readonly string[] s_metaDataLayout =
         [
             "MessageId", "MessageType", "PublisherId", "DataSetWriterId", "WriterGroupName",
@@ -215,8 +219,8 @@ namespace OpcUaPubSubJsonTests
                 Is.EqualTo("urn:app"));
             Assert.That(root.GetProperty("ServerCapabilities")[0].GetString(), Is.EqualTo("LDS"));
 
-            var decoded = await new JsonDecoder().TryDecodeAsync(bytes, ctx).ConfigureAwait(false)
-                as JsonDiscoveryMessage;
+            var decoded = await new JsonDecoder().TryDecodeAsync(bytes, ctx).ConfigureAwait(false) as
+                JsonDiscoveryMessage;
             Assert.That(decoded, Is.Not.Null);
             Assert.That(decoded!.Description!.ProductUri, Is.EqualTo("urn:product"));
             Assert.That(decoded.ApplicationInformation!.ApplicationType, Is.EqualTo(ApplicationType.Server));
@@ -269,8 +273,8 @@ namespace OpcUaPubSubJsonTests
             Assert.That(PropertyNames(root), Is.EqualTo(isCyclic ? s_cyclicStatusLayout : s_statusLayout));
             Assert.That(root.GetProperty("Status").GetInt32(), Is.EqualTo((int)PubSubState.Operational));
 
-            var decoded = await new JsonDecoder().TryDecodeAsync(bytes, ctx).ConfigureAwait(false)
-                as JsonDiscoveryMessage;
+            var decoded = await new JsonDecoder().TryDecodeAsync(bytes, ctx).ConfigureAwait(false) as
+                JsonDiscoveryMessage;
             Assert.That(decoded?.ApplicationStatus, Is.Not.Null);
             Assert.That(decoded!.ApplicationStatus!.IsCyclic, Is.EqualTo(isCyclic));
             Assert.That(decoded.ApplicationStatus.Status, Is.EqualTo(PubSubState.Operational));
@@ -300,8 +304,8 @@ namespace OpcUaPubSubJsonTests
 
             using var document = JsonDocument.Parse(bytes);
             Assert.That(PropertyNames(document.RootElement), Is.EqualTo(s_metaDataLayout));
-            var decoded = await new JsonDecoder().TryDecodeAsync(bytes, ctx).ConfigureAwait(false)
-                as Opc.Ua.PubSub.Encoding.Json.JsonMetaDataMessage;
+            var decoded = await new JsonDecoder().TryDecodeAsync(bytes, ctx).ConfigureAwait(false) as
+                Opc.Ua.PubSub.Encoding.Json.JsonMetaDataMessage;
             Assert.That(decoded, Is.Not.Null);
             Assert.That(decoded!.WriterGroupName, Is.EqualTo("WG"));
             Assert.That(decoded.DataSetWriterName, Is.EqualTo("DSW"));
@@ -317,6 +321,7 @@ namespace OpcUaPubSubJsonTests
             }
             return [.. names];
         }
+
         [Test]
         [TestSpec("7.2.5.5")]
         public async Task RoundTrip_PublisherEndpointsAsync()

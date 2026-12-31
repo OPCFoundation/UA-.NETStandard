@@ -247,8 +247,10 @@ namespace Opc.Ua.Client.Tests.ManagedSession
             }
 
             private readonly ITransportWaitingConnection m_connection;
+
             private readonly TaskCompletionSource<bool> m_started =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int m_callCount;
         }
 

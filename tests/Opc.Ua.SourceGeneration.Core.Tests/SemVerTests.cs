@@ -151,8 +151,8 @@ namespace Opc.Ua.SourceGeneration
             string? rightVersion,
             int expected)
         {
-            System.DateTime l = System.DateTime.Parse(leftDate, System.Globalization.CultureInfo.InvariantCulture);
-            System.DateTime r = System.DateTime.Parse(rightDate, System.Globalization.CultureInfo.InvariantCulture);
+            var l = System.DateTime.Parse(leftDate, System.Globalization.CultureInfo.InvariantCulture);
+            var r = System.DateTime.Parse(rightDate, System.Globalization.CultureInfo.InvariantCulture);
             Assert.That(
                 System.Math.Sign(SemVer.CompareModels(
                     leftModelVersion!, l, leftVersion!, rightModelVersion!, r, rightVersion!)),

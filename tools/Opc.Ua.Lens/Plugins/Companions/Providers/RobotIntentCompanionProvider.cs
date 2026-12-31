@@ -8,8 +8,8 @@ using System.Threading.Tasks;
 using Opc.Ua;
 using Opc.Ua.Robotics.Client.Intent;
 using Opc.Ua.RobotIntent;
-using RI = Opc.Ua.RobotIntent;
 using static UaLens.Plugins.Companions.CompanionMethodMetadata;
+using RI = Opc.Ua.RobotIntent;
 
 namespace UaLens.Plugins.Companions.Providers;
 
@@ -28,8 +28,10 @@ internal sealed partial class RobotIntentCompanionProvider : IPreparedCompanionP
     {
         m_policy = policy as IRoboticsSimulationPolicy;
         m_time = timeProvider ?? TimeProvider.System;
-        m_createTransport = createTransport ?? (static (context, controller) =>
-            new UaRobotIntentTransport(context.Session, controller, context.Telemetry, observeReconnect: false));
+
+        m_createTransport = createTransport ??
+            (static (context, controller) =>
+                new UaRobotIntentTransport(context.Session, controller, context.Telemetry, observeReconnect: false));
     }
 
     /// <inheritdoc/>
@@ -273,9 +275,15 @@ internal sealed partial class RobotIntentCompanionProvider : IPreparedCompanionP
     private readonly IRoboticsSimulationPolicy? m_policy;
     private readonly TimeProvider m_time;
     private readonly Func<CompanionContext, NodeId, IRobotIntentTransport> m_createTransport;
+
+
     private static readonly string[] s_controllerFields =
         ["OperationalMode", "Ready", "ControlOwner", "ActiveIntent", "ActiveMission", "MaxQueueDepth"];
+
+
     private static readonly string[] s_channelFields = ["ChannelId", "LeaseHolder", "LeaseExpiry"];
+
+
     private static readonly ArrayOf<IndustrialCompanionType> s_types =
         [new(RI.ObjectTypeIds.IntentControllerType, "DraftIntentController")];
 }

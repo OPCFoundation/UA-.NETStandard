@@ -110,7 +110,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase(true, false)]
         public async Task InvalidPreservationEnvelopeFailsTheSetWithDiagnosticsAsync(bool multiple, bool invalidRoot)
         {
-            WotDocument invalid = WotDocument.Parse(Encoding.UTF8.GetBytes("""{"uav:nodeSet":{}}"""));
+            var invalid = WotDocument.Parse(Encoding.UTF8.GetBytes("""{"uav:nodeSet":{}}"""));
             ArrayOf<WotDocumentSetEntry> entries = !multiple
                 ? [new WotDocumentSetEntry("root", invalid)]
                 : invalidRoot
@@ -151,6 +151,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 diagnostic.Severity == WotDiagnosticSeverity.Error &&
                 diagnostic.Location?.Reference == "external"), Is.True, Describe(result));
         }
+
         /// <summary>
         /// The resolver fallback also serves references of a multi-document set through the shared merge path.
         /// </summary>
@@ -219,7 +220,11 @@ namespace Opc.Ua.Types.Tests.Wot
                 return [];
             }
             return [.. result.Value.Items.Select(node =>
-                node.NodeId + "|" + node.BrowseName + "|" + string.Join(
+                node.NodeId +
+                "|" +
+                node.BrowseName +
+                "|" +
+                string.Join(
                     ",", (node.References ?? []).Select(reference =>
                         reference.ReferenceType + (reference.IsForward ? ">" : "<") + reference.Value)))];
         }

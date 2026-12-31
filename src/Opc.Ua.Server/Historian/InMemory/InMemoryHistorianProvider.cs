@@ -3357,8 +3357,10 @@ namespace Opc.Ua.Server.Historian.InMemory
                             m_index = m_chunks[m_chunk].Count - 1;
                         }
                     }
-                    return m_chunk >= 0 && m_chunk < m_chunks.Count &&
-                        m_index >= 0 && m_index < m_chunks[m_chunk].Count;
+                    return m_chunk >= 0 &&
+                        m_chunk < m_chunks.Count &&
+                        m_index >= 0 &&
+                        m_index < m_chunks[m_chunk].Count;
                 }
 
                 public void Reset()

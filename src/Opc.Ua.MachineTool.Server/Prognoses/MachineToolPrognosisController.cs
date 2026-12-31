@@ -43,17 +43,24 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Initializes an unpublished prognosis list without estimating times or commanding equipment.
         /// </summary>
-        public ValueTask InitializeAsync(MachineToolSnapshot snapshot, CancellationToken cancellationToken = default) =>
-            ApplyCoreAsync(snapshot, true, cancellationToken);
+        public ValueTask InitializeAsync(MachineToolSnapshot snapshot, CancellationToken cancellationToken = default)
+        {
+            return ApplyCoreAsync(snapshot, true, cancellationToken);
+        }
 
         /// <summary>
         /// Updates a directly composed prognosis module. Whole-machine updates use the containing runtime.
         /// </summary>
-        public ValueTask ApplyAsync(MachineToolSnapshot snapshot, CancellationToken cancellationToken = default) =>
-            ApplyCoreAsync(snapshot, false, cancellationToken);
+        public ValueTask ApplyAsync(MachineToolSnapshot snapshot, CancellationToken cancellationToken = default)
+        {
+            return ApplyCoreAsync(snapshot, false, cancellationToken);
+        }
 
         /// <inheritdoc/>
-        public ValueTask DisposeAsync() => m_publisher.DisposeAsync();
+        public ValueTask DisposeAsync()
+        {
+            return m_publisher.DisposeAsync();
+        }
 
         /// <summary>
         /// Gets whether this execution is inside a module-owned callback.
@@ -105,8 +112,9 @@ namespace Opc.Ua.MachineTool.Server
             {
                 return;
             }
-            PrognosisListState list = State ?? m_context.Context.CreateInstanceOfPrognosisListType(
-                m_notification, ModelName(BrowseNames.Prognoses));
+            PrognosisListState list = State ??
+                m_context.Context.CreateInstanceOfPrognosisListType(
+                    m_notification, ModelName(BrowseNames.Prognoses));
             batch.Root = list;
             batch.ReportChanges = Has(MachineToolFeatures.DynamicPrognoses);
             if (State == null)
@@ -348,7 +356,7 @@ namespace Opc.Ua.MachineTool.Server
         private static void Optional(
             Batch batch, BaseVariableState? node, string? value, MachineToolSampleInfo sample)
         {
-            if ((node == null) != (value == null))
+            if (node == null != (value == null))
             {
                 throw Invalid("A selected prognosis component has no provider observation.");
             }
@@ -364,7 +372,7 @@ namespace Opc.Ua.MachineTool.Server
         private static void Reference(
             Batch batch, BaseVariableState? node, NodeId target, MachineToolSampleInfo sample)
         {
-            if ((node == null) != target.IsNull)
+            if (node == null != target.IsNull)
             {
                 throw Invalid("The affected-entity component must match the actually modeled entity.");
             }
@@ -399,18 +407,26 @@ namespace Opc.Ua.MachineTool.Server
         /// <summary>
         /// Qualifies a standard MachineTool declaration.
         /// </summary>
-        private QualifiedName ModelName(string name) =>
-            new(name, (ushort)m_context.Context.NamespaceUris.GetIndex(Namespaces.MachineTool));
+        private QualifiedName ModelName(string name)
+        {
+            return new(name, (ushort)m_context.Context.NamespaceUris.GetIndex(Namespaces.MachineTool));
+        }
 
         /// <summary>
         /// Qualifies a per-instance provider key.
         /// </summary>
-        private QualifiedName InstanceName(string name) => new(name, m_context.InstanceNamespaceIndex);
+        private QualifiedName InstanceName(string name)
+        {
+            return new(name, m_context.InstanceNamespaceIndex);
+        }
 
         /// <summary>
         /// Tests an explicit instance capability.
         /// </summary>
-        private bool Has(MachineToolFeatures feature) => (m_options.Features & feature) != 0;
+        private bool Has(MachineToolFeatures feature)
+        {
+            return (m_options.Features & feature) != 0;
+        }
 
         /// <summary>
         /// Stores the actual generated node and its resolved coherent observation.

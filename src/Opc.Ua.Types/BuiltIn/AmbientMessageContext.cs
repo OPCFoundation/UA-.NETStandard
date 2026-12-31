@@ -108,7 +108,9 @@ namespace Opc.Ua
             }
         }
 
-        // Ambient (keep): deserialization and telemetry context by design; grants no lifecycle or routing authority.
+        /// <summary>
+        /// Ambient (keep): deserialization and telemetry context by design; grants no lifecycle or routing authority.
+        /// </summary>
         private static readonly AsyncLocal<AmbientMessageContext> s_current = new();
     }
 }

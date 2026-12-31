@@ -340,7 +340,8 @@ public sealed class ConfiguredIdentityProviderTests
             Does.Not.Contain("TokenData").And.Not.Contain("IssuerEndpointUrl").And.Not.Contain("TokenHandler"));
         access.Verify(value => value.AcquireAsync(
             It.Is<AuthorizationServerMetadata>(metadata => metadata.AuthorityUri == k_authority &&
-                metadata.ResourceUri == k_resource && metadata.TokenEndpoint == null),
+                metadata.ResourceUri == k_resource &&
+                metadata.TokenEndpoint == null),
             It.IsAny<CancellationToken>()), Times.Exactly(2));
         await ConnectionCredentials.ReleaseIdentityAsync(first).ConfigureAwait(false);
         await ConnectionCredentials.ReleaseIdentityAsync(second).ConfigureAwait(false);
@@ -508,8 +509,11 @@ public sealed class ConfiguredIdentityProviderTests
             PolicyId = "jwt",
             SecurityPolicyUri = SecurityPolicies.Basic256Sha256,
             IssuedTokenType = Profiles.JwtUserToken,
-            IssuerEndpointUrl = "{\"authorityUri\":\"" + k_authority + "\",\"ua:resourceUri\":\"" +
-                k_resource + "\",\"tokenEndpoint\":\"https://ignored.example.test/token\"}"
+            IssuerEndpointUrl = "{\"authorityUri\":\"" +
+                k_authority +
+                "\",\"ua:resourceUri\":\"" +
+                k_resource +
+                "\",\"tokenEndpoint\":\"https://ignored.example.test/token\"}"
         };
         EndpointDescription endpoint = Endpoint(policy);
         return (endpoint, ConnectionProfile.Create(endpoint, policy, SubscriptionEngineKind.ChannelV2,

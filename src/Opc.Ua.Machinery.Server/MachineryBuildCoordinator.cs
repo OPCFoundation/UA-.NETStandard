@@ -23,6 +23,9 @@ namespace Opc.Ua.Machinery.Server
         /// creating it on first use. It lives exactly as long as the manager.
         /// </summary>
         /// <param name="manager">The node manager to coordinate.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static MachineryBuildCoordinator Get(DiNodeManager manager)
         {
             if (manager == null)
@@ -45,6 +48,11 @@ namespace Opc.Ua.Machinery.Server
         /// <param name="namespaceIndex">The namespace to allocate in.</param>
         /// <param name="node">The node the NodeId is reserved for.</param>
         /// <returns>The reserved NodeId.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="manager"/> compares equal to <see langword="null"/>;
+        /// <paramref name="node"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public NodeId ReserveNodeId(
             DiNodeManager manager,
             ushort namespaceIndex,
@@ -102,6 +110,9 @@ namespace Opc.Ua.Machinery.Server
         /// </summary>
         /// <param name="nodeId">The reserved NodeId.</param>
         /// <param name="node">The node that must own the reservation.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="node"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void ReleaseNodeId(NodeId nodeId, NodeState node)
         {
             if (node == null)
@@ -132,6 +143,9 @@ namespace Opc.Ua.Machinery.Server
         /// the address space does not keep its identifier.
         /// </summary>
         /// <param name="node">The node whose reservations are released.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="node"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public void ReleaseNodeId(NodeState node)
         {
             if (node == null)
@@ -243,6 +257,11 @@ namespace Opc.Ua.Machinery.Server
         /// The name is already taken, or <paramref name="parent"/> has no
         /// NodeId.
         /// </exception>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="parent"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public IDisposable ReserveRootBrowseName(
             ISystemContext context,
             NodeState parent,
@@ -345,10 +364,13 @@ namespace Opc.Ua.Machinery.Server
         private static readonly ConditionalWeakTable<
             DiNodeManager,
             ResourceCleanup> s_managerCoordinators = new();
+
         private readonly Dictionary<ushort, NamespaceNodeIdReservations>
             m_nodeIdReservations = [];
+
         private readonly Dictionary<NodeId, HashSet<QualifiedName>>
             m_rootBrowseNameReservations = [];
+
         private readonly List<IAsyncDisposable> m_resources = [];
 
         private readonly Lock m_lock = new();

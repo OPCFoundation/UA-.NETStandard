@@ -284,8 +284,8 @@ namespace Opc.Ua.Gds.Server.AliasNames
                     (uint)NodeClass.Object).ConfigureAwait(false);
                 foreach (ReferenceDescription reference in children.ToArray() ?? [])
                 {
-                    NodeId childId = ExpandedNodeId.ToNodeId(reference.NodeId, m_session.NamespaceUris);
-                    NodeId typeDefinition = ExpandedNodeId.ToNodeId(
+                    var childId = ExpandedNodeId.ToNodeId(reference.NodeId, m_session.NamespaceUris);
+                    var typeDefinition = ExpandedNodeId.ToNodeId(
                         reference.TypeDefinition, m_session.NamespaceUris);
                     if (childId.IsNull || typeDefinition.IsNull || string.IsNullOrEmpty(reference.BrowseName.Name))
                     {

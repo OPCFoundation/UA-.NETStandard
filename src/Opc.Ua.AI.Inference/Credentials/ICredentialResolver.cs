@@ -258,7 +258,7 @@ namespace Opc.Ua.AI.Inference
             try
             {
                 using System.IO.FileStream stream = System.IO.File.OpenRead(configPath);
-                using JsonDocument document = JsonDocument.Parse(stream);
+                using var document = JsonDocument.Parse(stream);
                 if (!document.RootElement.TryGetProperty("credential_source", out JsonElement source) ||
                     !source.TryGetProperty("file", out JsonElement file) ||
                     file.ValueKind != JsonValueKind.String)

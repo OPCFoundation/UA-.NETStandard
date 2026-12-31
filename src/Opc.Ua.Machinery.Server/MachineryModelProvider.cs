@@ -174,6 +174,9 @@ namespace Opc.Ua.Machinery.Server
         /// <summary>
         /// Validates the configured Machinery parts and instance namespace.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="options"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static MachineryServerOptions ValidateOptions(MachineryServerOptions options)
         {
             if (options == null)

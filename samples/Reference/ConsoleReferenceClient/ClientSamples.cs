@@ -1919,6 +1919,7 @@ namespace Quickstarts
         [LoggerMessage(EventId = 9100 + 30, Level = LogLevel.Information,
             Message = " + {DictionaryName}")]
         public static partial void DictionaryName(this ILogger logger, string? dictionaryName);
+
         [LoggerMessage(EventId = 9100 + 31, Level = LogLevel.Information,
             Message = " -- {NodeId}:{BrowseName}")]
         public static partial void DictionaryType(this ILogger logger, NodeId nodeId, QualifiedName browseName);

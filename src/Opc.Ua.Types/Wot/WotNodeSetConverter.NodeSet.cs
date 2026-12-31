@@ -1090,7 +1090,7 @@ namespace Opc.Ua.Wot
                         writer, variable, namespaceUris, nodeSet, defaultLocale,
                         facets, owner, referenceTypeNames, documentLocale, scalarContext);
                     AddOptionalAffordance(optionalAffordances, "properties", propertyKeys[ii], variable, nodeSet);
-                    if (reportUnruledTypeAffordances && root is (UAObjectType or UAVariableType))
+                    if (reportUnruledTypeAffordances && root is UAObjectType or UAVariableType)
                     {
                         ReportUnruledTypeAffordance(
                             diagnostics, "properties", propertyKeys[ii], variable, nodeSet, documentHref);
@@ -1130,7 +1130,7 @@ namespace Opc.Ua.Wot
                         writer, method, namespaceUris, nodeSet, defaultLocale, root, arguments,
                         condition, referenceTypeNames, scalarContext);
                     AddOptionalAffordance(optionalAffordances, "actions", key, method, nodeSet);
-                    if (reportUnruledTypeAffordances && root is (UAObjectType or UAVariableType))
+                    if (reportUnruledTypeAffordances && root is UAObjectType or UAVariableType)
                     {
                         ReportUnruledTypeAffordance(diagnostics, "actions", key, method, nodeSet, documentHref);
                     }
@@ -1207,7 +1207,7 @@ namespace Opc.Ua.Wot
                 WotDiagnosticSeverity.Warning,
                 WotDiagnosticCode.UnruledTypeAffordance,
                 "The type member has no supported local modelling rule. The exporter cannot infer a tm:optional " +
-                    "entry from this member; check the effective declaration.",
+                "entry from this member; check the effective declaration.",
                 new WotLocation(
                     jsonPointer: "/" + collection + "/" + EscapePointerToken(key),
                     nodeId: node.NodeId,

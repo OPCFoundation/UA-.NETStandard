@@ -147,12 +147,12 @@ namespace Opc.Ua.Types.Tests.BuiltIn
             clock.Advance(TimeSpan.FromMilliseconds(10));
 
             using var start = new Barrier(3);
-            Task sweeper = Task.Run(() =>
+            var sweeper = Task.Run(() =>
             {
                 start.SignalAndWait();
                 monitor.Sweep();
             });
-            Task canceller = Task.Run(() =>
+            var canceller = Task.Run(() =>
             {
                 start.SignalAndWait();
                 for (int ii = attempts - 1; ii >= 0; ii--)
@@ -160,7 +160,7 @@ namespace Opc.Ua.Types.Tests.BuiltIn
                     cancelWon[ii] = lifetimes[ii].TryCancel(StatusCodes.BadUnexpectedError);
                 }
             });
-            Task completer = Task.Run(() =>
+            var completer = Task.Run(() =>
             {
                 start.SignalAndWait();
                 for (int ii = 0; ii < attempts; ii += 2)

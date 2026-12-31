@@ -423,6 +423,7 @@ namespace Opc.Ua
 
         /// <summary>The serving revision from which this private graph was copied.</summary>
         private long m_captureRevision;
+
         private long m_revision
         {
             get => m_storage.Revision;
@@ -539,7 +540,10 @@ namespace Opc.Ua
 
             /// <summary>Checks whether this storage still uses the specified graph.</summary>
             /// <param name="graph">The graph to check.</param>
-            internal bool UsesGraph(RegistrationGraph graph) => ReferenceEquals(m_graph, graph);
+            internal bool UsesGraph(RegistrationGraph graph)
+            {
+                return ReferenceEquals(m_graph, graph);
+            }
 
             /// <summary>Serializes access through every bound handle.</summary>
             internal readonly Lock Gate = new();

@@ -56,7 +56,6 @@ namespace Opc.Ua.Server
                 m_pushConfiguration);
         }
 
-
         private readonly ApplicationConfiguration m_applicationConfiguration;
         private readonly IServerInternal m_server;
         private readonly PushConfigurationDependencies m_pushConfiguration;

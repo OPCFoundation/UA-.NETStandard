@@ -261,7 +261,7 @@ namespace Opc.Ua.Server.Tests
         public void SharedLogicalChannelCachesSeveralPeersWithoutCrossPeerOwnerReuse()
         {
             using DefaultServerResourceIsolationProvider provider = CreateProvider(Options());
-            string channelId = new string("shared-https-listener".ToCharArray());
+            string channelId = new("shared-https-listener".ToCharArray());
             var contexts = new SecureChannelContext[4];
             var owners = new ResourceIsolationOwner[4];
             for (int ii = 0; ii < contexts.Length; ii++)
@@ -985,7 +985,7 @@ namespace Opc.Ua.Server.Tests
         [Test]
         public void RuntimePlanPreservesTotalsAndRejectsInvalidCapacityWithoutOverflow()
         {
-            var options = Options();
+            ServerResourceIsolationOptions options = Options();
             ApplicationConfiguration configuration = Configuration();
             ServerResourceIsolationPlan plan = options.CreateRuntimePlan(configuration, new ServerRateLimitOptions(),
                 new ChunkReassemblyBudget(100, 50));
@@ -1097,7 +1097,8 @@ namespace Opc.Ua.Server.Tests
             // the parked stage also holds the Publish requests every Session may keep
             ResourceIsolationStagePlan parked = plan.GetStage(ResourceIsolationStage.ParkedRequest);
             ServerConfiguration server = configuration.ServerConfiguration;
-            long parkedShared = 150 + (server.MaxSessionCount * server.MaxPublishRequestCount) +
+            long parkedShared = 150 +
+                (server.MaxSessionCount * server.MaxPublishRequestCount) +
                 server.MaxSubscriptionCount;
             Assert.That(parked.SharedCapacity, Is.EqualTo(parkedShared));
             Assert.That(parked.Capacity, Is.EqualTo(parkedShared + floors));

@@ -94,13 +94,13 @@ namespace Opc.Ua.Core.TestFramework
         /// </remarks>
         public Certificate CreateRsaCertificate(string subjectName, int keySizeInBits = 2048)
         {
-            RSA softwareKey = RSA.Create(keySizeInBits);
+            var softwareKey = RSA.Create(keySizeInBits);
             var request = new CertificateRequest(
                 subjectName, softwareKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             using X509Certificate2 selfSigned = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
 
-            using Certificate publicOnly = Certificate.FromRawData(selfSigned.RawData);
+            using var publicOnly = Certificate.FromRawData(selfSigned.RawData);
             Certificate stored = publicOnly.CopyWithDetachedPrivateKey(
                 new NonExportableRsa(softwareKey, ownsKey: true));
 
@@ -117,12 +117,12 @@ namespace Opc.Ua.Core.TestFramework
         /// <returns>The stored certificate, including its non extractable key.</returns>
         public Certificate CreateEcdsaCertificate(string subjectName, ECCurve curve)
         {
-            ECDsa softwareKey = ECDsa.Create(curve);
+            var softwareKey = ECDsa.Create(curve);
             var request = new CertificateRequest(subjectName, softwareKey, HashAlgorithmName.SHA256);
             using X509Certificate2 selfSigned = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
 
-            using Certificate publicOnly = Certificate.FromRawData(selfSigned.RawData);
+            using var publicOnly = Certificate.FromRawData(selfSigned.RawData);
             Certificate stored = publicOnly.CopyWithDetachedPrivateKey(
                 new NonExportableECDsa(softwareKey, ownsKey: true));
 
@@ -144,7 +144,7 @@ namespace Opc.Ua.Core.TestFramework
                 foreach (Certificate certificate in m_certificates.Values)
                 {
                     // Add takes its own reference, so this handle has to be released.
-                    using Certificate copy = Certificate.FromRawData(certificate.RawData);
+                    using var copy = Certificate.FromRawData(certificate.RawData);
                     results.Add(copy);
                 }
             }
@@ -229,7 +229,7 @@ namespace Opc.Ua.Core.TestFramework
                     m_certificates.TryGetValue(thumbprint, out Certificate? certificate))
                 {
                     // Add takes its own reference, so this handle has to be released.
-                    using Certificate copy = Certificate.FromRawData(certificate.RawData);
+                    using var copy = Certificate.FromRawData(certificate.RawData);
                     results.Add(copy);
                 }
             }
@@ -453,19 +453,29 @@ namespace Opc.Ua.Core.TestFramework
             }
 
             public Task<CertificateCollection> EnumerateAsync(CancellationToken ct = default)
-                => Store.EnumerateAsync(ct);
+            {
+                return Store.EnumerateAsync(ct);
+            }
 
             public Task AddAsync(Certificate certificate, char[]? password = null, CancellationToken ct = default)
-                => Store.AddAsync(certificate, password, ct);
+            {
+                return Store.AddAsync(certificate, password, ct);
+            }
 
             public Task AddRejectedAsync(CertificateCollection certificates, int maxCertificates, CancellationToken ct = default)
-                => Store.AddRejectedAsync(certificates, maxCertificates, ct);
+            {
+                return Store.AddRejectedAsync(certificates, maxCertificates, ct);
+            }
 
             public Task<bool> DeleteAsync(string thumbprint, CancellationToken ct = default)
-                => Store.DeleteAsync(thumbprint, ct);
+            {
+                return Store.DeleteAsync(thumbprint, ct);
+            }
 
             public Task<CertificateCollection> FindByThumbprintAsync(string thumbprint, CancellationToken ct = default)
-                => Store.FindByThumbprintAsync(thumbprint, ct);
+            {
+                return Store.FindByThumbprintAsync(thumbprint, ct);
+            }
 
             public Task<Certificate?> LoadPrivateKeyAsync(
                 string thumbprint,
@@ -474,23 +484,35 @@ namespace Opc.Ua.Core.TestFramework
                 NodeId certificateType,
                 char[]? password,
                 CancellationToken ct = default)
-                => Store.LoadPrivateKeyAsync(
-                    thumbprint, subjectName, applicationUri, certificateType, password, ct);
+            {
+                return Store.LoadPrivateKeyAsync(
+                                thumbprint, subjectName, applicationUri, certificateType, password, ct);
+            }
 
             public Task<StatusCode> IsRevokedAsync(Certificate issuer, Certificate certificate, CancellationToken ct = default)
-                => Store.IsRevokedAsync(issuer, certificate, ct);
+            {
+                return Store.IsRevokedAsync(issuer, certificate, ct);
+            }
 
             public Task<X509CRLCollection> EnumerateCRLsAsync(CancellationToken ct = default)
-                => Store.EnumerateCRLsAsync(ct);
+            {
+                return Store.EnumerateCRLsAsync(ct);
+            }
 
             public Task<X509CRLCollection> EnumerateCRLsAsync(Certificate issuer, bool validateUpdateTime = true, CancellationToken ct = default)
-                => Store.EnumerateCRLsAsync(issuer, validateUpdateTime, ct);
+            {
+                return Store.EnumerateCRLsAsync(issuer, validateUpdateTime, ct);
+            }
 
             public Task AddCRLAsync(X509CRL crl, CancellationToken ct = default)
-                => Store.AddCRLAsync(crl, ct);
+            {
+                return Store.AddCRLAsync(crl, ct);
+            }
 
             public Task<bool> DeleteCRLAsync(X509CRL crl, CancellationToken ct = default)
-                => Store.DeleteCRLAsync(crl, ct);
+            {
+                return Store.DeleteCRLAsync(crl, ct);
+            }
 
             public void Dispose()
             {

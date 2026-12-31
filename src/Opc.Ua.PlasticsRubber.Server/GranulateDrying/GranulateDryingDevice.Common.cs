@@ -294,7 +294,8 @@ namespace Opc.Ua.GranulateDrying.Server
                 UpperTolerance2 = Number(parameter.UpperTolerance2)
             };
             bool automatic = parameter.AutomaticMonitoring != null &&
-                values[parameter.AutomaticMonitoring.NodeId].WrappedValue.TryGetValue(out bool enabled) && enabled;
+                values[parameter.AutomaticMonitoring.NodeId].WrappedValue.TryGetValue(out bool enabled) &&
+                enabled;
             return (limits, automatic);
 
             double? Number(BaseVariableState? variable)

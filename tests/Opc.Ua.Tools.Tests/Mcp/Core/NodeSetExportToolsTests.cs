@@ -146,7 +146,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     sessionName: kNodeSetSessionName)
                     .ConfigureAwait(false);
 
-                using JsonDocument document = JsonDocument.Parse(json);
+                using var document = JsonDocument.Parse(json);
                 JsonElement root = document.RootElement;
                 string filePath = GetRequiredProperty(root, "filePath")
                     .GetString()!;
@@ -178,7 +178,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     sessionName: kNodeSetSessionName)
                     .ConfigureAwait(false);
 
-                using JsonDocument document = JsonDocument.Parse(json);
+                using var document = JsonDocument.Parse(json);
                 JsonElement root = document.RootElement;
                 JsonElement files = GetRequiredProperty(root, "files");
 

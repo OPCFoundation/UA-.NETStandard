@@ -158,5 +158,4 @@ namespace Opc.Ua.PubSub.Mqtt.Internal
             this ILogger logger,
             Exception exception);
     }
-
 }

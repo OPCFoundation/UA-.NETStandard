@@ -179,7 +179,8 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
                     -6.75, It.IsAny<CancellationToken>())).Returns(default(ValueTask));
             }
             await using var binding = new MonitoredParameterBinding(node, m_context, provider.Object, AllowAccess());
-            byte originalBits = (byte)(AccessLevels.CurrentRead | AccessLevels.HistoryRead |
+            byte originalBits = (byte)(AccessLevels.CurrentRead |
+                AccessLevels.HistoryRead |
                 (initialAutomatic ? 0 : AccessLevels.CurrentWrite));
             foreach (AnalogItemState<double> tolerance in tolerances)
             {
@@ -212,7 +213,8 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
             Assert.That(automatic.Value, Is.EqualTo(finallyAutomatic));
             Assert.That(automatic.StatusCode, Is.EqualTo(reject
                 ? StatusCodes.UncertainDataSubNormal : StatusCodes.Good));
-            byte finalBits = (byte)(AccessLevels.CurrentRead | AccessLevels.HistoryRead |
+            byte finalBits = (byte)(AccessLevels.CurrentRead |
+                AccessLevels.HistoryRead |
                 (finallyAutomatic ? 0 : AccessLevels.CurrentWrite));
             foreach (AnalogItemState<double> tolerance in tolerances)
             {

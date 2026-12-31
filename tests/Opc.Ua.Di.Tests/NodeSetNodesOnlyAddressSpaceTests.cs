@@ -148,8 +148,10 @@ namespace Opc.Ua.Di.Tests
         private static string[] Nodes(UANodeSet nodeSet)
         {
             return [.. nodeSet.Items!.Select(node =>
-                node.GetType().Name + " " +
-                Normalize(nodeSet, node.NodeId!) + " " +
+                node.GetType().Name +
+                " " +
+                Normalize(nodeSet, node.NodeId!) +
+                " " +
                 NormalizeBrowseName(nodeSet, node.BrowseName!))];
         }
 
@@ -192,8 +194,11 @@ namespace Opc.Ua.Di.Tests
                     if (target.StartsWith(kModelUri + ";", StringComparison.Ordinal) &&
                         !nodeIds.Contains(target))
                     {
-                        unresolved.Add(Normalize(nodeSet, node.NodeId!) + " " +
-                            Normalize(nodeSet, reference.ReferenceType!) + " " + target);
+                        unresolved.Add(Normalize(nodeSet, node.NodeId!) +
+                            " " +
+                            Normalize(nodeSet, reference.ReferenceType!) +
+                            " " +
+                            target);
                     }
                 }
             }
@@ -204,7 +209,8 @@ namespace Opc.Ua.Di.Tests
         {
             NodeIdAlias? alias = nodeSet.Aliases?.FirstOrDefault(a => a.Alias == nodeId);
             var parsed = NodeId.Parse(alias?.Value ?? nodeId);
-            return NamespaceUri(nodeSet, parsed.NamespaceIndex) + ";" +
+            return NamespaceUri(nodeSet, parsed.NamespaceIndex) +
+                ";" +
                 parsed.WithNamespaceIndex(0);
         }
 

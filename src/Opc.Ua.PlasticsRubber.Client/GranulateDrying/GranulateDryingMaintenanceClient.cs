@@ -5,6 +5,7 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
 using Opc.Ua.PlasticsRubber;
 using static Opc.Ua.GranulateDrying.Client.GranulateDryingClientContext;
 
@@ -77,8 +78,9 @@ namespace Opc.Ua.GranulateDrying.Client
                 throw new ArgumentOutOfRangeException(nameof(maximumBytes));
             }
             FileTypeClient file = await Proxy.GetMaintenanceInstructionsAsync(m_context.Telemetry, cancellationToken)
-                .ConfigureAwait(false) ?? throw new ServiceResultException(StatusCodes.BadNotSupported);
-            uint handle = await file.OpenAsync(1, cancellationToken).ConfigureAwait(false);
+                .ConfigureAwait(false) ??
+                throw new ServiceResultException(StatusCodes.BadNotSupported);
+            uint handle = await file.OpenOwnedAsync(1, cancellationToken).ConfigureAwait(false);
             bool readingFailed = false;
             try
             {
@@ -114,7 +116,8 @@ namespace Opc.Ua.GranulateDrying.Client
                 {
                     await file.CloseAsync(handle, CancellationToken.None).ConfigureAwait(false);
                 }
-                catch (ServiceResultException) when (readingFailed)
+                catch (Exception ex) when (readingFailed &&
+                    ex is ServiceResultException or ComplexTypeDeliveryException)
                 {
                     // A lost session already releases its handles; preserve the original read/cancellation failure.
                 }
@@ -124,8 +127,10 @@ namespace Opc.Ua.GranulateDrying.Client
         /// <summary>
         /// Creates an inherited common maintenance number.
         /// </summary>
-        private GranulateDryingVariable<double> Number(string member) =>
-            m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false, Common(member));
+        private GranulateDryingVariable<double> Number(string member)
+        {
+            return m_context.Variable(Proxy.ObjectId, GranulateDryingCodecs.Double, false, Common(member));
+        }
 
         /// <summary>
         /// The connected-session context.

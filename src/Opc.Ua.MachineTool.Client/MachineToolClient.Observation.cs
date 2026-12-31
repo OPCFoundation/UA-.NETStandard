@@ -143,7 +143,8 @@ namespace Opc.Ua.MachineTool.Client
                             QueueSize = 100,
                             DiscardOldest = false
                         }),
-                        out IMonitoredItem? monitoredItem) || monitoredItem == null)
+                        out IMonitoredItem? monitoredItem) ||
+                        monitoredItem == null)
                     {
                         throw new ServiceResultException(StatusCodes.BadUnexpectedError,
                             "The observation monitored item could not be registered.");

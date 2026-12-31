@@ -116,8 +116,10 @@ namespace Opc.Ua.IA.Server
             if ((WindowDuration.HasValue && WindowNumberOfValues.HasValue) ||
                 (!Rolling && (WindowDuration.HasValue || WindowNumberOfValues.HasValue)) ||
                 (Rolling && ResetCondition != null) ||
-                (WindowDuration is double duration && (double.IsNaN(duration) ||
-                    double.IsInfinity(duration) || duration <= 0)) ||
+                (WindowDuration is double duration &&
+                    (double.IsNaN(duration) ||
+                        double.IsInfinity(duration) ||
+                    duration <= 0)) ||
                 WindowNumberOfValues == 0)
             {
                 throw new ArgumentException("Select aggregate metadata or at most one positive rolling window.");
@@ -167,9 +169,12 @@ namespace Opc.Ua.IA.Server
             for (int i = 0; i < components.Count; i++)
             {
                 BaseVariableState component = components[i];
-                if (component == null || component.NodeId.IsNull || component is PropertyState ||
+                if (component == null ||
+                    component.NodeId.IsNull ||
+                    component is PropertyState ||
                     component.ReferenceTypeId == Opc.Ua.ReferenceTypeIds.HasProperty ||
-                    component.NodeId == state.NodeId || !names.Add(component.NodeId))
+                    component.NodeId == state.NodeId ||
+                    !names.Add(component.NodeId))
                 {
                     throw new ArgumentException(
                         "Statistic components need distinct, assigned NodeIds.", nameof(components));
@@ -181,7 +186,9 @@ namespace Opc.Ua.IA.Server
             for (int i = 0; i < m_companions.Count; i++)
             {
                 BaseVariableState companion = m_companions[i];
-                if (companion == null || companion.NodeId.IsNull || companion.NodeId == state.NodeId ||
+                if (companion == null ||
+                    companion.NodeId.IsNull ||
+                    companion.NodeId == state.NodeId ||
                     !names.Add(companion.NodeId))
                 {
                     throw new ArgumentException(
@@ -203,11 +210,11 @@ namespace Opc.Ua.IA.Server
                     throw new ArgumentException("The object already contains statistics metadata.", nameof(state));
                 }
             }
-            NodeId interfaceId = ExpandedNodeId.ToNodeId(
+            var interfaceId = ExpandedNodeId.ToNodeId(
                 m_options.Rolling ? ObjectTypeIds.IRollingStatisticsType : ObjectTypeIds.IAggregateStatisticsType,
                 context.NamespaceUris);
             state.AddReference(Opc.Ua.ReferenceTypeIds.HasInterface, false, interfaceId);
-            NodeId statisticReference = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasStatisticComponent,
+            var statisticReference = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasStatisticComponent,
                 context.NamespaceUris);
             for (int i = 0; i < components.Count; i++)
             {
@@ -299,6 +306,9 @@ namespace Opc.Ua.IA.Server
         /// <summary>
         /// Authorizes and resets the complete collection, publishing only a successful committed snapshot.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="requestContext"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The reset and publication gates remain held until committed notifications complete. Notification
         /// sinks must not await or synchronously block on another refresh or reset through this binding.
@@ -367,7 +377,7 @@ namespace Opc.Ua.IA.Server
             CancellationToken cancellationToken)
         {
             var identities = new HashSet<NodeId>();
-            NodeId statisticsType = ExpandedNodeId.ToNodeId(ObjectTypeIds.IStatisticsType, context.NamespaceUris);
+            var statisticsType = ExpandedNodeId.ToNodeId(ObjectTypeIds.IStatisticsType, context.NamespaceUris);
             for (int i = 0; i < groups.Count; i++)
             {
                 BaseObjectState group = groups[i];
@@ -400,7 +410,7 @@ namespace Opc.Ua.IA.Server
                     {
                         if (!reference.IsInverse && reference.ReferenceTypeId == Opc.Ua.ReferenceTypeIds.HasInterface)
                         {
-                            NodeId implemented = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
+                            var implemented = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
                             if (implemented == statisticsType ||
                                 context.TypeTable.IsTypeOf(implemented, statisticsType))
                             {
@@ -410,8 +420,9 @@ namespace Opc.Ua.IA.Server
                             }
                         }
                     }
-                    if (node is BaseVariableState variable && variable.ReferenceTypeId !=
-                        Opc.Ua.ReferenceTypeIds.HasProperty)
+                    if (node is BaseVariableState variable &&
+                        variable.ReferenceTypeId !=
+                            Opc.Ua.ReferenceTypeIds.HasProperty)
                     {
                         if (!quantities.Contains(variable.NodeId))
                         {
@@ -467,7 +478,7 @@ namespace Opc.Ua.IA.Server
                 {
                     if (!reference.IsInverse && reference.ReferenceTypeId == Opc.Ua.ReferenceTypeIds.HasInterface)
                     {
-                        NodeId implemented = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
+                        var implemented = ExpandedNodeId.ToNodeId(reference.TargetId, context.NamespaceUris);
                         if (implemented == statisticsType || context.TypeTable.IsTypeOf(implemented, statisticsType))
                         {
                             throw new ArgumentException(
@@ -507,7 +518,9 @@ namespace Opc.Ua.IA.Server
         /// </summary>
         private void Publish(IaStatisticsSnapshot snapshot, CancellationToken cancellationToken = default)
         {
-            if (snapshot == null || snapshot.StartTime.IsNull || snapshot.Values.Count != m_components.Count ||
+            if (snapshot == null ||
+                snapshot.StartTime.IsNull ||
+                snapshot.Values.Count != m_components.Count ||
                 snapshot.CompanionValues.Count != m_companions.Count)
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
@@ -518,8 +531,10 @@ namespace Opc.Ua.IA.Server
             if (m_options.Composition != null)
             {
                 var identities = new HashSet<NodeId>();
-                if (State.NodeId.IsNull || StartTime.NodeId.IsNull ||
-                    !identities.Add(State.NodeId) || !identities.Add(StartTime.NodeId))
+                if (State.NodeId.IsNull ||
+                    StartTime.NodeId.IsNull ||
+                    !identities.Add(State.NodeId) ||
+                    !identities.Add(StartTime.NodeId))
                 {
                     throw new ServiceResultException(StatusCodes.BadConfigurationError,
                         "The collection and its start time need distinct assigned publication identities.");
@@ -583,11 +598,11 @@ namespace Opc.Ua.IA.Server
                 value = value.WithWrappedValue(
                     IaValueCopy.Own(value.WrappedValue, m_context, m_options.Composition != null));
                 bool acceptsNull = StatusCode.IsBad(value.StatusCode) ||
-                    m_options.Composition != null && StatusCode.IsUncertain(value.StatusCode);
+                    (m_options.Composition != null && StatusCode.IsUncertain(value.StatusCode));
                 if ((value.WrappedValue.IsNull && !acceptsNull) ||
-                    !value.WrappedValue.IsNull &&
+                    (!value.WrappedValue.IsNull &&
                     TypeInfo.IsInstanceOfDataType(value.WrappedValue, nodes[i].DataType,
-                        nodes[i].ValueRank, m_context.NamespaceUris, m_context.TypeTable).IsUnknown)
+                        nodes[i].ValueRank, m_context.NamespaceUris, m_context.TypeTable).IsUnknown))
                 {
                     throw new ServiceResultException(StatusCodes.BadTypeMismatch);
                 }

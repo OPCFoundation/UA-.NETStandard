@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Opc.Ua.AMB;
+using Opc.Ua.Client;
 
 namespace Opc.Ua.LADS.Client
 {
@@ -307,6 +308,7 @@ namespace Opc.Ua.LADS.Client
             {
                 return null;
             }
+            ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
             return value.WrappedValue.TryGetStructure<NameNodeIdDataType>(
                 Session.MessageContext,
                 out NameNodeIdDataType? structure)
@@ -325,6 +327,7 @@ namespace Opc.Ua.LADS.Client
             {
                 return [];
             }
+            ExtensionObjectResolution.RequireTypedValue(value.WrappedValue);
             if (value.WrappedValue.TryGetStructure(Session.MessageContext, out ArrayOf<T> array))
             {
                 return array;

@@ -180,8 +180,17 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(content, Does.Contain(" ExecuteAsync("));
             Assert.That(content, Does.Contain("int request,"));
             Assert.That(content, Does.Contain("Variant.From(request)"));
-            Assert.That(content, Does.Contain("await CallMethodWithStatusAsync("));
-            Assert.That(content, Does.Contain("await CallMethodAsync("));
+            if (outputCount == 0)
+            {
+                Assert.That(content, Does.Contain("await CallMethodWithStatusAsync("));
+                Assert.That(content, Does.Contain("await CallMethodAsync("));
+            }
+            else
+            {
+                Assert.That(content, Does.Contain("await base.CallMethodForProjectionAsync("));
+                Assert.That(content, Does.Contain("var _callStatus = _completedCall.Results[0].StatusCode;"));
+                Assert.That(content, Does.Not.Contain("await CallMethodWithStatusAsync("));
+            }
             Assert.That(content, Does.Contain($"global::{kTestNamespacePrefix}.MethodIds.FooType_Execute"));
             Assert.That(content, Does.Contain($"\"{kTestNamespaceUri}\","));
             Assert.That(content, Does.Contain("\"Execute\","));
@@ -217,8 +226,37 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(content, Does.Contain("ValueTask<uint> ExecuteAsync("));
             Assert.That(content, Does.Contain("StatusCode CallStatus, uint callStatusOut)> ExecuteWithStatusAsync("));
             Assert.That(content, Does.Contain("int _callStatus,"));
-            Assert.That(content, Does.Contain("var (_callStatus_, _outputArguments)"));
+            Assert.That(content, Does.Contain("var _callStatus_ = _completedCall.Results[0].StatusCode;"));
             Assert.That(content, Does.Contain("return (_callStatus_, _callStatusOut);"));
+        }
+
+        /// <summary>
+        /// Projection locals must not rename public parameters or tuple members when a model uses the same names.
+        /// </summary>
+        [Test]
+        public void ProjectionLocalsAvoidExistingMethodArguments()
+        {
+            MethodDesign method = CreateMethod("Execute",
+                inputs: [CreateParameter("_typedSession", BasicDataType.Int32)],
+                outputs:
+                [
+                    CreateParameter("CompletedCall", BasicDataType.UInt32),
+                    CreateParameter("ProjectionError", BasicDataType.UserDefined, symbolicName: "MyStruct")
+                ]);
+            ObjectTypeDesign objectType = CreateObjectType("FooType", method);
+            m_mockModelDesign.Setup(m => m.GetNodeDesigns()).Returns([objectType]);
+            using var stream = new MemoryStream();
+            m_mockFileSystem.Setup(fs => fs.OpenWrite(It.IsAny<string>())).Returns(stream);
+
+            new ObjectTypeProxyGenerator(CreateContext()).Emit();
+            string content = Encoding.UTF8.GetString(stream.ToArray());
+
+            Assert.That(content, Does.Contain("int _typedSession,"));
+            Assert.That(content, Does.Contain("(uint completedCall, global::Test.MyStruct projectionError)"));
+            Assert.That(content, Does.Contain("var _typedSession_ = await base.EnsureTypedOutputsSupportedAsync(ct)"));
+            Assert.That(content, Does.Contain("out _projectionError, _typedSession_.MessageContext"));
+            Assert.That(content, Does.Contain("var _completedCall_ = await base.CallMethodForProjectionAsync("));
+            Assert.That(content, Does.Contain("_completedCall_, _projectionError_);"));
         }
 
         [Test]
@@ -293,7 +331,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(
                 content,
                 Does.Contain($"global::{kTestNamespacePrefix}.MethodIds.FooType_DoIt"));
-            Assert.That(content, Does.Contain("await CallMethodAsync"));
+            Assert.That(content, Does.Contain("await base.CallMethodForProjectionAsync("));
             Assert.That(content, Does.Contain("ConfigureAwait(false)"));
             Assert.That(content, Does.Contain("global::Opc.Ua.NodeId _result;"));
             Assert.That(content, Does.Contain("_outputArguments[0].IsNull"));
@@ -473,9 +511,14 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(content, Does.Contain("global::Test.MyStruct _payload;"));
+                const string select = "await base.EnsureTypedOutputsSupportedAsync(ct).ConfigureAwait(false);";
+                Assert.That(content, Does.Contain(select));
+                Assert.That(content.IndexOf(select, StringComparison.Ordinal),
+                    Is.LessThan(content.IndexOf("await base.CallMethodForProjectionAsync(", StringComparison.Ordinal)));
+                Assert.That(content, Does.Contain("throw new global::Opc.Ua.MethodOutputException("));
                 Assert.That(
                     content,
-                    Does.Contain("TryGetValue(out _payload, base.Session.MessageContext)"));
+                    Does.Contain("TryGetValue(out _payload, _typedSession.MessageContext)"));
 
                 // A Server may leave an unused output argument unset, which arrives as a Null
                 // Variant. Strict decoding of that would surface a refusal as a thrown fault,
@@ -485,6 +528,44 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 Assert.That(content, Does.Contain("_outputArguments[0].IsNull"));
                 Assert.That(content, Does.Contain("_payload = default!;"));
             });
+        }
+
+        /// <summary>
+        /// Both proxy overloads must check structure delivery before dispatch and project on the checked session.
+        /// </summary>
+        [TestCase(ValueRank.Scalar, "global::Opc.Ua.OptionSet")]
+        [TestCase(ValueRank.Array, "global::Opc.Ua.ArrayOf<global::Opc.Ua.OptionSet>")]
+        [TestCase(ValueRank.OneOrMoreDimensions, "global::Opc.Ua.MatrixOf<global::Opc.Ua.OptionSet>")]
+        public void StructureOptionSetOutputsRequireTypedSessionBeforeCall(ValueRank rank, string typeName)
+        {
+            string content = EmitOptionSetOutput(BasicDataType.UserDefined, rank);
+            int statusStart = content.IndexOf(" ApplyWithStatusAsync(", StringComparison.Ordinal);
+            Assert.That(statusStart, Is.Positive);
+            foreach (string method in new[] { content[..statusStart], content[statusStart..] })
+            {
+                Assert.That(method, Does.Contain(typeName + " _options;"));
+                Assert.That(method, Does.Match(
+                    @"var _typedSession = await base\.EnsureTypedOutputsSupportedAsync\(ct\)" +
+                    @"\.ConfigureAwait\(false\);\s*" +
+                    @"var _completedCall = await base\.CallMethodForProjectionAsync\(\s*_typedSession,"));
+                Assert.That(method, Does.Contain("TryGetValue(out _options, _typedSession.MessageContext)"));
+            }
+        }
+
+        /// <summary>
+        /// Integer-backed flags and outputs projected as raw Variants remain callable in Explicit mode.
+        /// </summary>
+        [TestCase(BasicDataType.UInt32, ValueRank.Scalar, "uint")]
+        [TestCase(BasicDataType.UInt32, ValueRank.Array, "global::Opc.Ua.ArrayOf<uint>")]
+        [TestCase(BasicDataType.UInt32, ValueRank.OneOrMoreDimensions, "global::Opc.Ua.MatrixOf<uint>")]
+        [TestCase(BasicDataType.UserDefined, ValueRank.Any, "global::Opc.Ua.Variant")]
+        public void UntypedOptionSetOutputsAllowExplicitDelivery(BasicDataType backing, ValueRank rank, string typeName)
+        {
+            string content = EmitOptionSetOutput(backing, rank);
+            Assert.That(content, Does.Contain($"ValueTask<{typeName}> ApplyAsync("));
+            Assert.That(content, Does.Contain(" ApplyWithStatusAsync("));
+            Assert.That(content, Does.Not.Contain("EnsureTypedOutputsSupported"));
+            Assert.That(content, Does.Match(@"await base\.CallMethodForProjectionAsync\(\s*Session,"));
         }
 
         [Test]
@@ -726,7 +807,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             {
                 Assert.That(content, Does.Not.Contain("DraftMachineTypeClient"));
                 Assert.That(content, Does.Contain(
-                    "public partial class MachineTypeClient : global::" + kTestNamespacePrefix +
+                    "public partial class MachineTypeClient : global::" +
+                    kTestNamespacePrefix +
                     ".MachineBaseTypeClient"));
             });
         }
@@ -757,7 +839,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(content, Does.Contain(
-                    "public partial class MachineTypeClient : global::" + kForeignNamespacePrefix +
+                    "public partial class MachineTypeClient : global::" +
+                    kForeignNamespacePrefix +
                     ".DeprecatedDeviceTypeClient"));
                 Assert.That(content, Does.Contain("GetLegacyAsync("));
             });
@@ -788,7 +871,8 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(content, Does.Contain(
-                    "public partial class MachineTypeClient : global::" + kForeignNamespacePrefix +
+                    "public partial class MachineTypeClient : global::" +
+                    kForeignNamespacePrefix +
                     ".DeviceBaseTypeClient"));
                 Assert.That(content, Does.Not.Contain("DraftDeviceTypeClient"));
                 Assert.That(content, Does.Not.Contain("GetDraftAsync("));
@@ -902,14 +986,34 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
             Assert.That(content, Does.Not.Contain("Variant.FromStructure(request)"));
         }
 
+        private string EmitOptionSetOutput(BasicDataType backing, ValueRank rank)
+        {
+            var ua = new Namespace { Value = Types.Namespaces.OpcUa, Prefix = "Opc.Ua" };
+            m_mockModelDesign.Setup(m => m.Namespaces).Returns([m_targetNamespace, ua]);
+            var name = new XmlQualifiedName(
+                backing == BasicDataType.UserDefined ? "OptionSet" : backing.ToString(), ua.Value);
+            Parameter output = CreateParameter("options", BasicDataType.Enumeration, "Flags", rank);
+            output.DataTypeNode!.IsOptionSet = true;
+            output.DataTypeNode.BaseTypeNode = new DataTypeDesign
+            {
+                SymbolicId = name,
+                SymbolicName = name,
+                BasicDataType = backing
+            };
+            ObjectTypeDesign type = CreateObjectType("FooType", CreateMethod("Apply", outputs: [output]));
+            m_mockModelDesign.Setup(m => m.GetNodeDesigns()).Returns([type]);
+            return EmitToString(options: new GeneratorOptions { ObjectTypeProxyMethodsWithStatus = true });
+        }
+
         private string EmitToString(
-            IReadOnlyDictionary<string, ModelDependencyReference>? referencedModels = null)
+            IReadOnlyDictionary<string, ModelDependencyReference>? referencedModels = null,
+            GeneratorOptions? options = null)
         {
             using var stream = new MemoryStream();
             m_mockFileSystem
                 .Setup(fs => fs.OpenWrite(It.IsAny<string>()))
                 .Returns(stream);
-            GeneratorContext context = CreateContext();
+            GeneratorContext context = CreateContext(options);
             if (referencedModels != null)
             {
                 context = new GeneratorContext

@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Server;
 using Opc.Ua.WotCon.Server.Materialization;
 using Opc.Ua.WotCon.Server.Registry;
 
@@ -32,7 +33,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 It.IsAny<WotRegistrySnapshot>(), It.IsAny<CancellationToken>()))
                 .Returns(() => failAcknowledgment
                     ? throw new IOException("The first recovery acknowledgment failed.")
-                    : default(ValueTask));
+                    : default);
             using IDisposable registration = m_registry.RegisterRecoveryProjection(projection.Object);
             using var views = new LifecycleWotViewProjectionHost(m_server.NodeManagerLifecycle);
             await ConfigureStockViewsAsync(views).ConfigureAwait(false);
@@ -73,7 +74,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     .ConfigureAwait(false);
                 Assert.That(changed.NotificationMessage.NotificationData.Count, Is.EqualTo(1));
                 if (!changed.NotificationMessage.NotificationData[0]
-                    .TryGetValue(out EventNotificationList? events) || events is null)
+                    .TryGetValue(out EventNotificationList? events) ||
+                    events is null)
                 {
                     throw new InvalidOperationException("The structural notification is not an event list.");
                 }
@@ -84,7 +86,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(fields[1], Is.EqualTo(Variant.From(Ua.ObjectIds.Server)));
                 Assert.That(fields[2].TryGetValue(out LocalizedText message), Is.True);
                 Assert.That(message.Text, Is.EqualTo("A live NodeManager was batch."));
-                var owners = m_server.NodeManagerLifecycle.Registrations;
+                ArrayOf<NodeManagerRegistration> owners = m_server.NodeManagerLifecycle.Registrations;
                 uint generation = m_coordinator.Generation;
 
                 if (recoveryRetry)

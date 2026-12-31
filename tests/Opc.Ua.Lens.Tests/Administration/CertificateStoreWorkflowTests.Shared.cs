@@ -20,7 +20,6 @@ namespace UaLens.Tests.Administration;
 
 public sealed partial class CertificateStoreWorkflowTests
 {
-
     private static Task ReadyAsync(CertificateStoreDialog dialog, int trusted, int issuer, int rejected)
     {
         TextBlock label = DesktopInteraction.Control<TextBlock>(dialog, "StatusLabel");

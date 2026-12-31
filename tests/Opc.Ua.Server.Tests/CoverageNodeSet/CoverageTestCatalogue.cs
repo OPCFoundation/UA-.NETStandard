@@ -121,7 +121,7 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
             new(5493, "SubBranchA", NodeClass.Object),
             new(5494, "LeafA2", NodeClass.Variable),
             new(5495, "BranchB", NodeClass.Object),
-            new(5496, "LeafB1", NodeClass.Variable),
+            new(5496, "LeafB1", NodeClass.Variable)
         ];
 
         /// <summary>
@@ -130,7 +130,7 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
         public static IReadOnlyList<ExpectedNode> SecondaryNodes { get; } =
         [
             new(6001, "SecondaryObjectType", NodeClass.ObjectType),
-            new(6010, "SecondaryInstance", NodeClass.Object),
+            new(6010, "SecondaryInstance", NodeClass.Object)
         ];
 
         /// <summary>
@@ -177,12 +177,14 @@ namespace Opc.Ua.Server.Tests.CoverageNodeSet
             new(5400, ReferenceTypes.HasComponent, 5490, true, true),
             new(5490, ReferenceTypes.HasComponent, 5491, true, true),
             new(5491, ReferenceTypes.HasComponent, 5493, true, true),
-            new(5493, ReferenceTypes.HasComponent, 5494, true, true),
+            new(5493, ReferenceTypes.HasComponent, 5494, true, true)
         ];
 
-        // Standard modelling-rule object identifiers (namespace 0). OPC 10000-5
-        // assigns OptionalPlaceholder 11508 and MandatoryPlaceholder 11510; the
-        // two are neither adjacent nor in name order, so they are easy to swap.
+        /// <summary>
+        /// Standard modelling-rule object identifiers (namespace 0). OPC 10000-5
+        /// assigns OptionalPlaceholder 11508 and MandatoryPlaceholder 11510; the
+        /// two are neither adjacent nor in name order, so they are easy to swap.
+        /// </summary>
         private const uint ObjectIds_ModellingRule_Mandatory = 78;
         private const uint ObjectIds_ModellingRule_Optional = 80;
         private const uint ObjectIds_ModellingRule_ExposesItsArray = 83;

@@ -77,7 +77,7 @@ namespace Opc.Ua.OneFuzz.TestTarget
 
         private static void WriteControlMarker(string control)
         {
-            using Process process = Process.GetCurrentProcess();
+            using var process = Process.GetCurrentProcess();
             Console.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
                 $"negative-control:{control}:{process.Id}:{process.StartTime.ToUniversalTime().Ticks}"));

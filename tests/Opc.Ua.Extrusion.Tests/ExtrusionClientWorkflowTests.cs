@@ -27,8 +27,8 @@ namespace Opc.Ua.Extrusion.Tests
         {
             using var cancellation = new CancellationTokenSource();
             var peer = new ExtrusionClientPeer(includeExtrusion: supported, token: cancellation.Token);
-            var extruder = peer.Client.Extruder(ExtrusionClientPeer.DeviceId);
-            var filter = peer.Client.Filter(ExtrusionClientPeer.FilterId);
+            Extruder.Extruder_InterfaceTypeClient extruder = peer.Client.Extruder(ExtrusionClientPeer.DeviceId);
+            Filter.Filter_InterfaceTypeClient filter = peer.Client.Filter(ExtrusionClientPeer.FilterId);
             Assert.Multiple(() =>
             {
                 Assert.That(extruder.GetType(), Is.EqualTo(typeof(Extruder.Extruder_InterfaceTypeClient)));

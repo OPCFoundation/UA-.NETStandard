@@ -433,7 +433,6 @@ namespace Opc.Ua.Server
             /// <inheritdoc/>
             public IMasterNodeManager NodeManager => m_server.NodeManager;
 
-
             /// <inheritdoc/>
             public IServerNodeManager ServerNodeManager => m_server.ServerNodeManager;
 
@@ -840,46 +839,72 @@ namespace Opc.Ua.Server
 
             /// <inheritdoc/>
             public T? FindPredefinedNode<T>(NodeId nodeId) where T : NodeState
-                => m_server.FindPredefinedNode<T>(nodeId);
+            {
+                return m_server.FindPredefinedNode<T>(nodeId);
+            }
 
             /// <inheritdoc/>
-            public IEnumerable<T> FindNodeManagers<T>() where T : class => m_server.FindNodeManagers<T>();
+            public IEnumerable<T> FindNodeManagers<T>() where T : class
+            {
+                return m_server.FindNodeManagers<T>();
+            }
 
             /// <inheritdoc/>
-            public void ReportEvent(IFilterTarget e) => m_server.ReportEvent(e);
+            public void ReportEvent(IFilterTarget e)
+            {
+                m_server.ReportEvent(e);
+            }
 
             /// <inheritdoc/>
-            public void ReportEvent(ISystemContext context, IFilterTarget e) => m_server.ReportEvent(context, e);
+            public void ReportEvent(ISystemContext context, IFilterTarget e)
+            {
+                m_server.ReportEvent(context, e);
+            }
 
             /// <inheritdoc/>
             public ValueTask ReportEventAsync(IFilterTarget e, CancellationToken cancellationToken = default)
-                => m_server.ReportEventAsync(e, cancellationToken);
+            {
+                return m_server.ReportEventAsync(e, cancellationToken);
+            }
 
             /// <inheritdoc/>
             public ValueTask ReportEventAsync(
                 ISystemContext context, IFilterTarget e, CancellationToken cancellationToken = default)
-                => m_server.ReportEventAsync(context, e, cancellationToken);
+            {
+                return m_server.ReportEventAsync(context, e, cancellationToken);
+            }
 
             /// <inheritdoc/>
             public void ReportAuditEvent(ISystemContext context, AuditEventState e)
-                => m_server.ReportAuditEvent(context, e);
+            {
+                m_server.ReportAuditEvent(context, e);
+            }
 
             /// <inheritdoc/>
-            public void UpdateServerStatus(Action<ServerStatusValue> action) => m_server.UpdateServerStatus(action);
+            public void UpdateServerStatus(Action<ServerStatusValue> action)
+            {
+                m_server.UpdateServerStatus(action);
+            }
 
             /// <inheritdoc/>
             public void UpdateServerDiagnostics(Action<ServerDiagnosticsSummaryDataType> update)
-                => m_server.UpdateServerDiagnostics(update);
+            {
+                m_server.UpdateServerDiagnostics(update);
+            }
 
             /// <inheritdoc/>
             public ValueTask CloseSessionAsync(
                 OperationContext context, NodeId sessionId, bool deleteSubscriptions,
                 CancellationToken cancellationToken = default)
-                => m_server.CloseSessionAsync(context, sessionId, deleteSubscriptions, cancellationToken);
+            {
+                return m_server.CloseSessionAsync(context, sessionId, deleteSubscriptions, cancellationToken);
+            }
 
             /// <inheritdoc/>
             public ValueTask DeleteSubscriptionAsync(uint subscriptionId, CancellationToken cancellationToken = default)
-                => m_server.DeleteSubscriptionAsync(subscriptionId, cancellationToken);
+            {
+                return m_server.DeleteSubscriptionAsync(subscriptionId, cancellationToken);
+            }
 
             /// <summary>
             /// Retains an owned node's external reference until the candidate is published.
@@ -990,7 +1015,8 @@ namespace Opc.Ua.Server
                         for (int index = source.Value.Count - 1; index >= 0; index--)
                         {
                             IReference reference = source.Value[index];
-                            if (!reference.TargetId.IsAbsolute && (NodeId)reference.TargetId == target.NodeId &&
+                            if (!reference.TargetId.IsAbsolute &&
+                                (NodeId)reference.TargetId == target.NodeId &&
                                 (reference is not OwnedExternalReference owned ||
                                     ReferenceEquals(owned.TargetNode, target)))
                             {
@@ -1462,7 +1488,9 @@ namespace Opc.Ua.Server
             /// <summary>The exact facade associated with this candidate.</summary>
             private IAsyncNodeManager? m_registeredFacade;
 
-            // Retain the identity for late callbacks. Its facade token is weak and the view is not a cleanup owner.
+            /// <summary>
+            /// Retain the identity for late callbacks. Its facade token is weak and the view is not a cleanup owner.
+            /// </summary>
             private NodeManagerGeneration? m_forwardedSource;
 
             /// <summary>Whether the candidate's metadata is still private.</summary>

@@ -6,6 +6,7 @@
 #pragma warning disable CA2000
 
 using System;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Time.Testing;
@@ -717,7 +718,7 @@ namespace Opc.Ua.Server.Tests.Historian
 
             static Delegate[] StateChangedHandlers(BaseVariableState node)
             {
-                var handlersField = typeof(NodeState).GetField(
+                FieldInfo? handlersField = typeof(NodeState).GetField(
                     nameof(NodeState.StateChanged),
                     System.Reflection.BindingFlags.Instance |
                     System.Reflection.BindingFlags.NonPublic);

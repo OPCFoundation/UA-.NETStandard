@@ -267,7 +267,7 @@ public sealed class ContentFilterEditorWorkflowTests
                 DesktopInteraction.Click(DesktopInteraction.Control<Button>(editor, "RemoveElementBtn"));
                 Assert.That(editor.BuildResult().Elements.Count, Is.EqualTo(2));
                 Assert.That(original.Elements[0].FilterOperator, Is.EqualTo(FilterOperator.Equals));
-                var originalLiteral = WorkflowAssertions.GetEncodeable<LiteralOperand>(
+                LiteralOperand originalLiteral = WorkflowAssertions.GetEncodeable<LiteralOperand>(
                     original.Elements[0].FilterOperands[0]);
                 Assert.That(originalLiteral.Value, Is.EqualTo(Variant.From(11)));
             }

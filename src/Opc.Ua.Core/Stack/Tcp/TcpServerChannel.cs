@@ -109,6 +109,7 @@ namespace Opc.Ua.Bindings
 
                 ClientCertificate?.Dispose();
                 ClientCertificate = null;
+                m_tokenCache = null;
                 base.Dispose(disposing);
             }
         }
@@ -460,7 +461,7 @@ namespace Opc.Ua.Bindings
                     // messages are always a single final chunk. Rejected before any
                     // security processing so no chunk of them is ever reassembled.
                     else if ((TcpMessageType.IsType(messageType, TcpMessageType.Open) ||
-                            TcpMessageType.IsType(messageType, TcpMessageType.Close)) &&
+                        TcpMessageType.IsType(messageType, TcpMessageType.Close)) &&
                         !TcpMessageType.IsFinal(messageType))
                     {
                         ForceChannelFaultCore(
@@ -1770,14 +1771,16 @@ namespace Opc.Ua.Bindings
         /// The request is decoded from the chunks with the decoder of the thread,
         /// across the chunk boundaries, without gathering the chunks or a stream
         /// over them. The decoder copies the values it reads, so the request does
-        /// not borrow the pooled buffers.
+        /// not borrow the pooled buffers. The caller holds the gate, which is what
+        /// lets the requests of the channel share the token cache.
         /// </remarks>
         private IServiceRequest DecodeRequest(BufferCollection chunks)
         {
             return BinaryDecoder.DecodeMessageWithThreadDecoder<IServiceRequest>(
                 chunks,
                 Quotas.MessageContext,
-                SessionlessInvokeRequest.Create);
+                SessionlessInvokeRequest.Create,
+                m_tokenCache);
         }
 
         /// <summary>
@@ -2132,6 +2135,7 @@ namespace Opc.Ua.Bindings
         private SortedDictionary<uint, IServiceResponse> m_queuedResponses;
         private ReverseConnectAsyncResult? m_pendingReverseHello;
         private byte[]? m_oscRequestSignature;
+        private AuthenticationTokenCache? m_tokenCache = new();
         private int m_disposed;
 
         private static readonly string s_implementationString =

@@ -32,7 +32,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             Uri endpointUrl = new($"opc.tcp://127.0.0.1:{GetFreeTcpPort()}");
             EndpointDescription endpoint = CreateEndpoint(endpointUrl);
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 5000;
             configuration.MaxMessageSize = 64 * 1024;
             configuration.MaxBufferSize = 64 * 1024;
@@ -90,6 +90,21 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Assert.That(channel.CurrentToken, Is.Not.Null);
             Assert.That(channel.SupportedFeatures, Is.Not.EqualTo(TransportChannelFeatures.None));
 
+            using TransportChannelBinding binding = await ((ITransportChannelBindingProvider)channel)
+                .CreateTransportBindingAsync(CancellationToken.None).ConfigureAwait(false);
+            await Assert.ThatAsync(
+                async () => await ResponsePolicyChannel.SendAsync(
+                    binding,
+                    new ReadRequest(),
+                    new TestResponseContextFactory(maxMessageSize: 1),
+                    CancellationToken.None).ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode))
+                    .EqualTo(StatusCodes.BadEncodingLimitsExceeded));
+            Assert.That(callback.RequestCount, Is.EqualTo(2), "The response limit must not affect request encoding.");
+            Assert.That(binding.IsCurrent, Is.True);
+            Assert.That(channel.MessageContext.MaxMessageSize, Is.EqualTo(configuration.MaxMessageSize));
+
             await channel.CloseAsync(CancellationToken.None).ConfigureAwait(false);
             await listener.CloseAsync(CancellationToken.None).ConfigureAwait(false);
         }
@@ -106,7 +121,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             Uri endpointUrl = new($"opc.tcp://127.0.0.1:{GetFreeTcpPort()}");
             EndpointDescription endpoint = CreateEndpoint(endpointUrl);
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 5000;
             var certificateRegistry = new Mock<ICertificateRegistry>();
             certificateRegistry
@@ -171,7 +186,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             endpoint.SecurityMode = MessageSecurityMode.SignAndEncrypt;
             endpoint.SecurityPolicyUri = securityPolicyUri;
             endpoint.ServerCertificate = serverCertificate.RawData.ToByteString();
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 5000;
             configuration.MaxMessageSize = 64 * 1024;
             configuration.MaxBufferSize = 64 * 1024;
@@ -270,7 +285,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             endpoint.SecurityMode = MessageSecurityMode.SignAndEncrypt;
             endpoint.SecurityPolicyUri = SecurityPolicies.Basic256Sha256;
             endpoint.ServerCertificate = serverCertificate.RawData.ToByteString();
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 20000;
             configuration.MaxMessageSize = 64 * 1024;
             configuration.MaxBufferSize = 8 * 1024;
@@ -385,7 +400,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             Uri endpointUrl = new($"opc.tcp://127.0.0.1:{GetFreeTcpPort()}");
             EndpointDescription endpoint = CreateEndpoint(endpointUrl);
             endpoint.ServerCertificate = serverCertificate.RawData.ToByteString();
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 5000;
             var certificateRegistry = new Mock<ICertificateRegistry>();
             certificateRegistry
@@ -484,7 +499,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             Uri endpointUrl = new("opc.tcp://127.0.0.1:4840");
             EndpointDescription endpoint = CreateEndpoint(endpointUrl);
-            EndpointConfiguration configuration = EndpointConfiguration.Create();
+            var configuration = EndpointConfiguration.Create();
             configuration.OperationTimeout = 5000;
             using var channel = new UaSCUaBinaryTransportChannel(factory.Object, telemetry)
             {

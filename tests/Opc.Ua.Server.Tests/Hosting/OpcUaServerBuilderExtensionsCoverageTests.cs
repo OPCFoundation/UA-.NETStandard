@@ -80,7 +80,8 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(
                 services,
                 Has.Some.Matches<ServiceDescriptor>(d =>
-                    d is not null && d.ServiceType == typeof(IOpcUaServerFactory) &&
+                    d is not null &&
+                    d.ServiceType == typeof(IOpcUaServerFactory) &&
                     d.ImplementationType == typeof(ActivatorOpcUaServerFactory<CustomTestServer>)));
 
             _ = new CustomTestServer(
@@ -221,7 +222,8 @@ namespace Opc.Ua.Server.Tests.Hosting
             Assert.That(
                 builder.Services,
                 Has.Some.Matches<ServiceDescriptor>(d =>
-                    d is not null && d.ServiceType == typeof(IRoleManager) &&
+                    d is not null &&
+                    d.ServiceType == typeof(IRoleManager) &&
                     d.ImplementationType == typeof(RoleManager)));
         }
 

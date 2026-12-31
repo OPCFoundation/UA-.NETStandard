@@ -10,8 +10,8 @@ using Opc.Ua;
 using Opc.Ua.Robotics.Client.Intent;
 using Opc.Ua.RobotIntent;
 using UaLens.Connection;
-using RI = Opc.Ua.RobotIntent;
 using static UaLens.Plugins.Companions.CompanionMethodMetadata;
+using RI = Opc.Ua.RobotIntent;
 
 namespace UaLens.Plugins.Companions.Providers;
 
@@ -28,7 +28,8 @@ internal sealed partial class RobotIntentCompanionProvider
         ValidateInput(context, command, inputs);
         var prepared = new RoboticsPreparedTask(this, context, target, command.Operation, inputs, m_time,
             $"DRAFT Robot Intent: {command.Operation.DisplayName} on {target.NodeId}. " +
-            string.Join("; ", inputs.ToList().Select(value => value.Name + "=" + value.Text)) + ". " +
+            string.Join("; ", inputs.ToList().Select(value => value.Name + "=" + value.Text)) +
+            ". " +
             "Preview/preparation is local, not server admission or a safety guarantee. " +
             "Finite wait-only execution; no motion, transport connection, automatic renewal or replay. " +
             (command.Id == "close-channel"
@@ -155,7 +156,8 @@ internal sealed partial class RobotIntentCompanionProvider
                     .ConfigureAwait(false);
                 if (!payload.TryGetValue<WaitIntentDataType>(
                     out WaitIntentDataType? wait, context.Session.MessageContext) ||
-                    wait is null || !IsFiniteWait(wait))
+                    wait is null ||
+                    !IsFiniteWait(wait))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadNotSupported, "Only a finite wait may be cancelled here.");
@@ -199,7 +201,9 @@ internal sealed partial class RobotIntentCompanionProvider
             DateTimeUtc expiry = default;
             if (!holderValue.TryGetValue(out NodeId holder) ||
                 (!expiryNode.IsNull && !expiryValue.TryGetValue(out expiry)) ||
-                !idValue.TryGetValue(out string? id) || string.IsNullOrWhiteSpace(id) || id.Length > 128)
+                !idValue.TryGetValue(out string? id) ||
+                string.IsNullOrWhiteSpace(id) ||
+                id.Length > 128)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadTypeMismatch, "The channel lease metadata is malformed.");
@@ -230,12 +234,13 @@ internal sealed partial class RobotIntentCompanionProvider
         (NodeId node, Variant value) = await ReadFieldAsync(
             context, capabilities, "SupportedIntents", cancellationToken).ConfigureAwait(false);
         if (!value.TryGetValue(out ArrayOf<IntentCapabilityDataType> supported, context.Session.MessageContext) ||
-            supported.IsNull || supported.Count > 64)
+            supported.IsNull ||
+            supported.Count > 64)
         {
             throw new ServiceResultException(
                 StatusCodes.BadTypeMismatch, "Bounded typed intent capabilities are required.");
         }
-        NodeId waitType = ExpandedNodeId.ToNodeId(RI.DataTypeIds.WaitIntentDataType, context.Session.NamespaceUris);
+        var waitType = ExpandedNodeId.ToNodeId(RI.DataTypeIds.WaitIntentDataType, context.Session.NamespaceUris);
         IntentCapabilityDataType? wait = null;
         foreach (IntentCapabilityDataType capability in supported)
         {
@@ -354,8 +359,11 @@ internal sealed partial class RobotIntentCompanionProvider
             string id = StringInput(inputs, 0);
             double duration = DoubleInput(inputs, 1);
             uint count = command.IsMission ? CountInput(inputs) : 1u;
-            if (string.IsNullOrWhiteSpace(id) || id.Length > 96 ||
-                !double.IsFinite(duration) || duration < 1 || count is < 1 or > 8 ||
+            if (string.IsNullOrWhiteSpace(id) ||
+                id.Length > 96 ||
+                !double.IsFinite(duration) ||
+                duration < 1 ||
+                count is < 1 or > 8 ||
                 duration * count > 10000)
             {
                 throw new ArgumentException(
@@ -421,8 +429,11 @@ internal sealed partial class RobotIntentCompanionProvider
 
     private static bool IsFiniteWait(WaitIntentDataType wait)
     {
-        return wait.Signal.IsNull && double.IsFinite(wait.Duration) && wait.Duration is >= 1 and <= 10000 &&
-            wait.BufferMode == BufferModeEnum.Buffered && wait.BlockingMode == BlockingModeEnum.None;
+        return wait.Signal.IsNull &&
+            double.IsFinite(wait.Duration) &&
+            wait.Duration is >= 1 and <= 10000 &&
+            wait.BufferMode == BufferModeEnum.Buffered &&
+            wait.BlockingMode == BlockingModeEnum.None;
     }
 
     private static void RequireWaitMission(MissionDataType mission)
@@ -472,6 +483,7 @@ internal sealed partial class RobotIntentCompanionProvider
     }
 
     private static readonly string[] s_controlFields = ["ControlOwner", "Ready", "OperationalMode"];
+
     private static readonly ArrayOf<IndustrialCompanionType> s_memberTypes =
     [
         new(RI.ObjectTypeIds.IntentOperationType, "IntentOperation"),

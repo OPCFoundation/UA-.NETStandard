@@ -333,5 +333,4 @@ namespace Opc.Ua.Server
                 "Server.CreateDurableMonitoredItemQueueFactory to supply own factory")]
         public static partial void EventMonitoredItemQueueDoesNotSupportDurableQueues(this ILogger logger);
     }
-
 }

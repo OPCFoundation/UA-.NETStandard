@@ -123,7 +123,7 @@ namespace Opc.Ua.PlasticsRubber.Datasets.Tests
         internal ProductionDatasetClientPeer()
         {
             var telemetry = new Mock<ITelemetryContext>();
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry.Object);
+            var context = ServiceMessageContext.Create(telemetry.Object);
             context.NamespaceUris.GetIndexOrAppend("urn:datasets:external-peer");
             context.NamespaceUris.GetIndexOrAppend(Namespaces.PlasticsRubber);
             Session.SetupGet(session => session.MessageContext).Returns(context);

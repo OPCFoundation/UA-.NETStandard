@@ -4,6 +4,7 @@
 using System;
 using System.Linq;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using global::Fdo.Enrollment;
@@ -45,7 +46,7 @@ namespace Opc.Ua.Gds.Fdo
             csr = ByteString.From(csr.Span);
             ct.ThrowIfCancellationRequested();
             IFdo11InitialProvisioningLease lease = await m_provisioning.OpenAsync(recordId, ct).ConfigureAwait(false);
-            await using var lifetime = lease.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = lease.ConfigureAwait(false);
             Fdo11InitialDeviceCredentialOptions input = lease.Credential;
             if (input.ProvisioningRecordId != recordId)
             {
@@ -150,7 +151,8 @@ namespace Opc.Ua.Gds.Fdo
         {
             FdoRendezvousTransportProtocol protocol = owner.Address.Scheme == Uri.UriSchemeHttps
                 ? FdoRendezvousTransportProtocol.Https : FdoRendezvousTransportProtocol.Http;
-            if (protocol != candidate.Protocol || owner.Address.Port != candidate.Port ||
+            if (protocol != candidate.Protocol ||
+                owner.Address.Port != candidate.Port ||
                 (candidate.IpAddress is { } ip && !owner.IpAddress.Equals(new IPAddress(ip.Span))))
             {
                 return false;
@@ -158,7 +160,7 @@ namespace Opc.Ua.Gds.Fdo
             return candidate.DnsName == null
                 ? owner.Address.HostNameType != UriHostNameType.Dns && candidate.IpAddress.HasValue
                 : owner.Address.HostNameType == UriHostNameType.Dns &&
-                  string.Equals(owner.Address.IdnHost, candidate.DnsName, StringComparison.OrdinalIgnoreCase);
+                    string.Equals(owner.Address.IdnHost, candidate.DnsName, StringComparison.OrdinalIgnoreCase);
         }
 
         private const ushort MaxMessageSize = 8192;

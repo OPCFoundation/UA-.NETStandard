@@ -810,7 +810,7 @@ namespace Opc.Ua.Client.TestFramework
                 // create subscription with static monitored items
                 var subscription = new TestableSubscription(template)
                 {
-                    Handle = ii,
+                    Handle = ii
                 };
                 subscription.NotificationMessageHandler = new NotificationMessageCallback(n =>
                 {

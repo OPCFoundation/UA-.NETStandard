@@ -50,7 +50,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             byte[]? first;
             using (var files = new PushRegistrarCheckpointFiles(m_directory))
             {
-                var journal = CreateJournal(files);
+                DevicePullJournal journal = CreateJournal(files);
                 await journal.BeginResetAsync().ConfigureAwait(false);
                 await journal.CompleteResetAsync().ConfigureAwait(false);
                 first = await files.ReadAsync(kJournalKey, CancellationToken.None).ConfigureAwait(false);
@@ -58,7 +58,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(first, Is.Not.Null);
 
             using var restarted = new PushRegistrarCheckpointFiles(m_directory);
-            var resumed = CreateJournal(restarted);
+            DevicePullJournal resumed = CreateJournal(restarted);
             await resumed.BeginResetAsync().ConfigureAwait(false);
             await resumed.CompleteResetAsync().ConfigureAwait(false);
             byte[]? second = await restarted.ReadAsync(kJournalKey, CancellationToken.None).ConfigureAwait(false);
@@ -81,7 +81,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task LegacyResetMarkerCompletesWithANewGeneration()
         {
             using var files = new PushRegistrarCheckpointFiles(m_directory);
-            var telemetry = NUnitTelemetryContext.Create();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var buffer = new MemoryStream();
             using (var encoder = new BinaryEncoder(buffer, ServiceMessageContext.Create(telemetry), leaveOpen: true))
             {

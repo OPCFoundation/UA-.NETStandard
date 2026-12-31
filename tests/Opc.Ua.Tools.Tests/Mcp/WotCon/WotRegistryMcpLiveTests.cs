@@ -467,6 +467,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
         private WotMaterializationCoordinator? m_coordinator;
         private ServiceProvider? m_services;
         private OpcUaSessionManager? m_sessions;
+
         /// <summary>The fixture-owned client configuration and application certificates.</summary>
         private ClientFixture? m_client;
     }

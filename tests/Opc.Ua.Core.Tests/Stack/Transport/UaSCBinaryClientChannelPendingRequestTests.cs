@@ -249,10 +249,10 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     }
                 }
             }))];
-            Task allSent = Task.WhenAll(sending);
+            var allSent = Task.WhenAll(sending);
 
             // one thread receives, as the receive loop of a channel does
-            Task receiving = Task.Run(async () =>
+            var receiving = Task.Run(async () =>
             {
                 SentRequest? previous = null;
                 var expired = new SentRequest?[senders];
@@ -285,7 +285,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     previous = request;
                 }
             });
-            Task expiring = Task.Run(async () =>
+            var expiring = Task.Run(async () =>
             {
                 while (!allSent.IsCompleted && !stop.IsCancellationRequested)
                 {

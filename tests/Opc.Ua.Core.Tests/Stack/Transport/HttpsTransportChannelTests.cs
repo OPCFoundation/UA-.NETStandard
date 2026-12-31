@@ -608,7 +608,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
                     cancellationToken
 #endif
                     ).ConfigureAwait(false);
-                var decoded = BinaryDecoder.DecodeMessage<ReadRequest>(
+                ReadRequest decoded = BinaryDecoder.DecodeMessage<ReadRequest>(
                     payload, ServiceMessageContext.Create(telemetry));
                 AuthenticationToken = decoded.RequestHeader.AuthenticationToken;
                 var response = new ReadResponse

@@ -32,7 +32,7 @@ namespace Opc.Ua.XRegistry.Tests
         [SetUp]
         public void RecordProjectionExecutionRuntime()
         {
-            using Process process = Process.GetCurrentProcess();
+            using var process = Process.GetCurrentProcess();
             TestContext.Out.WriteLine(
                 $"WOT-R34-XREG-RUNTIME;pid={process.Id};framework={RuntimeInformation.FrameworkDescription};" +
                 $"clr={Environment.Version};entry={typeof(XRegistryProjectionEngineTests).Assembly.Location};" +
@@ -48,7 +48,7 @@ namespace Opc.Ua.XRegistry.Tests
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             int calls = 0;
-            ProjectionHarness harness = ProjectionHarness.Create(projectionDispatcher: async (operation, token) =>
+            var harness = ProjectionHarness.Create(projectionDispatcher: async (operation, token) =>
             {
                 calls++;
                 entered.SetResult(true);
@@ -85,7 +85,7 @@ namespace Opc.Ua.XRegistry.Tests
         public async Task UnchangedChangeTokenSkipsTheVersionedResourceReconcileAsync()
         {
             var strategy = new VersionedTestStrategy();
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             using XRegistryProjectionEngine engine = harness.Engine;
             await engine.AttachAsync(harness.Registry, CancellationToken.None).ConfigureAwait(false);
             var unchanged = new object();
@@ -115,7 +115,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task SuppliedProjectionTransitionsDoNotReenterTheDispatcher()
         {
-            ProjectionHarness harness = ProjectionHarness.Create(projectionDispatcher: (_, _) =>
+            var harness = ProjectionHarness.Create(projectionDispatcher: (_, _) =>
                 throw new InvalidOperationException("An already ordered transition must not dispatch again."));
             using XRegistryProjectionEngine engine = harness.Engine;
             await engine.AttachAsync(harness.Registry, CancellationToken.None).ConfigureAwait(false);
@@ -136,7 +136,7 @@ namespace Opc.Ua.XRegistry.Tests
         {
             var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            ProjectionHarness harness = ProjectionHarness.Create(projectionDispatcher: async (operation, token) =>
+            var harness = ProjectionHarness.Create(projectionDispatcher: async (operation, token) =>
             {
                 entered.SetResult(true);
                 await release.Task.ConfigureAwait(false);
@@ -185,7 +185,7 @@ namespace Opc.Ua.XRegistry.Tests
             uint? observedEpoch = null;
             RegistryState? registry = null;
             using var cancellation = new CancellationTokenSource();
-            ProjectionHarness harness = ProjectionHarness.Create(
+            var harness = ProjectionHarness.Create(
                 onAdd: (node, ct) =>
                 {
                     if (rejectGroup && node is GroupState)
@@ -246,7 +246,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task RegistryEpochIsIndexedAndTracksOnlyCurrentProjectionGenerations()
         {
-            ProjectionHarness harness = ProjectionHarness.Create();
+            var harness = ProjectionHarness.Create();
             harness.Strategy.EventSnapshot = EmptyEventSnapshot(1);
 
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None).ConfigureAwait(false);
@@ -268,7 +268,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task ReconcileCreatesStableGroupAndResourceNodeIdsAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create();
+            var harness = ProjectionHarness.Create();
             harness.Strategy.Snapshot = new TestSnapshot(
                 [
                     new TestGroup(
@@ -338,7 +338,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task ReconcileRemovesNodesThatLeftTheSnapshotAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create();
+            var harness = ProjectionHarness.Create();
             harness.Strategy.Snapshot = new TestSnapshot(
                 [
                     new TestGroup(
@@ -363,7 +363,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task EventReconcileIsSilentInitiallyAndSuppressesDuplicateSnapshotsAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create(eventsEnabled: true);
+            var harness = ProjectionHarness.Create(eventsEnabled: true);
             harness.Strategy.Snapshot = new TestSnapshot([]);
             harness.Strategy.EventSnapshot = EmptyEventSnapshot(1);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -421,7 +421,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task EventReconcileDetectsOutOfBandVersionUpdateOnceAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create(eventsEnabled: true);
+            var harness = ProjectionHarness.Create(eventsEnabled: true);
             harness.Strategy.Snapshot = new TestSnapshot(
                 [
                     new TestGroup("schemas", [new TestResource("schemas", "pump")])
@@ -479,7 +479,7 @@ namespace Opc.Ua.XRegistry.Tests
         {
             var strategy = new VersionedTestStrategy();
             strategy.SetInitialGroup("schemas");
-            ProjectionHarness harness = ProjectionHarness.Create(
+            var harness = ProjectionHarness.Create(
                 eventsEnabled: true,
                 suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -569,7 +569,7 @@ namespace Opc.Ua.XRegistry.Tests
         public async Task DuplicateCreateCanAtomicallyClaimOnlyAContentlessVersionAsync()
         {
             var strategy = new ContentlessClaimStrategy();
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
             var group = (GroupState)harness.Added.Single(node => node is GroupState);
@@ -628,7 +628,7 @@ namespace Opc.Ua.XRegistry.Tests
         public async Task AsyncContentlessOpenRacingSessionCloseReleasesHandleAsync()
         {
             var strategy = new AsyncContentlessClaimStrategy();
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
             var group = (GroupState)harness.Added.Single(node => node is GroupState);
@@ -688,7 +688,7 @@ namespace Opc.Ua.XRegistry.Tests
                 ResourceEpoch = 17,
                 VersionEpoch = 23
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
             ResourceState v1 = FindVersionNode(harness, "v1");
@@ -733,7 +733,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
 
@@ -768,7 +768,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
             var group = (GroupState)harness.Added.Single(node => node is GroupState);
@@ -801,7 +801,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
             var group = (GroupState)harness.Added.Single(node => node is GroupState);
@@ -834,7 +834,7 @@ namespace Opc.Ua.XRegistry.Tests
                 VersionEpoch = 23,
                 OmitEventMetadata = true
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
 
@@ -881,7 +881,7 @@ namespace Opc.Ua.XRegistry.Tests
                 ResourceEpoch = 17,
                 VersionEpoch = 23
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
             ResourceState v2 = FindVersionNode(harness, "v2");
@@ -932,7 +932,7 @@ namespace Opc.Ua.XRegistry.Tests
                 ResourceEpoch = 17,
                 VersionEpoch = 23
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
 
@@ -996,7 +996,7 @@ namespace Opc.Ua.XRegistry.Tests
                 ResourceEpoch = 17,
                 VersionEpoch = 23
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
             ResourceState v2 = FindVersionNode(harness, "v2");
@@ -1048,7 +1048,7 @@ namespace Opc.Ua.XRegistry.Tests
                 ResourceEpoch = 17,
                 VersionEpoch = 23
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
             ResourceState v2 = FindVersionNode(harness, "v2");
@@ -1103,7 +1103,7 @@ namespace Opc.Ua.XRegistry.Tests
                         new TestGroup("schemas", [new TestResource("schemas", "pump")])
                     ])
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
 
@@ -1136,7 +1136,7 @@ namespace Opc.Ua.XRegistry.Tests
                 (new TestSnapshot([]), EmptyEventSnapshot(0)),
                 GenerationWithResource("a", 1),
                 GenerationWithResource("b", 2));
-            ProjectionHarness harness = ProjectionHarness.Create(
+            var harness = ProjectionHarness.Create(
                 eventsEnabled: true,
                 suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -1186,7 +1186,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task SuppliedTransitionsEmitIntermediateCreateAndDeleteAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create(eventsEnabled: true);
+            var harness = ProjectionHarness.Create(eventsEnabled: true);
             harness.Strategy.Snapshot = new TestSnapshot([]);
             harness.Strategy.EventSnapshot = EmptyEventSnapshot(0);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -1236,7 +1236,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task CreatingDeprecatedGroupEmitsSpecializedLifecycleEventAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create(eventsEnabled: true);
+            var harness = ProjectionHarness.Create(eventsEnabled: true);
             harness.Strategy.Snapshot = new TestSnapshot([]);
             harness.Strategy.EventSnapshot = EmptyEventSnapshot(0);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -1268,7 +1268,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task CreatingNormalGroupDoesNotEmitGroupDeprecatedAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create(eventsEnabled: true);
+            var harness = ProjectionHarness.Create(eventsEnabled: true);
             harness.Strategy.Snapshot = new TestSnapshot([]);
             harness.Strategy.EventSnapshot = EmptyEventSnapshot(0);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -1294,7 +1294,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task ProjectionOnlyReconcileLeavesFifoTransitionsAsEventAuthorityAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create(eventsEnabled: true);
+            var harness = ProjectionHarness.Create(eventsEnabled: true);
             harness.Strategy.Snapshot = new TestSnapshot([]);
             harness.Strategy.EventSnapshot = EmptyEventSnapshot(0);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -1358,7 +1358,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task DeprecatedObjectValueChangesEmitSpecializedAndUpdatedEventsAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create(eventsEnabled: true);
+            var harness = ProjectionHarness.Create(eventsEnabled: true);
             harness.Strategy.Snapshot = new TestSnapshot([new TestGroup("schemas", [])]);
             harness.Strategy.EventSnapshot = SnapshotWithDeprecatedGroup(null, 1);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -1406,7 +1406,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task ResourceDeprecatedObjectUsesCreateChangeAndRemovalErrataAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create(eventsEnabled: true);
+            var harness = ProjectionHarness.Create(eventsEnabled: true);
             harness.Strategy.Snapshot = new TestSnapshot(
                 [new TestGroup("schemas", [new TestResource("schemas", "pump")])]);
             harness.Strategy.EventSnapshot = SnapshotWithDeprecatedResource(null, 1);
@@ -1442,7 +1442,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task CreatingDeprecatedResourceEmitsSpecializedLifecycleEventAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create(eventsEnabled: true);
+            var harness = ProjectionHarness.Create(eventsEnabled: true);
             harness.Strategy.Snapshot = new TestSnapshot([new TestGroup("schemas", [])]);
             harness.Strategy.EventSnapshot = SnapshotWithEmptyGroup(1);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -1476,7 +1476,7 @@ namespace Opc.Ua.XRegistry.Tests
         [Test]
         public async Task CreatingNormalResourceDoesNotEmitResourceDeprecatedAsync()
         {
-            ProjectionHarness harness = ProjectionHarness.Create(eventsEnabled: true);
+            var harness = ProjectionHarness.Create(eventsEnabled: true);
             harness.Strategy.Snapshot = new TestSnapshot([new TestGroup("schemas", [])]);
             harness.Strategy.EventSnapshot = SnapshotWithEmptyGroup(1);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -1551,7 +1551,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(
+            var harness = ProjectionHarness.Create(
                 eventsEnabled: true,
                 suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -1641,7 +1641,7 @@ namespace Opc.Ua.XRegistry.Tests
                     v2Attributes: v2Attributes,
                     v1Labels: v1Labels)
             };
-            ProjectionHarness harness = ProjectionHarness.Create(
+            var harness = ProjectionHarness.Create(
                 eventsEnabled: true,
                 suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
@@ -1679,7 +1679,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(
+            var harness = ProjectionHarness.Create(
                 eventsEnabled: false,
                 suppliedStrategy: strategy);
 
@@ -1712,7 +1712,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(
+            var harness = ProjectionHarness.Create(
                 eventsEnabled: false,
                 suppliedStrategy: strategy);
 
@@ -1760,7 +1760,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(
+            var harness = ProjectionHarness.Create(
                 eventsEnabled: true,
                 suppliedStrategy: strategy);
 
@@ -1804,7 +1804,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshotTwoVersions("v1", "v2", "v1"),
                 EventSnapshot = VersionedEventSnapshotTwoVersions("v1", "v2", "v1", 1)
             };
-            ProjectionHarness harness = ProjectionHarness.Create(
+            var harness = ProjectionHarness.Create(
                 eventsEnabled: false,
                 suppliedStrategy: strategy);
 
@@ -1849,7 +1849,7 @@ namespace Opc.Ua.XRegistry.Tests
             strategy.Snapshot = VersionedProjectionSnapshot("v1");
             strategy.EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels());
 
-            ProjectionHarness harness = ProjectionHarness.Create(
+            var harness = ProjectionHarness.Create(
                 eventsEnabled: false,
                 suppliedStrategy: strategy);
 
@@ -1946,7 +1946,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
 
@@ -2053,7 +2053,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
 
@@ -2062,7 +2062,7 @@ namespace Opc.Ua.XRegistry.Tests
             using var cts = new CancellationTokenSource();
             var exceptions = new ConcurrentBag<Exception>();
 
-            Task reconcileLoop = Task.Run(
+            var reconcileLoop = Task.Run(
                 async () =>
                 {
                     try
@@ -2150,7 +2150,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
 
@@ -2243,7 +2243,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
 
@@ -2302,7 +2302,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
 
@@ -2344,7 +2344,7 @@ namespace Opc.Ua.XRegistry.Tests
         public async Task LogicalResourceMirrorsDefaultVersionFileTypePropertiesWithStableTokenAsync()
         {
             var strategy = new VersionedTestStrategy();
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
             var stable = new object();
@@ -2411,7 +2411,7 @@ namespace Opc.Ua.XRegistry.Tests
                     ]),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
 
@@ -2462,7 +2462,7 @@ namespace Opc.Ua.XRegistry.Tests
                 Snapshot = VersionedProjectionSnapshot("v1"),
                 EventSnapshot = VersionedEventSnapshot("v1", 1, WotLabels())
             };
-            ProjectionHarness harness = ProjectionHarness.Create(suppliedStrategy: strategy);
+            var harness = ProjectionHarness.Create(suppliedStrategy: strategy);
             await harness.Engine.AttachAsync(harness.Registry, CancellationToken.None)
                 .ConfigureAwait(false);
 
@@ -2554,7 +2554,7 @@ namespace Opc.Ua.XRegistry.Tests
             string defaultVersionId,
             uint epoch)
         {
-            var labels = WotLabels();
+            ImmutableSortedDictionary<string, string> labels = WotLabels();
             return new XRegistryProjectionEventSnapshot(
                 "/",
                 epoch,
@@ -2637,7 +2637,7 @@ namespace Opc.Ua.XRegistry.Tests
             // In the hierarchical model, version nodes are children of a
             // ResourceVersionsState folder. Filter to nodes whose parent is
             // a ResourceVersionsState to avoid matching the logical Resource node.
-            List<ResourceState> candidates = harness.Added
+            var candidates = harness.Added
                 .OfType<ResourceState>()
                 .Where(
                     node =>
@@ -2681,7 +2681,7 @@ namespace Opc.Ua.XRegistry.Tests
             string currentDescription,
             string[] expectedChanged)
         {
-            ProjectionHarness harness = ProjectionHarness.Create(eventsEnabled: true);
+            var harness = ProjectionHarness.Create(eventsEnabled: true);
             harness.Strategy.Snapshot = new TestSnapshot(
                 [new TestGroup("schemas", [new TestResource("schemas", "pump")])]);
             harness.Strategy.EventSnapshot = SnapshotWithResourceText(
@@ -3204,7 +3204,10 @@ namespace Opc.Ua.XRegistry.Tests
 
             public virtual IXRegistryProjectionSnapshot Current => Snapshot;
 
-            public XRegistryProjectionEventSnapshot CaptureEventSnapshot() => EventSnapshot;
+            public XRegistryProjectionEventSnapshot CaptureEventSnapshot()
+            {
+                return EventSnapshot;
+            }
 
             public virtual XRegistryProjectionGeneration CaptureProjectionGeneration()
             {
@@ -3573,8 +3576,10 @@ namespace Opc.Ua.XRegistry.Tests
             IXRegistryProjectionContextualDelete
         {
             public List<(string GroupId, long? Epoch, ISystemContext? Context)> GroupDeletes { get; } = [];
+
             public List<(string ResourceId, string VersionId, bool Logical, long? Epoch, ISystemContext? Context)>
-                EntityDeletes { get; } = [];
+                EntityDeletes
+            { get; } = [];
 
             public override ValueTask<ServiceResult> DeleteGroupAsync(
                 string groupId,
@@ -3833,6 +3838,7 @@ namespace Opc.Ua.XRegistry.Tests
         {
             private readonly TaskCompletionSource<bool> m_entered =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_release =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 

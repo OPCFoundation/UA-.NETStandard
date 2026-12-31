@@ -92,7 +92,9 @@ namespace Opc.Ua.MigrationAnalyzer.Analyzers
             {
                 Report(context, name, methodName, replacement);
             }
-            else if (methodName == "AddNode" && receiver != null && NodeManagerApi.IsNodeManager(receiverType) &&
+            else if (methodName == "AddNode" &&
+                receiver != null &&
+                NodeManagerApi.IsNodeManager(receiverType) &&
                 !NodeManagerApi.IsCustomNodeManager(receiverType))
             {
                 Report(context, name, "IAsyncNodeManager.AddNode", NodeManagerApi.InterfaceAddNode);

@@ -149,7 +149,7 @@ namespace Opc.Ua.Scales.Server.Runtime
                     gate.NodeWriteExecutor.ExecuteNotificationsAsync);
                 node.BindWriteOperationExecutor(
                     product is CheckweigherProductState checkweigher &&
-                        ReferenceEquals(checkweigher.NominalWeight, node)
+                    ReferenceEquals(checkweigher.NominalWeight, node)
                         ? executor : gate.NodeWriteExecutor,
                     asynchronousChangeMaskNotifications);
             }

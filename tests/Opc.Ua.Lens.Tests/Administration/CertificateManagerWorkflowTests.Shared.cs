@@ -23,7 +23,6 @@ namespace UaLens.Tests.Administration;
 
 public sealed partial class CertificateManagerWorkflowTests
 {
-
     internal static Task SelectAsync(CertificateManagerPlugin plugin, CertStoreNode node, int count)
     {
         return DesktopInteraction.ModelChangedAsync(plugin,

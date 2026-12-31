@@ -198,7 +198,8 @@ namespace Opc.Ua.Redundancy.Kubernetes
             }
 
             if (!IPAddress.TryParse(Environment.GetEnvironmentVariable("POD_IP"), out IPAddress? podIp) ||
-                podIp.Equals(IPAddress.Any) || podIp.Equals(IPAddress.IPv6Any))
+                podIp.Equals(IPAddress.Any) ||
+                podIp.Equals(IPAddress.IPv6Any))
             {
                 throw new InvalidOperationException("Configure the POD_IP environment variable or BindAddress.");
             }

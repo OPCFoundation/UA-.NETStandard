@@ -40,7 +40,8 @@ namespace Opc.Ua.Extrusion.Server
                         m_runtime.InstanceNamespaceIndex);
                     alarm = context.CreateInstanceOfMessageConditionType(m_node, name);
                     m_materializer.AssignStableIds(alarm,
-                        m_node.NodeId.IdentifierAsString + "/Quality/" +
+                        m_node.NodeId.IdentifierAsString +
+                        "/Quality/" +
                         Uri.EscapeDataString(source.NodeId.IdentifierAsString));
                     alarm.ReferenceTypeId = Opc.Ua.ReferenceTypeIds.HasComponent;
                     alarm.CreateAsPredefinedNode(context);

@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Mcp.Serialization;
 using Opc.Ua.Positioning;
 using Opc.Ua.Positioning.Client;
@@ -122,7 +123,7 @@ namespace Opc.Ua.Mcp.Tools
             return McpCompanionTools.ExecuteAsync(async token =>
             {
                 PositioningJson.Validate(direction);
-                AngleUnit unit = PositioningFitOptions.ToAngleUnit(angleUnit);
+                var unit = PositioningFitOptions.ToAngleUnit(angleUnit);
                 ValidateCoordinates(x, y, z);
                 NodeId target = PositioningJson.ParseNodeId(zoneNodeId);
                 GroundControlPointFitOptions options =
@@ -186,7 +187,7 @@ namespace Opc.Ua.Mcp.Tools
                 PositioningJson.Validate(facet);
                 NodeId target = PositioningJson.ParseNodeId(nodeId);
                 GlobalPositioningClient client = m_accessor.CreateGlobalClient(sessionName);
-                var streaming = McpCompanionTools.GetStreaming(client.Session);
+                IStreamingSubscription streaming = McpCompanionTools.GetStreaming(client.Session);
                 if (facet == GlobalPositioningObservation.GlobalPosition)
                 {
                     return await McpCompanionTools.ObserveAsync(

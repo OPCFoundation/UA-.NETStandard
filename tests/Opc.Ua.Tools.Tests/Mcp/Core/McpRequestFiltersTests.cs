@@ -228,7 +228,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
 
         private static McpServerTool CreateTool(string inputSchema)
         {
-            McpServerTool tool = McpServerTool.Create(
+            var tool = McpServerTool.Create(
                 (Func<string>)(() => "unused"),
                 new McpServerToolCreateOptions { Name = "test_tool" });
             tool.ProtocolTool.InputSchema = JsonSerializer.Deserialize<JsonElement>(inputSchema);

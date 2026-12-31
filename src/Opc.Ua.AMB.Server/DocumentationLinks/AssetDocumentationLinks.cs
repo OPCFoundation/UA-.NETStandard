@@ -363,7 +363,7 @@ namespace Opc.Ua.AMB.Server.DocumentationLinks
             string? uri,
             bool editable)
         {
-            BaseDataVariableState<string> variable = BaseDataVariableState<string>.With<VariantBuilder>(m_addIn);
+            var variable = BaseDataVariableState<string>.With<VariantBuilder>(m_addIn);
             variable.SymbolicName = browseName.Name ?? string.Empty;
             variable.BrowseName = browseName;
             variable.DisplayName = displayName.IsNullOrEmpty ? new LocalizedText(browseName.Name) : displayName;

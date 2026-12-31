@@ -71,7 +71,7 @@ namespace Opc.Ua.Tools.Tests.McpLads
         {
             var services = new ServiceCollection();
             services.AddOpcUaMcpCore();
-            McpToolProfileSet profiles = McpToolProfileSet.Parse("core,lads");
+            var profiles = McpToolProfileSet.Parse("core,lads");
             services.AddMcpServer()
                 .WithOpcUaCoreTools(profiles)
                 .WithOpcUaLadsTools(profiles)

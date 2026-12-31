@@ -198,7 +198,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
         {
             MachineConfigurationState node = m_context.CreateInstanceOfMachineConfigurationType(
                 Parent(), new QualifiedName("Configuration", 1));
-            DateTimeUtc time = (DateTimeUtc)new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+            var time = (DateTimeUtc)new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
             var zone = new TimeZoneDataType { Offset = 120, DaylightSavingInOffset = true };
             var provider = new Mock<IMachineConfigurationProvider>(MockBehavior.Strict);
             provider.Setup(value => value.SetMachineTimeAsync(

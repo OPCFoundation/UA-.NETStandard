@@ -97,7 +97,8 @@ namespace Opc.Ua.CranesHoists.Client
                             SamplingInterval = TimeSpan.FromMilliseconds(50),
                             QueueSize = (uint)options.MaximumNotifications,
                             DiscardOldest = false
-                        }), out IMonitoredItem? item) || item == null)
+                        }), out IMonitoredItem? item) ||
+                        item == null)
                     {
                         throw ServiceResultException.Create(
                             StatusCodes.BadUnexpectedError, "The monitored item could not be registered.");
@@ -228,7 +229,9 @@ namespace Opc.Ua.CranesHoists.Client
                         try
                         {
                             if (!int.TryParse(change.MonitoredItem?.Name, NumberStyles.None,
-                                CultureInfo.InvariantCulture, out int index) || index < 0 || index >= m_nodes.Count)
+                                CultureInfo.InvariantCulture, out int index) ||
+                                index < 0 ||
+                                index >= m_nodes.Count)
                             {
                                 throw new ServiceResultException(StatusCodes.BadDecodingError);
                             }
@@ -380,8 +383,10 @@ namespace Opc.Ua.CranesHoists.Client
             private readonly IServiceMessageContext m_messageContext;
             private readonly List<CraneObservedValue> m_values = [];
             private readonly List<CraneObservedEvent> m_events = [];
+
             private readonly TaskCompletionSource<bool> m_completed =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private long m_dropped;
             private long m_payloadBytes;
         }

@@ -95,8 +95,11 @@ namespace Opc.Ua.OpenUsd.Client
             }
             foreach (string segment in relative.Split('/'))
             {
-                if (segment.Length == 0 || segment == "." || segment == ".." ||
-                    segment[segment.Length - 1] == '.' || IsDeviceName(segment))
+                if (segment.Length == 0 ||
+                    segment == "." ||
+                    segment == ".." ||
+                    segment[segment.Length - 1] == '.' ||
+                    IsDeviceName(segment))
                 {
                     return false;
                 }
@@ -280,8 +283,9 @@ namespace Opc.Ua.OpenUsd.Client
                     i += 2;
                     continue;
                 }
-                if (c == quote && (!triple ||
-                    (i + 2 < text.Length && text[i + 1] == quote && text[i + 2] == quote)))
+                if (c == quote &&
+                    (!triple ||
+                        (i + 2 < text.Length && text[i + 1] == quote && text[i + 2] == quote)))
                 {
                     return i + (triple ? 3 : 1);
                 }
@@ -363,7 +367,9 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 return true;
             }
-            return device.Length == 4 && device[3] >= '0' && device[3] <= '9' &&
+            return device.Length == 4 &&
+                device[3] >= '0' &&
+                device[3] <= '9' &&
                 (device.StartsWith("COM", StringComparison.OrdinalIgnoreCase) ||
                     device.StartsWith("LPT", StringComparison.OrdinalIgnoreCase));
         }

@@ -116,7 +116,7 @@ namespace Opc.Ua.MachineTool.Tests
                 RunsCompleted = 1,
                 Programs = [program]
             };
-            var finished = initial with
+            MachineToolSnapshot finished = initial with
             {
                 Revision = 1,
                 ActiveProgram = program,
@@ -209,7 +209,7 @@ namespace Opc.Ua.MachineTool.Tests
                 CreateSubscriptionResponse subscription = await m_session.CreateSubscriptionAsync(
                     null, 20, 1000, 100, 0, true, 0, CancellationToken.None).ConfigureAwait(false);
                 m_subscriptionId = subscription.SubscriptionId;
-                NodeId jobEvent = ExpandedNodeId.ToNodeId(ObjectTypeIds.ProductionJobTransitionEventType,
+                var jobEvent = ExpandedNodeId.ToNodeId(ObjectTypeIds.ProductionJobTransitionEventType,
                     m_session.NamespaceUris);
                 ushort mt = (ushort)m_session.NamespaceUris.GetIndex(Namespaces.MachineTool);
                 var filter = new EventFilter
@@ -289,7 +289,9 @@ namespace Opc.Ua.MachineTool.Tests
                             foreach (MonitoredItemNotification value in values.MonitoredItems)
                             {
                                 if (value.ClientHandle == 3 &&
-                                    value.Value.WrappedValue.TryGetValue(out uint count) && count == 1)
+
+                                    value.Value.WrappedValue.TryGetValue(out uint count) &&
+                                    count == 1)
                                 {
                                     FinalValue = value.Value;
                                     m_hasFinalValue = true;
@@ -344,18 +346,22 @@ namespace Opc.Ua.MachineTool.Tests
             /// <summary>
             /// Selects a standard or companion event field.
             /// </summary>
-            private static SimpleAttributeOperand Field(NodeId type, params QualifiedName[] path) =>
-                new()
+            private static SimpleAttributeOperand Field(NodeId type, params QualifiedName[] path)
+            {
+                return new()
                 {
-                    TypeDefinitionId = type, BrowsePath = new ArrayOf<QualifiedName>(path),
+                    TypeDefinitionId = type,
+                    BrowsePath = new ArrayOf<QualifiedName>(path),
                     AttributeId = Attributes.Value
                 };
+            }
 
             /// <summary>
             /// Creates an event request for a particular notifier.
             /// </summary>
-            private static MonitoredItemCreateRequest EventItem(NodeId source, uint handle, EventFilter filter) =>
-                new()
+            private static MonitoredItemCreateRequest EventItem(NodeId source, uint handle, EventFilter filter)
+            {
+                return new()
                 {
                     ItemToMonitor = new ReadValueId { NodeId = source, AttributeId = Attributes.EventNotifier },
                     MonitoringMode = MonitoringMode.Reporting,
@@ -367,6 +373,7 @@ namespace Opc.Ua.MachineTool.Tests
                         Filter = new ExtensionObject(filter)
                     }
                 };
+            }
 
             /// <summary>The actual client session.</summary>
             private readonly ClientSession m_session;

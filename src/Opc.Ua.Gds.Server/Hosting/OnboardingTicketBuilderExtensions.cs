@@ -25,6 +25,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Register before the registrar runtime. One process exclusively owns the checkpoint path;
         /// this registration does not change ticket validation or grant authority to persisted envelopes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="services"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IServiceCollection AddFileSystemOnboardingTicketStore(
             this IServiceCollection services,
             string path,
@@ -43,7 +46,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(ITicketStore) ||
-                    descriptor.ServiceType == typeof(FileSystemTicketStore)))
+                        descriptor.ServiceType == typeof(FileSystemTicketStore)))
                 {
                     throw new InvalidOperationException("Select only one onboarding ticket store.");
                 }
@@ -60,6 +63,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Custom ticket validators and trust providers registered beforehand are retained.
         /// The registrar trust list stores public ticket authorities, not device identity keys.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddOnboardingTickets(
             this IOpcUaServerBuilder builder,
             string trustedStorePath,
@@ -77,6 +83,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Adds ticket services to a GDS using its injected certificate manager.
         /// Custom ticket validators and trust providers registered beforehand are retained.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IGdsServerBuilder AddOnboardingTickets(
             this IGdsServerBuilder builder,
             string trustedStorePath,
@@ -94,6 +103,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Adds ticket-scoped identity validation and selection using explicit issuer and CRL stores.
         /// The injected ticket store and ticket validator are required when resolving the selector.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddOnboardingIdentities(
             this IOpcUaServerBuilder builder,
             string trustedStorePath,
@@ -111,6 +123,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Adds ticket-scoped identity validation and selection to a GDS host.
         /// Managed certificates supply issuer material only; the matching ticket supplies trust anchors.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IGdsServerBuilder AddOnboardingIdentities(
             this IGdsServerBuilder builder,
             string trustedStorePath,
@@ -252,7 +267,7 @@ namespace Microsoft.Extensions.DependencyInjection
         /// </summary>
         private static ServiceMessageContext CreateMessageContext(ITelemetryContext telemetry)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(telemetry);
+            var context = ServiceMessageContext.Create(telemetry);
             context.NamespaceUris.GetIndexOrAppend(Opc.Ua.Onboarding.Namespaces.OpcUaOnboarding);
             context.Factory.Builder.AddOpcUaOnboarding().Commit();
             return context;

@@ -40,7 +40,9 @@ namespace Opc.Ua.Types.Tests.Wot
             WotConversionResult<UANodeSet> result = Convert(
                 properties: "\"batch\":{\"type\":\"object\"," +
                     "\"uav:browseName\":\"pump:Batch\"," +
-                    "\"uav:dataTypeDefinition\":{\"@id\":\"" + BatchGraphId + "\"}}");
+                    "\"uav:dataTypeDefinition\":{\"@id\":\"" +
+                    BatchGraphId +
+                    "\"}}");
 
             Assert.Multiple(() =>
             {
@@ -61,7 +63,9 @@ namespace Opc.Ua.Types.Tests.Wot
             WotConversionResult<UANodeSet> result = Convert(
                 properties: "\"reading\":{\"type\":\"object\"," +
                     "\"uav:browseName\":\"pump:Reading\"," +
-                    "\"uav:dataTypeDefinition\":{\"@id\":\"" + ReadingGraphId + "\"}}");
+                    "\"uav:dataTypeDefinition\":{\"@id\":\"" +
+                    ReadingGraphId +
+                    "\"}}");
 
             Assert.That(
                 Errors(result).Any(d =>
@@ -86,7 +90,9 @@ namespace Opc.Ua.Types.Tests.Wot
                     "\"data\":{\"type\":\"object\"," +
                     "\"properties\":{\"reading\":{\"type\":\"object\"," +
                     "\"uav:browseName\":\"pump:Reading\"," +
-                    "\"uav:dataTypeDefinition\":{\"@id\":\"" + ReadingGraphId + "\"}}}}}");
+                    "\"uav:dataTypeDefinition\":{\"@id\":\"" +
+                    ReadingGraphId +
+                    "\"}}}}}");
 
             Assert.That(
                 Errors(result).Any(d =>
@@ -107,7 +113,9 @@ namespace Opc.Ua.Types.Tests.Wot
             WotConversionResult<UANodeSet> result = Convert(
                 actions: "\"record\":{\"uav:browseName\":\"pump:Record\"," +
                     "\"input\":{\"type\":\"object\"," +
-                    "\"uav:dataTypeDefinition\":{\"@id\":\"" + ReadingGraphId + "\"}}}");
+                    "\"uav:dataTypeDefinition\":{\"@id\":\"" +
+                    ReadingGraphId +
+                    "\"}}}");
 
             Assert.That(
                 Errors(result).Any(d =>
@@ -124,7 +132,9 @@ namespace Opc.Ua.Types.Tests.Wot
             WotConversionResult<UANodeSet> result = Convert(
                 actions: "\"record\":{\"uav:browseName\":\"pump:Record\"," +
                     "\"output\":{\"type\":\"object\"," +
-                    "\"uav:dataTypeDefinition\":{\"@id\":\"" + ReadingGraphId + "\"}}}");
+                    "\"uav:dataTypeDefinition\":{\"@id\":\"" +
+                    ReadingGraphId +
+                    "\"}}}");
 
             Assert.That(
                 Errors(result).Any(d =>
@@ -145,10 +155,14 @@ namespace Opc.Ua.Types.Tests.Wot
             WotConversionResult<UANodeSet> result = Convert(
                 properties: "\"batch\":{\"type\":\"object\"," +
                     "\"uav:browseName\":\"pump:Batch\"," +
-                    "\"uav:dataTypeDefinition\":{\"@id\":\"" + BatchGraphId + "\"}}",
+                    "\"uav:dataTypeDefinition\":{\"@id\":\"" +
+                    BatchGraphId +
+                    "\"}}",
                 actions: "\"record\":{\"uav:browseName\":\"pump:Record\"," +
                     "\"input\":{\"type\":\"object\"," +
-                    "\"uav:dataTypeDefinition\":{\"@id\":\"" + BatchGraphId + "\"}}}");
+                    "\"uav:dataTypeDefinition\":{\"@id\":\"" +
+                    BatchGraphId +
+                    "\"}}}");
 
             Assert.That(Errors(result), Is.Empty, Messages(result));
         }
@@ -170,7 +184,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"properties\":{\"speed\":{\"type\":\"number\"," +
                 "\"uav:browseName\":\"pump:Speed\"}}}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             WotConversionResult<UANodeSet> result =
                 WotNodeSetConverter.ToNodeSetResult(document);
 
@@ -209,7 +223,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 (actions is null ? string.Empty : "\"actions\":{" + actions + "},") +
                 (events is null ? string.Empty : "\"events\":{" + events + "},") +
                 "\"uav:dataTypeDefinitions\":[{" +
-                "\"@id\":\"" + ReadingGraphId + "\"," +
+                "\"@id\":\"" +
+                ReadingGraphId +
+                "\"," +
                 "\"@type\":\"uav:StructureDefinition\"," +
                 "\"uav:dataTypeName\":\"pump:Reading\"," +
                 "\"uav:hasDefaultEncoding\":false," +
@@ -218,16 +234,20 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:fieldName\":\"Sample\"," +
                 "\"uav:fieldDataTypeName\":\"ua:Double\"," +
                 "\"uav:fieldDataTypeId\":\"i=11\"}]},{" +
-                "\"@id\":\"" + BatchGraphId + "\"," +
+                "\"@id\":\"" +
+                BatchGraphId +
+                "\"," +
                 "\"@type\":\"uav:StructureDefinition\"," +
                 "\"uav:dataTypeName\":\"pump:Batch\"," +
                 "\"uav:structureType\":\"Structure\"," +
                 "\"uav:fields\":[{\"@type\":\"uav:StructureField\"," +
                 "\"uav:fieldName\":\"Reading\"," +
                 "\"uav:fieldDataTypeName\":\"pump:Reading\"," +
-                "\"uav:fieldDataTypeDefinition\":{\"@id\":\"" + ReadingGraphId + "\"}}]}]}");
+                "\"uav:fieldDataTypeDefinition\":{\"@id\":\"" +
+                ReadingGraphId +
+                "\"}}]}]}");
 
-            using WotDocument document = WotDocument.Parse(json);
+            using var document = WotDocument.Parse(json);
             return WotNodeSetConverter.ToNodeSetResult(document);
         }
     }

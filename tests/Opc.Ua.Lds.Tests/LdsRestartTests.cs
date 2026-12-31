@@ -50,7 +50,7 @@ namespace Opc.Ua.Lds.Tests
         public async Task FindServersReturnsOnlineServersAfterRestartAsync()
         {
             string pkiRoot = Path.Combine(m_directory, "pki");
-            var telemetry = NUnitTelemetryContext.Create();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var servers = new List<RegisteredServer>();
             string ldsUri;
 
@@ -114,7 +114,7 @@ namespace Opc.Ua.Lds.Tests
         public async Task FindServersOnNetworkReturnsOnlyLdsMeAfterRestartAsync()
         {
             string pkiRoot = Path.Combine(m_directory, "pki");
-            var telemetry = NUnitTelemetryContext.Create();
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             using var client = new ClientFixture(telemetry: telemetry);
             await client.LoadClientConfigurationAsync(pkiRoot).ConfigureAwait(false);
             RegisteredServer server = NewServer(client.Config.ApplicationUri!, 0);
@@ -238,7 +238,8 @@ namespace Opc.Ua.Lds.Tests
             File.WriteAllText(m_storePath,
                 "{\"registrations\":[" +
                 "{\"serverUri\":\"urn:test:old\",\"serverType\":0,\"semaphoreFilePath\":\"" +
-                semaphore.Replace("\\", "\\\\", StringComparison.Ordinal) + "\",\"hasMdnsConfiguration\":false}," +
+                semaphore.Replace("\\", "\\\\", StringComparison.Ordinal) +
+                "\",\"hasMdnsConfiguration\":false}," +
                 "{\"serverUri\":\"urn:test:notime\",\"serverType\":0,\"hasMdnsConfiguration\":false}]}");
 
             using RegisteredServerStore store = CreateStore();

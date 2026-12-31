@@ -43,7 +43,8 @@ namespace Opc.Ua.Machinery.Server.Builders
             }
             m_started = true;
             cancellationToken.ThrowIfCancellationRequested();
-            if (m_root.BrowseName.IsNull || m_root.NodeId.IsNull ||
+            if (m_root.BrowseName.IsNull ||
+                m_root.NodeId.IsNull ||
                 m_root.NodeId.NamespaceIndex != m_context.InstanceNamespaceIndex ||
                 Manager.FindPredefinedNode(m_root.NodeId) != null)
             {
@@ -63,8 +64,10 @@ namespace Opc.Ua.Machinery.Server.Builders
             NodeId nodeId = m_root.NodeId;
             QualifiedName browseName = m_root.BrowseName;
             m_configure(builder);
-            if (!ReferenceEquals(m_root.Parent, parent) || m_root.ReferenceTypeId != reference ||
-                m_root.NodeId != nodeId || m_root.BrowseName != browseName)
+            if (!ReferenceEquals(m_root.Parent, parent) ||
+                m_root.ReferenceTypeId != reference ||
+                m_root.NodeId != nodeId ||
+                m_root.BrowseName != browseName)
             {
                 throw ServiceResultException.Create(
                     StatusCodes.BadInvalidState,

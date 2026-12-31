@@ -5,9 +5,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using Opc.Ua.Client;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Scales.Client;
 using Opc.Ua.Scales.Server.Runtime;
@@ -42,10 +42,27 @@ namespace Opc.Ua.Scales.Tests
             new(StatusCodes.BadNoCommunication, false)
         ];
 
+        /// <summary>
+        /// Explicit delivery rejects weight registration before the client sends a state-changing method call.
+        /// </summary>
+        [Test]
+        public async Task ExplicitRegisterWeightRejectsBeforeMutationAsync()
+        {
+            Mock<ISession> session = CreateSessionWithNodeCache().Session;
+            session.As<IApplicationValueDelivery>().SetupGet(s => s.TypedOutputSession).Returns((ISessionClient?)null);
+            var client = new ScalesClient(session.Object, NUnitTelemetryContext.Create());
+            await Assert.ThatAsync(() => client.RegisterWeightAsync(new NodeId(12)).AsTask(),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported))
+                .ConfigureAwait(false);
+            session.Verify(s => s.CallAsync(It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(),
+                It.IsAny<CancellationToken>()), Times.Never);
+        }
+
         [Test]
         public async Task BrowseOfANodeWithABadStatusYieldsNothingAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.Channel
                 .Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IServiceResponse>(new BrowseResponse
@@ -70,7 +87,7 @@ namespace Opc.Ua.Scales.Tests
         public async Task BrowseThatFailsAsAServiceCallPropagates()
         {
             // A timeout or a lost session is not an empty folder.
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.Channel
                 .Setup(c => c.SendRequestAsync(It.IsAny<BrowseRequest>(), It.IsAny<CancellationToken>()))
                 .Returns(new ValueTask<IServiceResponse>(
@@ -185,7 +202,7 @@ namespace Opc.Ua.Scales.Tests
         [TestCase(true, "invalid")]
         public void NotificationHelpSourcePreservesExistingEventAndAlarmFields(bool alarm, string help)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             ushort scalesIndex = (ushort)session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             var client = new ScalesClient(session, NUnitTelemetryContext.Create());
             var fields = new Variant[help == "absent" ? 11 : 12];
@@ -218,7 +235,7 @@ namespace Opc.Ua.Scales.Tests
         [Test]
         public void NotificationFilterAppendsHelpSourceWithoutMovingExistingFields()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             ushort scalesIndex = (ushort)session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             var client = new ScalesClient(session, NUnitTelemetryContext.Create());
 
@@ -240,7 +257,7 @@ namespace Opc.Ua.Scales.Tests
         [TestCase(BuiltInType.UInt64)]
         public async Task TipCounterPreservesConcreteUnsignedRepresentationsAndQualityAsync(BuiltInType type)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             Variant value = type switch
             {
@@ -271,7 +288,7 @@ namespace Opc.Ua.Scales.Tests
         public async Task MalformedTipCountersRetainErrorsInsteadOfBecomingZeroAsync(
             StatusCode quality, StatusCode expected)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             ResolvePaths(session, 1);
             ReadValues(session, [new DataValue(new Variant(-1), quality, DateTimeUtc.Now)]);
@@ -284,7 +301,7 @@ namespace Opc.Ua.Scales.Tests
         [TestCaseSource(nameof(ItemQualityCases))]
         public async Task ItemReadsRetainFieldQualityFlagsUnitsAndSourceTimeAsync(StatusCode quality, bool present)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             session.Channel.SetupSequence(c => c.SendRequestAsync(
                     It.IsAny<TranslateBrowsePathsToNodeIdsRequest>(), It.IsAny<CancellationToken>()))
@@ -348,7 +365,7 @@ namespace Opc.Ua.Scales.Tests
             BuiltInType type,
             ulong expected)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             ResolvePaths(session, 3);
             Variant count = type switch
@@ -387,7 +404,7 @@ namespace Opc.Ua.Scales.Tests
         [TestCase(BuiltInType.Int32)]
         public async Task PieceCountingTotalsRejectOutOfRangeOrSignedCountsAsync(BuiltInType type)
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             ResolvePaths(session, 3);
             Variant count = type == BuiltInType.UInt64
@@ -415,7 +432,7 @@ namespace Opc.Ua.Scales.Tests
         [Test]
         public async Task RecipeReadsDecodeTypedReportsAndKeepTheirSourceMetadataAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             ResolvePaths(session, 2);
             DateTime timestamp = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
@@ -447,7 +464,7 @@ namespace Opc.Ua.Scales.Tests
         [Test]
         public async Task TypedCounterReadsPropagateServiceFailuresAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             ResolvePaths(session, 1);
             session.Channel.Setup(c => c.SendRequestAsync(It.IsAny<ReadRequest>(), It.IsAny<CancellationToken>()))
@@ -462,7 +479,7 @@ namespace Opc.Ua.Scales.Tests
         [Test]
         public async Task ReadLastItemAsyncUnresolvedOptionalLastItemReturnsNullIdAndPreservesMissingFieldsAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             var product = new NodeId("Product", 2);
             var translationRequests = new List<TranslateBrowsePathsToNodeIdsRequest>();
@@ -488,7 +505,7 @@ namespace Opc.Ua.Scales.Tests
             // omits those IDs, so the service response contains only the two
             // independently resolved product-price values.
             DateTime timestamp = new(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc);
-            var readValues = new[]
+            DataValue[] readValues = new[]
             {
                 new DataValue(new Variant(3.75), StatusCodes.Good, (DateTimeUtc)timestamp),
                 new DataValue(Variant.FromStructure(ScaleItemProcessingTests.Euro()),
@@ -545,7 +562,7 @@ namespace Opc.Ua.Scales.Tests
         [Test]
         public async Task ReadLastItemAsyncGoodStatusNonWeightPayloadReturnsBadTypeMismatchForWeightAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             var product = new NodeId("Product", 2);
             var translationRequests = new List<TranslateBrowsePathsToNodeIdsRequest>();
@@ -595,7 +612,7 @@ namespace Opc.Ua.Scales.Tests
         [Test]
         public async Task ObserveRecipeReportsAsyncMissingReportCompletesEmptyWithoutStreamingFallbackAsync()
         {
-            using SessionMock session = SessionMock.Create();
+            using var session = SessionMock.Create();
             session.NamespaceUris.GetIndexOrAppend(Namespaces.Scales);
             var product = new NodeId("Product", 2);
             TranslateBrowsePathsToNodeIdsRequest? translationRequest = null;

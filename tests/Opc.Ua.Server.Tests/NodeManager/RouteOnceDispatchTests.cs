@@ -958,8 +958,11 @@ namespace Opc.Ua.Server.Tests.NodeManager
             {
                 PermissionType permissions = Name(nodeId).Equals(Harness.Denied, StringComparison.Ordinal)
                     ? PermissionType.Browse
-                    : PermissionType.Browse | PermissionType.Read | PermissionType.Write |
-                        PermissionType.ReadHistory | PermissionType.Call;
+                    : PermissionType.Browse |
+                        PermissionType.Read |
+                        PermissionType.Write |
+                        PermissionType.ReadHistory |
+                        PermissionType.Call;
                 return new NodeMetadata(new NodeHandle { NodeId = nodeId }, nodeId)
                 {
                     NodeClass = NodeClass.Variable,

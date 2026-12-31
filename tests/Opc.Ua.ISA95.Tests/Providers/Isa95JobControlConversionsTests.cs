@@ -42,7 +42,7 @@ namespace Opc.Ua.ISA95.Tests.Providers
                 ],
                 EncodingMask = topMask
             };
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.CreateEmpty(NUnitTelemetryContext.Create());
             V2.ISA95JobOrderDataType received = EncodeAndDecodeOrder(input, context, json);
             V2.ISA95JobOrderDataType projected =
                 Isa95JobControlConversions.ToV2Order(Isa95JobControlConversions.FromV2Order(received));

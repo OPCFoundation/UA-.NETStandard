@@ -56,7 +56,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void ATypeTheContextReportsNothingForNamesTheType()
         {
-            WotDeclarationCatalog catalog = WotDeclarationCatalog.Create(
+            var catalog = WotDeclarationCatalog.Create(
                 TankTypeId, WotDeclarationScope.Direct, set: null, capabilityOffered: true);
 
             Assert.Multiple(() =>
@@ -89,7 +89,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 Detail = "the supertype chain was cut short"
             };
 
-            WotDeclarationCatalog catalog = WotDeclarationCatalog.Create(
+            var catalog = WotDeclarationCatalog.Create(
                 TankTypeId, WotDeclarationScope.Effective, set, capabilityOffered: false);
 
             Assert.Multiple(() =>
@@ -121,7 +121,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 Detail = "the supertype chain was cut short"
             };
 
-            WotDeclarationCatalog catalog = WotDeclarationCatalog.Create(
+            var catalog = WotDeclarationCatalog.Create(
                 TankTypeId, WotDeclarationScope.Effective, set, capabilityOffered: true);
 
             Assert.Multiple(() =>
@@ -152,7 +152,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     })
             };
 
-            WotDeclarationCatalog catalog = WotDeclarationCatalog.Create(
+            var catalog = WotDeclarationCatalog.Create(
                 TankTypeId, WotDeclarationScope.Effective, set, capabilityOffered: true);
 
             Assert.Multiple(() =>

@@ -24,7 +24,7 @@ namespace Opc.Ua.Machinery.Tests
             NamespaceTable namespaceUris = fixture.Manager.Context.NamespaceUris;
             mock.SetupGet(session => session.NamespaceUris).Returns(namespaceUris);
 
-            ServiceMessageContext context = ServiceMessageContext.Create(
+            var context = ServiceMessageContext.Create(
                 NUnitTelemetryContext.Create());
             context.NamespaceUris = namespaceUris;
             mock.SetupGet(session => session.MessageContext).Returns(context);

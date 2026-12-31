@@ -55,7 +55,7 @@ namespace Opc.Ua.Redundancy.Client
                 sp.GetService<TimeProvider>() ?? TimeProvider.System,
                 CrdtReaderOptions.Default,
                 sp.GetService<ITelemetryContext>()?.CreateLogger<ReplicatedSharedKeyValueStore>() ??
-                    sp.GetService<ILoggerFactory>()?.CreateLogger<ReplicatedSharedKeyValueStore>() ??
+                sp.GetService<ILoggerFactory>()?.CreateLogger<ReplicatedSharedKeyValueStore>() ??
                     NullLogger<ReplicatedSharedKeyValueStore>.Instance
             ));
             return services;
@@ -336,7 +336,7 @@ namespace Opc.Ua.Redundancy.Client
                 sp.GetService<TimeProvider>() ?? TimeProvider.System,
                 CrdtReaderOptions.Default,
                 sp.GetService<ITelemetryContext>()?.CreateLogger<ReplicatedSharedKeyValueStore>() ??
-                    sp.GetService<ILoggerFactory>()?.CreateLogger<ReplicatedSharedKeyValueStore>() ??
+                sp.GetService<ILoggerFactory>()?.CreateLogger<ReplicatedSharedKeyValueStore>() ??
                     NullLogger<ReplicatedSharedKeyValueStore>.Instance
             );
             return new HybridSharedKeyValueStore(replicatedStore, raftStore, default, ownsStores: true);

@@ -128,7 +128,7 @@ namespace Opc.Ua.Gds.Tests
         [Property("Compliance", "Global Discovery Server Profile | 000")]
         public async Task DirectoryRootExposesTheCertificateDirectoryModelAsync()
         {
-            NodeId directory = ExpandedNodeId.ToNodeId(ObjectIds.Directory, Admin.NamespaceUris);
+            var directory = ExpandedNodeId.ToNodeId(ObjectIds.Directory, Admin.NamespaceUris);
             Node node = await Admin.ReadNodeAsync(directory).ConfigureAwait(false);
             Assert.That(node.NodeClass, Is.EqualTo(NodeClass.Object));
             Assert.That(node.BrowseName.Name, Is.EqualTo("Directory"));
@@ -139,7 +139,7 @@ namespace Opc.Ua.Gds.Tests
                 ExpandedNodeId.ToNodeId(typeDefinition.NodeId, Admin.NamespaceUris),
                 Is.EqualTo(ExpandedNodeId.ToNodeId(ObjectTypeIds.CertificateDirectoryType, Admin.NamespaceUris)));
 
-            HashSet<string> names = (await BrowseAllAsync(directory).ConfigureAwait(false))
+            var names = (await BrowseAllAsync(directory).ConfigureAwait(false))
                 .Select(r => r.BrowseName.Name!)
                 .ToHashSet(StringComparer.Ordinal);
             foreach (string expected in new[]
@@ -159,7 +159,7 @@ namespace Opc.Ua.Gds.Tests
         [Property("Compliance", Cu + "IM-002")]
         public async Task CertificateGroupsFolderHoldsTheGroupsWithTrustListAndTypesAsync()
         {
-            NodeId folder = ExpandedNodeId.ToNodeId(
+            var folder = ExpandedNodeId.ToNodeId(
                 ObjectIds.Directory_CertificateGroups, Admin.NamespaceUris);
             ReferenceDescription[] groups = await BrowseAllAsync(folder, ReferenceTypeIds.HierarchicalReferences)
                 .ConfigureAwait(false);
@@ -168,7 +168,7 @@ namespace Opc.Ua.Gds.Tests
 
             foreach (ReferenceDescription group in groups)
             {
-                NodeId groupId = ExpandedNodeId.ToNodeId(group.NodeId, Admin.NamespaceUris);
+                var groupId = ExpandedNodeId.ToNodeId(group.NodeId, Admin.NamespaceUris);
                 ReferenceDescription[] children = await BrowseAllAsync(groupId).ConfigureAwait(false);
                 ReferenceDescription? types = children.SingleOrDefault(c => c.BrowseName.Name == "CertificateTypes");
                 Assert.That(types, Is.Not.Null, group.BrowseName.Name);
@@ -193,7 +193,7 @@ namespace Opc.Ua.Gds.Tests
                 await FinishAsync(m_serverAppId, requestId).ConfigureAwait(false);
             Assert.That(privateKey.IsEmpty, Is.True, "a signing request returns no private key");
             Assert.That(issuers.Count, Is.GreaterThan(0));
-            using Certificate issued = Certificate.FromRawData(certificate.ToArray());
+            using var issued = Certificate.FromRawData(certificate.ToArray());
             Assert.That(X509Utils.GetApplicationUrisFromCertificate(issued), Does.Contain(m_serverAppUri));
             Assert.That(issued.GetRSAPublicKey()!.ExportParameters(false).Modulus,
                 Is.EqualTo(key.GetRSAPublicKey()!.ExportParameters(false).Modulus),
@@ -356,14 +356,14 @@ namespace Opc.Ua.Gds.Tests
             Assert.That(privateKey.IsEmpty, Is.False);
             Assert.That(Encoding.ASCII.GetString(privateKey.ToArray()), Does.Contain("PRIVATE KEY"));
             Assert.That(issuers.Count, Is.GreaterThan(0));
-            using Certificate issued = Certificate.FromRawData(certificate.ToArray());
+            using var issued = Certificate.FromRawData(certificate.ToArray());
             Assert.That(issued.SubjectName.Name, Does.Contain("CN=CTT"));
             Assert.That(X509Utils.GetDomainsFromCertificate(issued).ToArray(), Does.Contain("localhost").IgnoreCase);
 
             // An empty subjectName lets the GDS build the subject itself.
             (ByteString defaultSubject, _, _) = await NewKeyPairAsync(
                 m_serverAppId, NodeId.Null, NodeId.Null, null, ["localhost"], "PEM", null).ConfigureAwait(false);
-            using Certificate issuedDefault = Certificate.FromRawData(defaultSubject.ToArray());
+            using var issuedDefault = Certificate.FromRawData(defaultSubject.ToArray());
             Assert.That(issuedDefault.SubjectName.Name, Does.Contain("CN="));
         }
 
@@ -456,14 +456,16 @@ namespace Opc.Ua.Gds.Tests
             (ByteString certificate, _, _) = await NewKeyPairAsync(
                 m_serverAppId, NodeId.Null, NodeId.Null, subject, ["localhost"], "PEM", null)
                 .ConfigureAwait(false);
-            using Certificate issued = Certificate.FromRawData(certificate.ToArray());
+            using var issued = Certificate.FromRawData(certificate.ToArray());
             Assert.That(
                 X509Utils.ParseDistinguishedName(issued.Subject),
                 Is.EquivalentTo(s_exampleSubjectFields),
                 subject);
         }
 
-        // a name without an organization gets the one from the GDS configuration
+        /// <summary>
+        /// a name without an organization gets the one from the GDS configuration
+        /// </summary>
         [TestCase("CN=Acme, Inc.", "CN=\"Acme, Inc.\"", "O=OPC Foundation")]
         [TestCase("CN = Acme, Inc.", "CN=\"Acme, Inc.\"", "O=OPC Foundation")]
         [TestCase("CN=CTT,O", "CN=\"CTT,O\"", "O=OPC Foundation")]
@@ -485,7 +487,7 @@ namespace Opc.Ua.Gds.Tests
             (ByteString certificate, _, _) = await NewKeyPairAsync(
                 m_serverAppId, NodeId.Null, NodeId.Null, subject, ["localhost"], "PEM", null)
                 .ConfigureAwait(false);
-            using Certificate issued = Certificate.FromRawData(certificate.ToArray());
+            using var issued = Certificate.FromRawData(certificate.ToArray());
             Assert.That(
                 X509Utils.ParseDistinguishedName(issued.Subject),
                 Is.EquivalentTo(new[] { commonName, organization }),
@@ -499,7 +501,7 @@ namespace Opc.Ua.Gds.Tests
             (ByteString certificate, _, _) = await NewKeyPairAsync(
                 m_serverAppId, NodeId.Null, NodeId.Null, "CN=\"12,34/56=78\",OU=CMP", ["localhost"], "PEM", null)
                 .ConfigureAwait(false);
-            using Certificate issued = Certificate.FromRawData(certificate.ToArray());
+            using var issued = Certificate.FromRawData(certificate.ToArray());
             Assert.That(issued.SubjectName.Name, Does.Contain("12,34/56=78"));
         }
 
@@ -520,7 +522,7 @@ namespace Opc.Ua.Gds.Tests
             string[] domains = ["localhost", "gds.opcfoundation.org", "127.0.0.1"];
             (ByteString certificate, _, _) = await NewKeyPairAsync(
                 m_serverAppId, NodeId.Null, NodeId.Null, "CN=CTT", domains, "PEM", null).ConfigureAwait(false);
-            using Certificate issued = Certificate.FromRawData(certificate.ToArray());
+            using var issued = Certificate.FromRawData(certificate.ToArray());
             string[] issuedDomains = X509Utils.GetDomainsFromCertificate(issued).ToArray()!;
             Assert.That(issuedDomains, Is.SupersetOf(domains).IgnoreCase);
         }
@@ -598,7 +600,7 @@ namespace Opc.Ua.Gds.Tests
             (ByteString certificate, _, _) = await NewKeyPairAsync(
                 m_serverAppId, m_httpsGroupId, m_httpsTypeId, "CN=localhost/O=CTT", ["localhost"], "PEM", null)
                 .ConfigureAwait(false);
-            using Certificate issued = Certificate.FromRawData(certificate.ToArray());
+            using var issued = Certificate.FromRawData(certificate.ToArray());
             Assert.That(issued.SubjectName.Name, Does.Contain("CN=localhost"));
 
             CallMethodResult noCn = await CallNewKeyPairAsync(

@@ -187,7 +187,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 new WotNodeSetConverterOptions(),
                 new List<WotDiagnostic>());
 
-            using JsonDocument doc = JsonDocument.Parse(projectionJson);
+            using var doc = JsonDocument.Parse(projectionJson);
             var diagnostics = new List<WotDiagnostic>();
 
             UANodeSet restored = WotNativeProjection.Read(
@@ -229,7 +229,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "/extensions/0";
             string patchedText = projection.ToJsonString();
 
-            using JsonDocument doc = JsonDocument.Parse(patchedText);
+            using var doc = JsonDocument.Parse(patchedText);
             var diagnostics = new List<WotDiagnostic>();
 
             UANodeSet result = WotNativeProjection.Read(

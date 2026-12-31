@@ -19,6 +19,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds a typed client factory without creating or owning a second session transport.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaClientBuilder AddGranulateDryingClient(this IOpcUaClientBuilder builder)
         {
             if (builder == null)

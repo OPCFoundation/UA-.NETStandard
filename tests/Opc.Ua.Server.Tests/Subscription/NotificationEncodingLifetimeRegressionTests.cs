@@ -493,7 +493,7 @@ namespace Opc.Ua.Server.Tests
 
         private static PublishResponse Encode(PublishResponse response)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             using var encoder = new BinaryEncoder(context);
             response.Encode(encoder);
             using var decoder = new BinaryDecoder(encoder.CloseAndReturnBuffer()!, context);

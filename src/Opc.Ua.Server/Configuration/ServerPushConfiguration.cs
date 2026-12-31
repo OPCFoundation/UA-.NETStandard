@@ -540,7 +540,8 @@ namespace Opc.Ua.Server
         internal ValueTask RecoverConfigurationFileUpdateAsync(CancellationToken cancellationToken)
         {
             return m_configurationFile?.RecoverPendingUpdateAsync(
-                m_systemContext, cancellationToken) ?? default;
+                m_systemContext, cancellationToken) ??
+                default;
         }
 
         /// <summary>
@@ -933,6 +934,7 @@ namespace Opc.Ua.Server
             {
                 // Already disposed; nothing to cancel.
             }
+            ApplyChanges.ReleaseDeferredWork();
         }
 
         /// <summary>

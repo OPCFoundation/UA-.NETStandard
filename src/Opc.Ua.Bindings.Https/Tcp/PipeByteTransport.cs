@@ -373,6 +373,7 @@ namespace Opc.Ua.Bindings
         private readonly BufferManager m_bufferManager;
         private int m_receiveBufferSize;
         private readonly ILogger m_logger;
+
         [System.Diagnostics.CodeAnalysis.SuppressMessage(
             "Usage",
             "CA2213:Disposable fields should be disposed",
@@ -384,6 +385,7 @@ namespace Opc.Ua.Bindings
             "CA2213:Disposable fields should be disposed",
             Justification = "The lifetime token remains available to concurrent send setup while close cancellation unwinds those sends.")]
         private readonly CancellationTokenSource m_sendCancellation = new();
+
         private int m_closed;
     }
 

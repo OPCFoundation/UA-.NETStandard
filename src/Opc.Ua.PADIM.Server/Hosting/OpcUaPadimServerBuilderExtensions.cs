@@ -18,6 +18,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers a standalone DI owner with PA-DIM and IRDI, without Machinery dependencies.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddPadim(this IOpcUaServerBuilder builder)
         {
             if (builder == null)
@@ -30,6 +33,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Adds PA-DIM to an existing DI owner instead of registering a second DeviceSet.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddPadimModel(this IOpcUaServerBuilder builder)
         {
             if (builder == null)
@@ -42,6 +48,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Configures standalone PA-DIM devices after the model and namespace table are initialized.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigurePadim(
             this IOpcUaServerBuilder builder,
             Func<IDiPostSetupContext, ValueTask> configure)

@@ -114,6 +114,9 @@ namespace Opc.Ua.Robotics.Server
         /// <summary>
         /// Creates a direct build context for non-DI configuration with an explicit executor.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="executor"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public IRobotIntentBuildContext CreateRobotIntentBuildContext(
             IIntentExecutor executor,
             CancellationToken cancellationToken = default)
@@ -652,6 +655,7 @@ namespace Opc.Ua.Robotics.Server
         private readonly Lock m_hostsLock = new();
         private readonly List<IntentControllerHost> m_hosts = [];
         private readonly HashSet<IntentControllerHost> m_startedHosts = [];
+
         private const string DeferredBaseDisposeJustification =
             "Deferred host shutdown must postpone base teardown; TODO: remove when CA2215 models async handoff.";
 

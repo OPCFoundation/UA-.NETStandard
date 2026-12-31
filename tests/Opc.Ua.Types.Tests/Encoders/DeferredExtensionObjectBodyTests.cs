@@ -316,7 +316,7 @@ namespace Opc.Ua.Types.Tests.Encoders
                     return missing;
                 });
             }
-            Task rewinder = Task.Run(() =>
+            var rewinder = Task.Run(() =>
             {
                 while (!stop.IsCancellationRequested)
                 {
@@ -344,7 +344,11 @@ namespace Opc.Ua.Types.Tests.Encoders
             Assert.That(bytes.ToArray(), Is.EqualTo(body));
         }
 
+        /// <summary>
+        /// Other notification tests can rent the same EventFieldList bucket between the two decodes.
+        /// </summary>
         [Test]
+        [NonParallelizable]
         public void TruncatedBodyReturnsPartiallyFilledArrayAndDecoderRecovers()
         {
             ServiceMessageContext context = CreateContext(defer: true);
@@ -466,7 +470,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         {
             var provider = new CountingLoggerProvider();
             using ILoggerFactory factory = LoggerFactory.Create(b => b.AddProvider(provider));
-            ServiceMessageContext context = ServiceMessageContext.Create(new TestTelemetry(factory));
+            var context = ServiceMessageContext.Create(new TestTelemetry(factory));
             context.DeferNotificationBodies = true;
             byte[] body = EncodeRaw([0xFF, 0xFF, 0xFF, 0x7F, 1, 2, 3]);
             byte[] encoded = [.. body, .. body, .. body];
@@ -651,7 +655,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
         private static ServiceMessageContext CreateContext(bool defer)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+            var context = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
             context.DeferNotificationBodies = defer;
             return context;
         }
@@ -686,7 +690,7 @@ namespace Opc.Ua.Types.Tests.Encoders
 
         private static ServiceMessageContext CreateVendorContext(ILoggerFactory factory)
         {
-            ServiceMessageContext context = ServiceMessageContext.Create(new TestTelemetry(factory));
+            var context = ServiceMessageContext.Create(new TestTelemetry(factory));
             context.DeferNotificationBodies = true;
             context.MaxDecoderRecoveries = 1;
             context.NamespaceUris.GetIndexOrAppend(kVendorUri);

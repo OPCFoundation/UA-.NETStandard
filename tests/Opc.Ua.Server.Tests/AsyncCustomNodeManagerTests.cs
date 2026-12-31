@@ -29,7 +29,8 @@ namespace Opc.Ua.Server.Tests
     [Category("AsyncCustomNodeManager")]
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
-    [Parallelizable(ParallelScope.All)]
+    // Run the two fixture variants separately so their non-parallel tests cannot reset each other's defaults.
+    [Parallelizable(ParallelScope.Children)]
     [FixtureLifeCycle(LifeCycle.InstancePerTestCase)]
     // CA1001: NUnit test fixture: per-test instance lifecycle is managed by NUnit;
     // ApplicationConfiguration disposal is handled by the configuration manager pipeline.
@@ -49,6 +50,7 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         private Opc.Ua.Server.Session RuntimeSession =>
             m_runtimeSession ??= TestSessions.Create(m_mockServer.Object, new UserIdentity());
+
         private ServerSystemContext m_serverSystemContext;
         private NamespaceTable m_namespaceTable;
         private HistorianProviderRegistry m_historianRegistry;
@@ -6512,7 +6514,6 @@ namespace Opc.Ua.Server.Tests
                     .ConfigureAwait(false);
                 Assert.That(method, Is.Not.Null);
                 Assert.That(method!.NodeId, Is.EqualTo(baseMethod.NodeId));
-
             }
             finally
             {
@@ -6894,7 +6895,6 @@ namespace Opc.Ua.Server.Tests
                 .ConfigureAwait(false);
             Assert.That(placeholderResult, Is.False);
 
-
             // Sub-classes customize view membership by overriding the protected virtual.
             NodeState? nodeSeenByOverride = null;
             manager.IsNodeInViewOverride = (overrideContext, overrideViewId, overrideNode) =>
@@ -7246,7 +7246,7 @@ namespace Opc.Ua.Server.Tests
             Assert.That(manager.RootNotifiers.ContainsKey(notifier.NodeId), Is.False);
             Assert.That(
                 manager.MonitoredNodes.TryGetValue(notifier.NodeId, out MonitoredNode2? monitoredNode) &&
-                    monitoredNode.EventMonitoredItems.ContainsKey(monitoredItem.Id),
+                monitoredNode.EventMonitoredItems.ContainsKey(monitoredItem.Id),
                 Is.False);
             Assert.That(notifier.AreEventsMonitored, Is.False);
         }

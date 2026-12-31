@@ -3437,9 +3437,11 @@ namespace Opc.Ua.Server.Tests
                                 default, default,
                                 new DataValue(), CancellationToken.None).ConfigureAwait(false);
                         bool absentRoles = rolesResult.StatusCode == StatusCodes.BadAttributeIdInvalid &&
-                            node.RolePermissions.IsNull && node.OnReadRolePermissions == null;
+                            node.RolePermissions.IsNull &&
+                            node.OnReadRolePermissions == null;
                         bool absentUserRoles = userRolesResult.StatusCode == StatusCodes.BadAttributeIdInvalid &&
-                            node.UserRolePermissions.IsNull && node.OnReadUserRolePermissions == null;
+                            node.UserRolePermissions.IsNull &&
+                            node.OnReadUserRolePermissions == null;
                         if (!ServiceResult.IsGood(rolesResult) && !absentRoles)
                         {
                             result = rolesResult;

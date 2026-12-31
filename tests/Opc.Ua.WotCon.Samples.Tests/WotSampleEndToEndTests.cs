@@ -11,12 +11,12 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
+using AggregationClient;
+using FlatTagServer;
 using Microsoft.Extensions.DependencyInjection;
 using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.WotCon.Client;
-using AggregationClient;
-using FlatTagServer;
 
 namespace Opc.Ua.WotCon.Samples.Tests
 {
@@ -107,7 +107,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
             AggregationClientResult result = await AggregationClientRunner
                 .RunAsync(environment.ClientOptions, timeout.Token).ConfigureAwait(false);
 
-            using JsonDocument manifest = JsonDocument.Parse(
+            using var manifest = JsonDocument.Parse(
                 File.ReadAllBytes(Path.Combine(environment.DocumentsDirectory, "documents.json")));
             var expectedDocuments = new List<ByteString>();
             var sourceIdentities = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -115,11 +115,11 @@ namespace Opc.Ua.WotCon.Samples.Tests
             foreach (JsonElement entry in manifest.RootElement.EnumerateArray())
             {
                 string path = Path.Combine(environment.DocumentsDirectory, entry.GetProperty("path").GetString()!);
-                ByteString expected = ByteString.From(AggregationClientRunner.EnsureDocumentIdentity(
+                var expected = ByteString.From(AggregationClientRunner.EnsureDocumentIdentity(
                     AggregationClientRunner.SubstituteEndpoints(File.ReadAllText(path), environment.ClientOptions),
                     entry.GetProperty("resourceId").GetString()!));
                 expectedDocuments.Add(expected);
-                using JsonDocument source = JsonDocument.Parse(expected.Memory);
+                using var source = JsonDocument.Parse(expected.Memory);
                 sourceIdentities.Add(entry.GetProperty("resourceId").GetString()!,
                     source.RootElement.GetProperty("id").GetString()!);
                 if (entry.GetProperty("resourceId").GetString() == "sample-pump")
@@ -161,8 +161,8 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 WotPumpResult pump = result.Pumps[i];
                 FlatTagValues sourceA = i == 0 ? environment.SourceAValues : environment.SourceAPump2Values;
                 FlatTagValues sourceB = i == 0 ? environment.SourceBValues : environment.SourceBPump2Values;
-                List<WotPumpValueResult> readings = pump.Values.ToList();
-                List<WotPumpBrowseNode> browsed = pump.BrowsedNodes.ToList();
+                var readings = pump.Values.ToList();
+                var browsed = pump.BrowsedNodes.ToList();
                 Assert.That(readings, Has.Count.EqualTo(15), pump.Name);
                 Assert.That(readings.All(value => value.StatusCode == StatusCodes.Good), Is.True, pump.Name);
                 WotPumpValueResult manufacturer = readings.Single(value => value.Name == "Manufacturer");
@@ -274,7 +274,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
             {
                 (string resourceName, string changedPump) = await CreateChangedPumpDocumentAsync(
                     environment, timeout.Token).ConfigureAwait(false);
-                ByteString changedDocument = ByteString.From(AggregationClientRunner.EnsureDocumentIdentity(
+                var changedDocument = ByteString.From(AggregationClientRunner.EnsureDocumentIdentity(
                     Encoding.UTF8.GetBytes(changedPump), resourceName));
                 changedDocument = ByteString.From(AggregationClientRunner.RewriteDocumentReferences(
                     changedDocument.ToArray(), sourceIdentities));
@@ -399,9 +399,9 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 Is.EquivalentTo(s_controlPairs));
 
             OpcUaClientConnection sourceA = await environment.ConnectSourceAAsync(timeout.Token).ConfigureAwait(false);
-            await using var sourceALifetime = sourceA.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable sourceALifetime = sourceA.ConfigureAwait(false);
             OpcUaClientConnection sourceB = await environment.ConnectSourceBAsync(timeout.Token).ConfigureAwait(false);
-            await using var sourceBLifetime = sourceB.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable sourceBLifetime = sourceB.ConfigureAwait(false);
             foreach (string pumpName in s_pumpNames)
             {
                 await AssertCompletedSourceConditionAsync(
@@ -426,7 +426,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
                 WoTResourceLoadResultDataType asset = refresh.Results.ToList().Single(item =>
                     item.GroupId == assetDocument.GroupId && item.ResourceId == assetDocument.ResourceId);
                 Assert.That(asset.RootNodeId.IsNull, Is.False, asset.Message);
-                NodeId assetView = ExpandedNodeId.ToNodeId(asset.RootNodeId, connection.Session.NamespaceUris);
+                var assetView = ExpandedNodeId.ToNodeId(asset.RootNodeId, connection.Session.NamespaceUris);
                 NodeId processGroup = await FindOrganizedChildAsync(
                     connection.Session, assetView, "ProcessData", timeout.Token).ConfigureAwait(false);
                 await AssertOrganizedMeasurementsAsync(
@@ -1067,7 +1067,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
 
         private static string ReadDocumentIdentity(ByteString content)
         {
-            using JsonDocument document = JsonDocument.Parse(content.Memory);
+            using var document = JsonDocument.Parse(content.Memory);
             return document.RootElement.GetProperty("id").GetString() ??
                 throw new InvalidDataException("A published sample document has no source identity.");
         }
@@ -1102,7 +1102,7 @@ namespace Opc.Ua.WotCon.Samples.Tests
         private static async Task<(string Path, string ResourceId, JsonObject Root, JsonObject Property)>
             FindMeasurementDocumentAsync(string directory, CancellationToken cancellationToken)
         {
-            using JsonDocument manifest = JsonDocument.Parse(await File.ReadAllTextAsync(
+            using var manifest = JsonDocument.Parse(await File.ReadAllTextAsync(
                 Path.Combine(directory, "documents.json"), cancellationToken).ConfigureAwait(false));
             foreach (JsonElement entry in manifest.RootElement.EnumerateArray())
             {
@@ -1277,20 +1277,27 @@ namespace Opc.Ua.WotCon.Samples.Tests
 
         private static readonly string[] s_controlPairs =
             ["Pump1/SourceA", "Pump1/SourceB", "Pump2/SourceA", "Pump2/SourceB"];
+
         private static readonly string[] s_pumpNames = ["Pump1", "Pump2"];
+
         private static readonly string[] s_identityProperties =
             ["Manufacturer", "SerialNumber", "ProductInstanceUri"];
+
         private static readonly string[] s_pumpAlarmTypes =
             ["CavitationAlarm", "MotorOverheatAlarm"];
+
         private static readonly string[] s_processMeasurements =
             ["DifferentialPressure", "FluidTemperature", "Level", "MassFlow"];
+
         private static readonly string[] s_conditionMeasurements =
             ["BearingTemperature", "PumpPowerInput", "PumpEfficiency", "NumberOfStarts"];
+
         private static readonly string[] s_supervisionMembers =
         [
             "Events.SupervisionProcessFluid.Cavitation", "Events.SupervisionPumpOperation.MotorOverheat",
             "CavitationAlarm", "MotorOverheatAlarm"
         ];
+
         private static readonly string[] s_managementMembers =
         [
             "SourceARunning", "SourceBRunning",

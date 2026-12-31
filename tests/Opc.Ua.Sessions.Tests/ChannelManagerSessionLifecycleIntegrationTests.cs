@@ -227,7 +227,7 @@ namespace Opc.Ua.Sessions.Tests
                 IManagedTransportChannel newLease = GetManagedChannel(failoverSession);
                 Assert.That(newLease, Is.Not.SameAs(oldLease));
                 Assert.That(newLease.Key, Is.Not.EqualTo(keyA));
-                ManagedChannelKey targetKey = ManagedChannelKey.FromEndpoint(endpointB);
+                var targetKey = ManagedChannelKey.FromEndpoint(endpointB);
                 var expectedKey = new ManagedChannelKey(
                     targetKey.EndpointUrl,
                     targetKey.SecurityPolicyUri,

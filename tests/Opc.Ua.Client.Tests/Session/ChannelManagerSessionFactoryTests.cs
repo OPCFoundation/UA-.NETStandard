@@ -64,7 +64,7 @@ namespace Opc.Ua.Client.Tests
         public void WithSubscriptionEngineReturnsAConfiguredCopyAndLeavesTheOriginal()
         {
             var manager = new Mock<IClientChannelManager>();
-            var registry = new Mock<ISecurityPolicyRegistry>().Object;
+            ISecurityPolicyRegistry registry = new Mock<ISecurityPolicyRegistry>().Object;
             var original = new ChannelManagerSessionFactory(
                 manager.Object,
                 m_telemetry,
@@ -260,6 +260,31 @@ namespace Opc.Ua.Client.Tests
                     CancellationToken.None).ConfigureAwait(false));
 
             Assert.That(ex.ParamName, Is.EqualTo("endpoint"));
+        }
+
+        /// <summary>
+        /// Invalid lazy type limits fail validation before the factory can wait for a reverse connection.
+        /// </summary>
+        [Test]
+        public async Task InvalidPolicyFailsBeforeWaitingForReverseConnectionAsync()
+        {
+            var manager = new Mock<IClientChannelManager>(MockBehavior.Strict);
+            var factory = new ChannelManagerSessionFactory(manager.Object, m_telemetry)
+            {
+                ComplexTypes = new ClientComplexTypeOptions
+                {
+                    Mode = ComplexTypeMode.Explicit,
+                    MaxPendingTypes = 0
+                }
+            };
+            await using var reverse = new ReverseConnectManager(m_telemetry);
+            using var cancelled = new CancellationTokenSource();
+            cancelled.Cancel();
+            await Assert.ThatAsync(() => factory.CreateAsync(
+                CreateConfiguration(), reverse, CreateEndpoint(), false, false, "TestSession",
+                30000u, null, default, cancelled.Token), Throws.ArgumentException.With.Message.Contains("limits"))
+                .ConfigureAwait(false);
+            manager.VerifyNoOtherCalls();
         }
 
         [Test]

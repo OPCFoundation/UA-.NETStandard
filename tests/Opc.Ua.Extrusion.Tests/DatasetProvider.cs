@@ -115,7 +115,8 @@ namespace Opc.Ua.Extrusion.Tests
             lock (m_sync)
             {
                 ProductionDatasetStatus status = (storage == StorageEnumeration.PRODUCTION ? m_active : m_prepared)
-                    with { Frozen = frozen };
+                    with
+                { Frozen = frozen };
                 if (storage == StorageEnumeration.PRODUCTION)
                 {
                     m_active = status;

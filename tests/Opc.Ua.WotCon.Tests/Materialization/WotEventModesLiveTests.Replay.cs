@@ -48,7 +48,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 await destination.RefreshNamespaceTableAsync(ct).ConfigureAwait(false);
                 await using NativeEvents events = await NativeEvents.OpenAsync(destination.Session, ct)
                     .ConfigureAwait(false);
-                ByteString originalId = ByteString.From(new byte[] { 0xD3, 0x70, 0x80, 0x90 });
+                var originalId = ByteString.From(new byte[] { 0xD3, 0x70, 0x80, 0x90 });
                 await ReportOccurrenceAsync(source, originalId, SourceReceiveTime, 612, ct).ConfigureAwait(false);
                 ArrayOf<Variant> first = await events.ReadAsync(ct).ConfigureAwait(false);
                 Assert.That(first[0].TryGetValue(out ByteString observedId), Is.True);
@@ -83,7 +83,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 Assert.That(after.SourceTime, Is.EqualTo(SourceTime));
                 Assert.That(after.Generation, Is.EqualTo(before.Generation));
 
-                ByteString probeId = ByteString.From(new byte[] { 0xD3, 0x70, 0x80, 0x91 });
+                var probeId = ByteString.From(new byte[] { 0xD3, 0x70, 0x80, 0x91 });
                 await ReportOccurrenceAsync(source, probeId, laterSourceReceipt, 614, ct).ConfigureAwait(false);
                 ArrayOf<Variant> next = await events.ReadAsync(ct).ConfigureAwait(false);
                 Assert.That(next[7].TryGetValue(out ushort severity), Is.True);
@@ -124,7 +124,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             ushort severity,
             CancellationToken ct)
         {
-            var context = endpoint.Server.CurrentInstance.DefaultSystemContext;
+            Ua.Server.ServerSystemContext context = endpoint.Server.CurrentInstance.DefaultSystemContext;
             var state = new BaseEventState(null)
             {
                 TypeDefinitionId = ExpandedNodeId.Parse(

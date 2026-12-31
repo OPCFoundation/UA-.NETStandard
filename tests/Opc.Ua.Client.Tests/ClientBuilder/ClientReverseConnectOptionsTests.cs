@@ -331,8 +331,9 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             const string updatedName = "UpdatedFromFile";
             string path = System.IO.Path.Combine(
                 TestContext.CurrentContext.WorkDirectory,
-                "rcopt_" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture) +
-                    ".cfg");
+                "rcopt_" +
+                Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture) +
+                ".cfg");
             System.IO.File.WriteAllText(path, "seed");
 
             ApplicationConfiguration fileConfig = CreateConfig();
@@ -416,8 +417,9 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             const int optionWaitTimeoutMs = 23456;
             string path = System.IO.Path.Combine(
                 TestContext.CurrentContext.WorkDirectory,
-                "rcopt_" + Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture) +
-                    ".cfg");
+                "rcopt_" +
+                Guid.NewGuid().ToString("N", CultureInfo.InvariantCulture) +
+                ".cfg");
             System.IO.File.WriteAllText(path, "seed");
 
             ApplicationConfiguration fileConfig = CreateConfig();
@@ -629,7 +631,7 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
             FakeTransportHarness harness,
             Uri url)
         {
-            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+            DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
             while (!harness.Listeners.Any(l => l.OpenedUrl == url && l.IsOpen))
             {
                 if (DateTime.UtcNow >= deadline)
@@ -654,7 +656,8 @@ namespace Opc.Ua.Client.Tests.ClientBuilder
         {
             int port = ServerFixtureUtils.GetNextFreeIPPort();
             return new Uri(
-                FakeScheme + "://localhost:" +
+                FakeScheme +
+                "://localhost:" +
                 port.ToString(CultureInfo.InvariantCulture) +
                 "/reverse");
         }

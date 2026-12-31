@@ -120,7 +120,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     name = sessionName
                 });
             CallToolResult result = await InvokeToolAsync(provider, toolName, arguments).ConfigureAwait(false);
-            using JsonDocument document = JsonDocument.Parse(((TextContentBlock)result.Content[0]).Text);
+            using var document = JsonDocument.Parse(((TextContentBlock)result.Content[0]).Text);
 
             Assert.That(document.RootElement.GetProperty("error").GetBoolean(), Is.True);
             Assert.That(document.RootElement.GetProperty("statusCode").GetString(),
@@ -193,7 +193,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 identity,
                 name: sessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             Assert.That(document.RootElement.GetProperty("error").GetBoolean(), Is.True);
             Assert.That(document.RootElement.GetProperty("statusCode").GetString(),
                 Is.EqualTo("BadIdentityTokenRejected"));
@@ -208,7 +208,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 McpTestEnvironment.SessionManager,
                 McpTestEnvironment.ServerUrl).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
 
             Assert.That(
                 document.RootElement.TryGetProperty("endpoints", out JsonElement endpoints),
@@ -224,7 +224,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 McpTestEnvironment.SessionManager,
                 "not-a-valid-uri").ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             Assert.That(root.GetProperty("error").GetBoolean(), Is.True);
@@ -269,7 +269,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 "not-a-valid-uri",
                 name: "invalid-uri").ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             Assert.That(root.GetProperty("error").GetBoolean(), Is.True);
@@ -349,7 +349,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
         private static async Task<CallToolResult> InvokeToolAsync(
             ServiceProvider provider, string toolName, string arguments)
         {
-            using JsonDocument document = JsonDocument.Parse(arguments);
+            using var document = JsonDocument.Parse(arguments);
             McpServerTool tool = provider.GetServices<McpServerTool>()
                 .Single(candidate => candidate.ProtocolTool.Name == toolName);
             var request = new RequestContext<CallToolRequestParams>(

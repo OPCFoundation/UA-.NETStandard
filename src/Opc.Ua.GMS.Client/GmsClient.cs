@@ -134,7 +134,8 @@ namespace Opc.Ua.GMS.Client
             budget.Capture([inherited.OperationMode, inherited.FeedOverride, inherited.IsWarmUp,
                 inherited.ActiveProgramName, inherited.ActiveProgramState]);
             GMSIdentificationTypeClient identity = await root.GetIdentificationAsync(Telemetry, ct)
-                .ConfigureAwait(false) ?? throw Missing(BrowseNames.GMSIdentificationType);
+                .ConfigureAwait(false) ??
+                throw Missing(BrowseNames.GMSIdentificationType);
             ArrayOf<GmsVariableReading> identification = await ReadFieldsAsync(identity.ObjectId,
                 [DiName(Opc.Ua.Di.BrowseNames.Manufacturer), DiName(Opc.Ua.Di.BrowseNames.SerialNumber),
                     DiName(Opc.Ua.Di.BrowseNames.ProductInstanceUri), Name(BrowseNames.SubDeviceClass),
@@ -239,9 +240,10 @@ namespace Opc.Ua.GMS.Client
         {
             GMSTypeClient proxy = GetProxy(nodeId);
             INode node = await Session.NodeCache.GetNodeAsync(nodeId, ct).ConfigureAwait(false);
-            NodeId type = ExpandedNodeId.ToNodeId(node.TypeDefinitionId, Session.NamespaceUris);
-            if (node.NodeClass != NodeClass.Object || !await IsTypeAsync(type, ObjectTypeIds.GMSType, ct)
-                .ConfigureAwait(false))
+            var type = ExpandedNodeId.ToNodeId(node.TypeDefinitionId, Session.NamespaceUris);
+            if (node.NodeClass != NodeClass.Object ||
+                !await IsTypeAsync(type, ObjectTypeIds.GMSType, ct)
+                    .ConfigureAwait(false))
             {
                 throw new ServiceResultException(StatusCodes.BadTypeDefinitionInvalid,
                     "The requested instance is not an actual GMSType or subtype.");
@@ -252,8 +254,10 @@ namespace Opc.Ua.GMS.Client
         /// <summary>
         /// Resolves vendor inheritance through the standard asynchronous type cache.
         /// </summary>
-        private ValueTask<bool> IsTypeAsync(NodeId type, ExpandedNodeId expected, CancellationToken ct) =>
-            Session.NodeCache.IsTypeOfAsync(type, ExpandedNodeId.ToNodeId(expected, Session.NamespaceUris), ct);
+        private ValueTask<bool> IsTypeAsync(NodeId type, ExpandedNodeId expected, CancellationToken ct)
+        {
+            return Session.NodeCache.IsTypeOfAsync(type, ExpandedNodeId.ToNodeId(expected, Session.NamespaceUris), ct);
+        }
 
         /// <summary>The shared inherited workflows and bounded subscription implementation.</summary>
         private readonly MachineToolClient m_inherited;

@@ -61,7 +61,7 @@ namespace UaLens.Plugins.Companions
         {
             ct.ThrowIfCancellationRequested();
             m_requireCurrent();
-            NodeId declaration = ExpandedNodeId.ToNodeId(m_declaration, m_context.Session.NamespaceUris);
+            var declaration = ExpandedNodeId.ToNodeId(m_declaration, m_context.Session.NamespaceUris);
             if (methodsToCall.Count != 1 ||
                 methodsToCall[0].ObjectId != m_owner ||
                 methodsToCall[0].MethodId != declaration ||

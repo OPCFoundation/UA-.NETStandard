@@ -697,7 +697,7 @@ namespace Opc.Ua.Server.Tests
             using X509Certificate2 version3 = request.CreateSelfSigned(
                 DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
 
-            var certificate = new AsnReader(version3.RawData, AsnEncodingRules.DER).ReadSequence();
+            AsnReader certificate = new AsnReader(version3.RawData, AsnEncodingRules.DER).ReadSequence();
             AsnReader tbs = certificate.ReadSequence();
             ReadOnlyMemory<byte> signatureAlgorithm = certificate.ReadEncodedValue();
 

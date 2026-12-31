@@ -39,7 +39,7 @@ namespace Opc.Ua.Robotics.Tests
             motionBuilder.SetupGet(static b => b.State).Returns(motionState);
             var intentBuilder = new Mock<IIntentControllerBuilder>(MockBehavior.Strict);
             intentBuilder.SetupGet(static b => b.State).Returns(controllerState);
-            NodeId referenceTypeId = NodeId.Create(
+            var referenceTypeId = NodeId.Create(
                 global::Opc.Ua.RobotIntent.ReferenceTypes.HasIntentController,
                 global::Opc.Ua.RobotIntent.Namespaces.RobotIntent,
                 context.NamespaceUris);
@@ -78,7 +78,7 @@ namespace Opc.Ua.Robotics.Tests
         private static SystemContext CreateSystemContext()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create(true);
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             messageContext.NamespaceUris.Append(global::Opc.Ua.RobotIntent.Namespaces.RobotIntent);
             return new SystemContext(telemetry)
             {

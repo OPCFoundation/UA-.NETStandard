@@ -117,8 +117,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
 
             using ServiceProvider provider = services.BuildServiceProvider();
 
-            var factory = provider.GetService<OpenUsdConnectorFactory>();
-            var options = provider.GetService<OpenUsdConnectorOptions>();
+            OpenUsdConnectorFactory? factory = provider.GetService<OpenUsdConnectorFactory>();
+            OpenUsdConnectorOptions? options = provider.GetService<OpenUsdConnectorOptions>();
 
             Assert.That(factory, Is.Not.Null);
             Assert.That(options, Is.Not.Null);

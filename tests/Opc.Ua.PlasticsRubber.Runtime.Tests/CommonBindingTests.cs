@@ -23,7 +23,7 @@ namespace Opc.Ua.PlasticsRubber.Runtime.Tests
         public CommonBindingTests()
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext message = ServiceMessageContext.Create(telemetry);
+            var message = ServiceMessageContext.Create(telemetry);
             message.NamespaceUris.GetIndexOrAppend("urn:plastics-runtime-tests:instances");
             message.NamespaceUris.GetIndexOrAppend(Di.Namespaces.OpcUaDi);
             message.NamespaceUris.GetIndexOrAppend(Namespaces.PlasticsRubber);

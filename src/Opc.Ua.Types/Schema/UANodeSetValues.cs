@@ -38,8 +38,9 @@ namespace Opc.Ua.Export
             encoder.WriteVariantValue(null, value);
             var document = new XmlDocument { XmlResolver = null };
             document.LoadInnerXml(encoder.CloseAndReturnText()!);
-            System.Xml.XmlElement result = document.DocumentElement ?? throw new ServiceResultException(
-                StatusCodes.BadEncodingError, "The value codec produced no XML element.");
+            System.Xml.XmlElement result = document.DocumentElement ??
+                throw new ServiceResultException(
+                    StatusCodes.BadEncodingError, "The value codec produced no XML element.");
             using XmlDecoder verification = target.CreateDecoder(
                 context,
                 result,
@@ -89,6 +90,7 @@ namespace Opc.Ua.Export
 
         private static readonly XmlDecoderOptions s_requireCompleteValue =
             new() { RequireCompleteValue = true };
+
         private static readonly XmlEncoderOptions s_preserveStringValues =
             new() { PreserveStringValues = true };
     }

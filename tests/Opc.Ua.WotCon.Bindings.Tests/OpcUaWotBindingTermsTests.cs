@@ -88,7 +88,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             session.Setup(s => s.ReadAsync(
                 null, 0, TimestampsToReturn.Both,
                 It.Is<ArrayOf<ReadValueId>>(nodes => nodes.Count == 1 &&
-                    nodes[0].NodeId == new NodeId(2258u) && nodes[0].AttributeId == Attributes.Value),
+                    nodes[0].NodeId == new NodeId(2258u) &&
+                    nodes[0].AttributeId == Attributes.Value),
                 It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ReadResponse
                 {
@@ -133,7 +134,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             session.Verify(s => s.ReadAsync(
                 null, 0, TimestampsToReturn.Both,
                 It.Is<ArrayOf<ReadValueId>>(nodes => nodes.Count == 1 &&
-                    nodes[0].NodeId == new NodeId(2258u) && nodes[0].AttributeId == Attributes.Value),
+                    nodes[0].NodeId == new NodeId(2258u) &&
+                    nodes[0].AttributeId == Attributes.Value),
                 It.IsAny<CancellationToken>()), Times.Once);
         }
 
@@ -298,6 +300,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             Assert.That(connections, Is.EqualTo(1));
         }
 
+        /// <summary>
         /// Verifies that an event without a selection compiles the implicit default.
         /// </summary>
         [Test]
@@ -498,7 +501,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                         d.Code == WotBindingDiagnosticCode.EventSelectClauseInvalid),
                     Is.True,
                     "A member name drops the namespace qualification, so both clauses fill " +
-                    "data.Temperature however the namespace is spelled. " + Describe(result));
+                    "data.Temperature however the namespace is spelled. " +
+                    Describe(result));
                 Assert.That(
                     result.Entries.All(e => e.EventSelection is null),
                     Is.True,
@@ -548,7 +552,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     Is.True,
                     "Section 6.1 states clause uniqueness over the materialized member path: " +
                     "the member decides the output, so two clauses that reach it compete " +
-                    "for it whatever EventType each names. " + Describe(result));
+                    "for it whatever EventType each names. " +
+                    Describe(result));
                 Assert.That(
                     result.Entries.All(e => e.EventSelection is null),
                     Is.True,
@@ -580,7 +585,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     Is.True,
                     "The two paths normalize differently - one names namespace 0 and the " +
                     "other names the pump namespace - but a member name drops the " +
-                    "qualification, so both fill data.Severity. " + Describe(result));
+                    "qualification, so both fill data.Severity. " +
+                    Describe(result));
                 Assert.That(
                     result.Diagnostics.Any(d => d.Message.Contains(
                         "Severity", StringComparison.Ordinal)),
@@ -608,7 +614,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 Is.True,
                 "A state Variable's own clause supplies that object's Name member, so " +
                 "'EnabledState' and 'EnabledState/Name' are two paths and one " +
-                "data.EnabledState.Name. " + Describe(result));
+                "data.EnabledState.Name. " +
+                Describe(result));
         }
 
         /// <summary>
@@ -637,7 +644,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 Is.True,
                 "A state this Binding does not name is recognized from the list: the clause " +
                 "reaching through 'LatchState' makes it an object, so its own clause fills " +
-                "LatchState.Name. " + Describe(result));
+                "LatchState.Name. " +
+                Describe(result));
         }
 
         /// <summary>
@@ -717,7 +725,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     d.Code == WotBindingDiagnosticCode.EventSelectClauseInvalid),
                 Is.True,
                 "Normalization is what makes two paths that name the same elements the same " +
-                "path even when their prefixes differ. " + Describe(result));
+                "path even when their prefixes differ. " +
+                Describe(result));
         }
 
         /// <summary>

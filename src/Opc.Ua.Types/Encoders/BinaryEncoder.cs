@@ -61,6 +61,9 @@ namespace Opc.Ua
         /// <summary>
         /// Creates an encoder that writes to a fixed size memory buffer.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="buffer"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public BinaryEncoder(
             byte[] buffer,
             int start,
@@ -1148,6 +1151,7 @@ namespace Opc.Ua
         /// <inheritdoc/>
         public void WriteExtensionObject(string? fieldName, ExtensionObject value)
         {
+            value.ValidateForwarding(this, m_namespaceMappings, m_serverMappings);
             // check for null.
             if (value.IsNull)
             {
@@ -1168,6 +1172,10 @@ namespace Opc.Ua
 
             if (localTypeId.IsNull && !typeId.IsNull)
             {
+                if (value.CapturePolicy != null)
+                {
+                    throw new ServiceResultException(StatusCodes.BadEncodingError, "Unmapped retained TypeId.");
+                }
                 if (encodeable != null)
                 {
                     throw ServiceResultException.Create(

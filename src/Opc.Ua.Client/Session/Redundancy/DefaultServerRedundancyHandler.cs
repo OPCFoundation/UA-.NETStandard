@@ -383,7 +383,7 @@ namespace Opc.Ua.Client
                     current.Add(redundantServers[ii].ServerUri);
                 }
             }
-            ManagedChannelKey channel = ManagedChannelKey.FromEndpoint(currentEndpoint);
+            var channel = ManagedChannelKey.FromEndpoint(currentEndpoint);
             bool overCapacity = m_resolvedEndpoints.Count > m_maxRedundantServers * kCachedSetsPerHandler;
             foreach (KeyValuePair<EndpointCacheKey, ConfiguredEndpoint> cached in m_resolvedEndpoints)
             {
@@ -653,7 +653,7 @@ namespace Opc.Ua.Client
                     {
                         return;
                     }
-                    if (extensionObject.TryGetValue(
+                    if (extensionObject.TryGetOrDecodeRegisteredValue(
                         out RedundantServerDataType? serverData))
                     {
                         string serverUri = serverData.ServerId ?? string.Empty;

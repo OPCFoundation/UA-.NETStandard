@@ -170,7 +170,7 @@ namespace Opc.Ua.MigrationAnalyzer.Core.Tests
         [Test]
         public void ServerRegistersAndRemovesTheSameAdapter()
         {
-            var factory = new Mock<INodeManagerFactory>().Object;
+            INodeManagerFactory factory = new Mock<INodeManagerFactory>().Object;
             var server = new Mock<IStandardServer>();
 
             server.Object.AddNodeManager(factory);

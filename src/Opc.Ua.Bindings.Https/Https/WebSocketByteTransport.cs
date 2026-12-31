@@ -65,7 +65,8 @@ namespace Opc.Ua.Bindings
 #else
                 ArraySegment<byte> segment;
                 if (System.Runtime.InteropServices.MemoryMarshal.TryGetArray(
-                    chunk, out ArraySegment<byte> seg) && seg.Array != null)
+                    chunk, out ArraySegment<byte> seg) &&
+                    seg.Array != null)
                 {
                     segment = seg;
                 }

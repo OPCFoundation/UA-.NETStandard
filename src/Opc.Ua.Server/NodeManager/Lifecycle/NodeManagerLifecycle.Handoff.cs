@@ -113,7 +113,8 @@ namespace Opc.Ua.Server
             NodeManagerGeneration predecessor = entry.Current!.Registration.Identity;
             // A commit on other managers moves the view without touching the predecessor; the commit rebases it.
             if ((!CanRebase(batch) && !ReferenceEquals(batch.Host.RoutingRevision, batch.RoutingRevision)) ||
-                !IsSelected(batch.Host, predecessor) || !IsCurrentRegistration(entry.Current.Registration))
+                !IsSelected(batch.Host, predecessor) ||
+                !IsCurrentRegistration(entry.Current.Registration))
             {
                 throw new NodeManagerRoutingConflictException(
                     "The serving predecessor changed before the handoff could drain.", batch.RoutingRevision);
@@ -129,7 +130,9 @@ namespace Opc.Ua.Server
             finally
             {
                 pause.Finish(!batch.PublicationProgress.CorePublicationStarted &&
-                    !batch.IsCommitted && !m_writer.IsShuttingDown && IsSelected(batch.Host, predecessor));
+                    !batch.IsCommitted &&
+                    !m_writer.IsShuttingDown &&
+                    IsSelected(batch.Host, predecessor));
             }
         }
 

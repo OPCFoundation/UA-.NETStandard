@@ -76,13 +76,13 @@ namespace Opc.Ua.WotCon.Client
         /// </summary>
         /// <exception cref="ServiceResultException"></exception>
         /// <param name="session">The OPC UA session.</param>
-        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         /// <param name="groupNode">The group node.</param>
         /// <param name="targetNamespaceIndex">The target namespace index.</param>
         /// <param name="resourceId">The resource ID.</param>
         /// <param name="usesDistinctHierarchy">The uses-distinct-hierarchy flag supplied by the caller.</param>
         /// <param name="notFoundStatus">The not found status.</param>
         /// <param name="notFoundMessage">The not found message.</param>
+        /// <param name="ct">The cancellation token passed to the asynchronous operation.</param>
         public static async ValueTask<NodeId> ResolveLogicalResourceAsync(
             ISession session,
             NodeId groupNode,

@@ -79,7 +79,7 @@ namespace Opc.Ua.Redundancy.Server
                 m_options.TimeProvider,
                 m_options.CreateReaderOptions(),
                 m_services.GetService<ITelemetryContext>()?.CreateLogger<ReplicatedSharedKeyValueStore>() ??
-                    NullLogger<ReplicatedSharedKeyValueStore>.Instance);
+                NullLogger<ReplicatedSharedKeyValueStore>.Instance);
 
             lock (m_lock)
             {

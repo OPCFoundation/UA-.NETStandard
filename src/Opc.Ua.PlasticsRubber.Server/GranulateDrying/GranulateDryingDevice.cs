@@ -99,18 +99,26 @@ namespace Opc.Ua.GranulateDrying.Server
         /// <summary>
         /// Gets a bin by its one-based standard placeholder number.
         /// </summary>
-        public BinState Bin(int number) => (BinState)Target(GranulateDryingTarget.Bin(number));
+        public BinState Bin(int number)
+        {
+            return (BinState)Target(GranulateDryingTarget.Bin(number));
+        }
 
         /// <summary>
         /// Gets a bed by its one-based standard placeholder number.
         /// </summary>
-        public DesiccantBedState Bed(int number) => (DesiccantBedState)Target(GranulateDryingTarget.Bed(number));
+        public DesiccantBedState Bed(int number)
+        {
+            return (DesiccantBedState)Target(GranulateDryingTarget.Bed(number));
+        }
 
         /// <summary>
         /// Gets a maintenance category by its one-based standard placeholder number.
         /// </summary>
-        public GDDMaintenanceState Maintenance(int number) =>
-            (GDDMaintenanceState)Target(GranulateDryingTarget.Maintenance(number));
+        public GDDMaintenanceState Maintenance(int number)
+        {
+            return (GDDMaintenanceState)Target(GranulateDryingTarget.Maintenance(number));
+        }
 
         /// <summary>
         /// Resolves the registered device through the shared builder for AMB registration and composition.
@@ -145,6 +153,9 @@ namespace Opc.Ua.GranulateDrying.Server
         /// Applies a validated absolute commit atomically. Older revisions or contradictory repeats fail.
         /// All values are checked before any process value changes.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="commit"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask PublishAsync(
             GranulateDryingCommit commit,
             CancellationToken cancellationToken = default)
@@ -171,6 +182,9 @@ namespace Opc.Ua.GranulateDrying.Server
         /// Applications can expose their own authorized orchestration surface; no extra standard method is invented.
         /// A closing UA session releases its lease automatically.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask ReleaseControlAsync(
             ISystemContext context,
             CancellationToken cancellationToken = default)
@@ -383,8 +397,9 @@ namespace Opc.Ua.GranulateDrying.Server
                 ((variable.Parent is PlasticsRubber.MonitoredParameterState parameter &&
                     variable.BrowseName.Name?.Contains("Tolerance", StringComparison.Ordinal) == true &&
                     parameter.AutomaticMonitoring?.Value == true) ||
-                (variable.Parent is PlasticsRubber.ClosedLoopControlState control &&
-                    variable.BrowseName.Name == "PIDParameters" && control.AutomaticControllerMode?.Value == true));
+                    (variable.Parent is PlasticsRubber.ClosedLoopControlState control &&
+                        variable.BrowseName.Name == "PIDParameters" &&
+                    control.AutomaticControllerMode?.Value == true));
             if (!CanMutate(context) || automaticallyOwned)
             {
                 accessLevel &= unchecked((byte)~AccessLevels.CurrentWrite);

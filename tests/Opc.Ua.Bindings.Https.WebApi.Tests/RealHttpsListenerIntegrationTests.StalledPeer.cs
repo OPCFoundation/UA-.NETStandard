@@ -296,9 +296,15 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
 
             public override long TimestampFrequency => m_clock.TimestampFrequency;
 
-            public override DateTimeOffset GetUtcNow() => m_clock.GetUtcNow();
+            public override DateTimeOffset GetUtcNow()
+            {
+                return m_clock.GetUtcNow();
+            }
 
-            public override long GetTimestamp() => m_clock.GetTimestamp();
+            public override long GetTimestamp()
+            {
+                return m_clock.GetTimestamp();
+            }
 
             public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
             {
@@ -312,7 +318,10 @@ namespace Opc.Ua.Bindings.Https.WebApi.Tests
                 return timer;
             }
 
-            public void Advance(TimeSpan amount) => m_clock.Advance(amount);
+            public void Advance(TimeSpan amount)
+            {
+                m_clock.Advance(amount);
+            }
 
             private readonly FakeTimeProvider m_clock = new(DateTimeOffset.UtcNow);
             private int m_monitorDelays;

@@ -97,8 +97,11 @@ namespace Opc.Ua.MachineTool.Tests
             await using var controller = new MachineToolProductionController(m_fixture.Context, machine,
                 new MachineToolProductionOptions
                 {
-                    Features = MachineToolFeatures.Production | MachineToolFeatures.ProductionParts |
-                        MachineToolFeatures.ProductionStatistics | MachineToolFeatures.ProductionInterruptions,
+
+                    Features = MachineToolFeatures.Production |
+                        MachineToolFeatures.ProductionParts |
+                        MachineToolFeatures.ProductionStatistics |
+                        MachineToolFeatures.ProductionInterruptions,
                     MaximumProgramsPerJob = 2,
                     MaximumTextLength = 64
                 }, TimeProvider.System);
@@ -145,9 +148,10 @@ namespace Opc.Ua.MachineTool.Tests
             };
             var initial = new MachineToolSnapshot { ActiveProgram = program };
             await controller.InitializeAsync(initial).ConfigureAwait(false);
-            var next = initial with
+            MachineToolSnapshot next = initial with
             {
-                Revision = 1, ActiveProgram = program with { Phase = to, TransitionSequence = 1 }
+                Revision = 1,
+                ActiveProgram = program with { Phase = to, TransitionSequence = 1 }
             };
             await controller.ApplyAsync(next).ConfigureAwait(false);
             FiniteTransitionVariableState transition = machine.Production!.ActiveProgram!.State!.LastTransition!;
@@ -221,10 +225,12 @@ namespace Opc.Ua.MachineTool.Tests
         /// <summary>
         /// Creates an unpublished generated machine at the public model factory seam.
         /// </summary>
-        private MachineToolState CreateMachine(string name) =>
-            m_fixture.Context.Context.CreateInstanceOfMachineToolType(
+        private MachineToolState CreateMachine(string name)
+        {
+            return m_fixture.Context.Context.CreateInstanceOfMachineToolType(
                 m_fixture.Context.MachinesFolder,
                 new QualifiedName(name + Guid.NewGuid().ToString("N"), m_fixture.Context.InstanceNamespaceIndex));
+        }
 
         /// <summary>
         /// Mutates one independent specification invariant, not the implementation's internal representation.

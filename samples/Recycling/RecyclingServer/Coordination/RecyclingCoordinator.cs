@@ -91,12 +91,13 @@ namespace Opc.Ua.Recycling
                     .ConfigureAwait(false);
                 RecyclingCheckpoint? recovered = await journal.OpenAsync(identity, lineId, cancellationToken)
                     .ConfigureAwait(false);
-                RecyclingCheckpoint checkpoint = recovered ?? new RecyclingCheckpoint
-                {
-                    ConfigurationHash = identity,
-                    LineId = lineId,
-                    Snapshot = engine.CreateRun(Guid.NewGuid().ToString("N")) with { ConfigurationId = identity }
-                };
+                RecyclingCheckpoint checkpoint = recovered ??
+                    new RecyclingCheckpoint
+                    {
+                        ConfigurationHash = identity,
+                        LineId = lineId,
+                        Snapshot = engine.CreateRun(Guid.NewGuid().ToString("N")) with { ConfigurationId = identity }
+                    };
                 if (checkpoint.Snapshot.ConfigurationId != identity)
                 {
                     throw new InvalidDataException("Snapshot configuration/model identity mismatch.");
@@ -168,7 +169,8 @@ namespace Opc.Ua.Recycling
                 {
                     if (receipt.Command.RequestId == command.RequestId)
                     {
-                        if (receipt.Identity != principal.Identity || receipt.Access != principal.Access ||
+                        if (receipt.Identity != principal.Identity ||
+                            receipt.Access != principal.Access ||
                             receipt.Command != command)
                         {
                             throw new ServiceResultException(
@@ -186,8 +188,10 @@ namespace Opc.Ua.Recycling
                 long earliestRevision = membership
                     ? m_membershipRevisions[command.Process]
                     : operatorTarget ? m_lastControlRevision : m_lastOperationalRevision;
-                if (command.LineId != LineId || command.RunId != before.RunId ||
-                    command.ExpectedRevision < earliestRevision || command.ExpectedRevision > before.Revision)
+                if (command.LineId != LineId ||
+                    command.RunId != before.RunId ||
+                    command.ExpectedRevision < earliestRevision ||
+                    command.ExpectedRevision > before.Revision)
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadInvalidState, "Stale line, run or state revision.");
@@ -367,7 +371,7 @@ namespace Opc.Ua.Recycling
             Stream model = typeof(RecyclingCoordinator).Assembly
                 .GetManifestResourceStream("Recycling.Model.xml")
                 ?? throw new InvalidOperationException("The compiled sample model identity resource is missing.");
-            await using var modelLifetime = model.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable modelLifetime = model.ConfigureAwait(false);
             byte[] modelHash = await SHA256.HashDataAsync(model, cancellationToken).ConfigureAwait(false);
             hash.AppendData(JournalModelHash(modelHash));
             return Convert.ToHexString(hash.GetHashAndReset());
@@ -394,7 +398,7 @@ namespace Opc.Ua.Recycling
             ["EC77150443F931C59763C8EB69CEE4C86CFB7E8207059DF7F928FF007BD03557"] =
                 "C6DEB4B037F05F83E541E1851C82FE166A3D22E163B732544C5AB9C570777D51",
             ["2060988C6B818657303433FDF8D6AB67C1ECDF5911BB075C7CE24FA25BFE304C"] =
-                "7E331A9A4370B2F70C5135140DC83D8D92AFAF40641D2607AF17D8CF6B8DDA7A",
+                "7E331A9A4370B2F70C5135140DC83D8D92AFAF40641D2607AF17D8CF6B8DDA7A"
         };
 
         private async Task DisposeCoreAsync()
@@ -519,12 +523,14 @@ namespace Opc.Ua.Recycling
         {
             ProcessParticipant? existing = before.Participants.Span.ToArray()
                 .FirstOrDefault(participant => participant.Process == command.Process);
-            var participants = before.Participants.Span.ToArray().ToList();
+            List<ProcessParticipant> participants = before.Participants.Span.ToArray().ToList();
             if (command.Kind == RecyclingCommandKind.Register)
             {
                 if ((existing != null && existing.Identity != principal.Identity) ||
-                    (existing != null && existing.ConnectionId != principal.ConnectionId &&
-                        existing.ConnectionId.Length != 0 && existing.LeaseExpiresUtc > now) ||
+                    (existing != null &&
+                        existing.ConnectionId != principal.ConnectionId &&
+                        existing.ConnectionId.Length != 0 &&
+                        existing.LeaseExpiresUtc > now) ||
                     participants.Any(participant =>
                         participant.Process != command.Process && participant.Identity == principal.Identity))
                 {
@@ -539,7 +545,8 @@ namespace Opc.Ua.Recycling
             }
             else
             {
-                if (existing == null || existing.Identity != principal.Identity ||
+                if (existing == null ||
+                    existing.Identity != principal.Identity ||
                     existing.ConnectionId != principal.ConnectionId ||
                     existing.LeaseExpiresUtc <= now)
                 {
@@ -561,8 +568,9 @@ namespace Opc.Ua.Recycling
                     ObservedRevision = command.ExpectedRevision
                 });
             }
-            bool ready = participants.Count == 10 && participants.All(participant =>
-                participant.Initialized && participant.LeaseExpiresUtc > now);
+            bool ready = participants.Count == 10 &&
+                participants.All(participant =>
+                    participant.Initialized && participant.LeaseExpiresUtc > now);
             return before with
             {
                 Participants = participants.OrderBy(static participant => participant.Process).ToArrayOf(),
@@ -587,7 +595,8 @@ namespace Opc.Ua.Recycling
                         : participant).ToArrayOf(),
                 Stages = snapshot.Stages.Span.ToArray().Select(stage =>
                     snapshot.Participants.Span.ToArray().Any(participant =>
-                        participant.Process == stage.Process && participant.Initialized &&
+                        participant.Process == stage.Process &&
+                        participant.Initialized &&
                         participant.LeaseExpiresUtc > now)
                         ? stage
                         : stage with { State = EquipmentState.Unavailable }).ToArrayOf()
@@ -603,12 +612,19 @@ namespace Opc.Ua.Recycling
 
         private void ValidateCommand(RecyclingPrincipal principal, RecyclingCommand command)
         {
-            if (string.IsNullOrWhiteSpace(principal.Identity) || principal.Identity.Length > 128 ||
-                string.IsNullOrWhiteSpace(principal.ConnectionId) || principal.ConnectionId.Length > 256 ||
-                !Enum.IsDefined(principal.Access) || !Enum.IsDefined(command.Kind) ||
-                !Enum.IsDefined(command.Process) || string.IsNullOrWhiteSpace(command.RequestId) ||
-                string.IsNullOrWhiteSpace(command.RunId) || string.IsNullOrWhiteSpace(command.LineId) ||
-                command.RequestId.Length > 128 || command.RunId.Length > 128 || command.LineId.Length > 64 ||
+            if (string.IsNullOrWhiteSpace(principal.Identity) ||
+                principal.Identity.Length > 128 ||
+                string.IsNullOrWhiteSpace(principal.ConnectionId) ||
+                principal.ConnectionId.Length > 256 ||
+                !Enum.IsDefined(principal.Access) ||
+                !Enum.IsDefined(command.Kind) ||
+                !Enum.IsDefined(command.Process) ||
+                string.IsNullOrWhiteSpace(command.RequestId) ||
+                string.IsNullOrWhiteSpace(command.RunId) ||
+                string.IsNullOrWhiteSpace(command.LineId) ||
+                command.RequestId.Length > 128 ||
+                command.RunId.Length > 128 ||
+                command.LineId.Length > 64 ||
                 command.ExpectedRevision < 0 ||
                 (command.Kind == RecyclingCommandKind.Step
                     ? command.Steps < 1 || command.Steps > m_configuration.MaxStepCount
@@ -760,12 +776,15 @@ namespace Opc.Ua.Recycling
         private readonly Lock m_observerLock = new();
         private readonly List<Channel<CoordinatorNotification>> m_observers = [];
         private RecyclingCheckpoint m_checkpoint;
+
         /// <summary>
         /// Oldest control revision still current after membership-only metadata commits; recovery resets this fence.
         /// </summary>
         private long m_lastOperationalRevision;
+
         /// <summary>Latest explicit control change; material movement cannot starve equipment or hold actions.</summary>
         private long m_lastControlRevision;
+
         /// <summary>Latest membership or lease-expiry revision for each independently owned process role.</summary>
         private readonly Dictionary<RecyclingProcess, long> m_membershipRevisions;
         private CommittedSnapshot m_current;

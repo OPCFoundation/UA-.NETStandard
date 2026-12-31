@@ -295,7 +295,7 @@ namespace Opc.Ua.Core.Tests.Stack.Server
                         barrier.SignalAndWait(timeout.Token);
                     }
                 }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                Task workers = Task.WhenAll(first, second);
+                var workers = Task.WhenAll(first, second);
                 Task finished = await Task.WhenAny(
                     workers,
                     Task.Delay(Timeout.InfiniteTimeSpan, timeout.Token)).ConfigureAwait(false);

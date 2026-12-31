@@ -206,8 +206,10 @@ namespace Opc.Ua.Server
         private readonly SessionStatusMessageQueues m_statusMessages;
         private readonly ILogger m_logger;
 
-        // Replaced by Start and stopped by StopAsync, which the manager never runs at the
-        // same time; the publish sweep, which schedules on it, runs only in between.
+        /// <summary>
+        /// Replaced by Start and stopped by StopAsync, which the manager never runs at the
+        /// same time; the publish sweep, which schedules on it, runs only in between.
+        /// </summary>
         private BackgroundTaskScope m_cleanupWork;
         private bool m_stopped;
     }

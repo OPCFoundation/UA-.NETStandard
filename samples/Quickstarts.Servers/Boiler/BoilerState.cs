@@ -286,5 +286,4 @@ namespace Boiler
             Message = "Unexpected error during boiler simulation.")]
         public static partial void UnexpectedErrorDuringSimulation(this ILogger logger, Exception exception);
     }
-
 }

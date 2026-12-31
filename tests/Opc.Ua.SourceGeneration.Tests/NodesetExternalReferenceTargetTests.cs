@@ -193,7 +193,9 @@ namespace Opc.Ua.SourceGeneration
                 .WithUpdatedAnalyzerConfigOptions(new AnalyzerOptionsProvider(
                     new Dictionary<string, string>
                     {
-                        ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true"
+                        ["build_property.ModelSourceGeneratorOmitFluentApi"] = "true",
+                        // The test checks the text of the generated code.
+                        ["build_property.ModelSourceGeneratorNodeStateFormat"] = "Code"
                     }));
         }
 
@@ -216,7 +218,9 @@ namespace Opc.Ua.SourceGeneration
         private static string OrganizedBy(string identifier)
         {
             return "state.AddReference(global::Opc.Ua.NodeId.Create(35u, global::Opc.Ua.Namespaces.OpcUa, " +
-                "context.NamespaceUris), true, global::Opc.Ua.NodeId.Create(" + identifier + ", " +
+                "context.NamespaceUris), true, global::Opc.Ua.NodeId.Create(" +
+                identifier +
+                ", " +
                 "global::DI.Namespaces.DI, context.NamespaceUris));";
         }
 

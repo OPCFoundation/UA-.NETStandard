@@ -65,7 +65,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 UAVariable variable = native.Value.Required().Items.Required().OfType<UAVariable>().Single();
                 Assert.That(variable.DataType, Is.EqualTo("i=11"));
                 Assert.That(variable.ValueRank, Is.EqualTo(-1));
-                QualifiedName name = QualifiedName.Parse(variable.BrowseName.Required());
+                var name = QualifiedName.Parse(variable.BrowseName.Required());
                 Assert.That(name.Name, Is.EqualTo("Reading"));
                 Assert.That(native.Value.NamespaceUris.Required()[name.NamespaceIndex - 1], Is.EqualTo("urn:source"));
             }

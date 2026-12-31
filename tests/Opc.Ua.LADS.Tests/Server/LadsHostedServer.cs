@@ -61,7 +61,9 @@ namespace Opc.Ua.LADS.Tests.Server
             string deviceName = LadsIncubator.DeviceName)
         {
             string endpointUrl = "opc.tcp://localhost:" +
-                GetAvailablePort().ToString(CultureInfo.InvariantCulture) + "/" + name;
+                GetAvailablePort().ToString(CultureInfo.InvariantCulture) +
+                "/" +
+                name;
             var services = new ServiceCollection();
             var logs = new RecordingLoggerProvider(LogLevel.Warning);
             services.AddLogging(logging => logging.AddProvider(logs));
@@ -98,10 +100,11 @@ namespace Opc.Ua.LADS.Tests.Server
             catch (OperationCanceledException)
             {
                 await server.DisposeAsync().ConfigureAwait(false);
-                Assert.Fail("The device was not published: " + string.Join(
-                    Environment.NewLine,
-                    logs.Records.Select(record =>
-                        record.Message + " " + record.Exception + " " + record.Exception?.StackTrace)));
+                Assert.Fail("The device was not published: " +
+                    string.Join(
+                        Environment.NewLine,
+                        logs.Records.Select(record =>
+                            record.Message + " " + record.Exception + " " + record.Exception?.StackTrace)));
                 throw;
             }
             var watch = Stopwatch.StartNew();

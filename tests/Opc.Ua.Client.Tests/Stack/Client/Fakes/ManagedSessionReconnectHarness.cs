@@ -151,6 +151,11 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
         public StatusCode ResendStatus { get; set; } = StatusCodes.Good;
 
         /// <summary>
+        /// Simulates header conversion failure after the server returned the ResendData result.
+        /// </summary>
+        public bool FailResendDelivery { get; set; }
+
+        /// <summary>
         /// Optional per-subscription override for ResendData method results.
         /// </summary>
         public Func<uint, StatusCode>? ResendResult { get; set; }
@@ -352,10 +357,12 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
         /// An optional failover endpoint for managed-session recovery.
         /// </param>
         /// <param name="modelChangeTracking">Whether to enable model-change tracking after connect.</param>
+        /// <param name="complexTypes">Optional discovery policy for the initial and recovered sessions.</param>
         public async Task ConnectAsync(
             bool transferSubscriptionsOnRecreate,
             ConfiguredEndpoint? alternateEndpoint = null,
-            bool modelChangeTracking = false)
+            bool modelChangeTracking = false,
+            ClientComplexTypeOptions? complexTypes = null)
         {
             Session = await UaManagedSession.CreateAsync(
                 new ManagedSessionOptions
@@ -365,6 +372,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                     SubscriptionEngineFactory = EngineFactory,
                     TransferSubscriptionsOnRecreate = transferSubscriptionsOnRecreate,
                     ModelChangeTracking = modelChangeTracking,
+                    ComplexTypes = complexTypes,
                     TimeProvider = Clock,
                     ChannelReconnectTimeout = ChannelReconnectTimeout,
                     NetworkRedundancy = new NetworkRedundancyOptions
@@ -405,7 +413,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
         /// <param name="handoff">The server session to take over.</param>
         /// <param name="options">The takeover options, or null to use the fixture's notification handler.</param>
         /// <param name="redundancyHandler">An optional server redundancy handler of the successor.</param>
-        /// <param name="loadComplexTypes">Whether to load complex types after the takeover connects.</param>
+        /// <param name="complexTypes">Complex type policy of the successor.</param>
         /// <param name="modelChangeTracking">Whether to enable model-change tracking after takeover.</param>
         /// <param name="subscriptionEngineFactory">An optional subscription engine factory for the successor.</param>
         /// <param name="preferredLocales">The preferred locales configured for the successor.</param>
@@ -414,7 +422,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
             SessionHandoff handoff,
             SessionTakeoverOptions? options = null,
             IServerRedundancyHandler? redundancyHandler = null,
-            bool loadComplexTypes = false,
+            ClientComplexTypeOptions? complexTypes = null,
             bool modelChangeTracking = false,
             ISubscriptionEngineFactory? subscriptionEngineFactory = null,
             IReadOnlyList<string>? preferredLocales = null)
@@ -428,7 +436,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                     SubscriptionEngineFactory = subscriptionEngineFactory ?? SuccessorEngineFactory,
                     TimeProvider = Clock,
                     ChannelReconnectTimeout = ChannelReconnectTimeout,
-                    LoadComplexTypes = loadComplexTypes,
+                    ComplexTypes = complexTypes,
                     ModelChangeTracking = modelChangeTracking,
                     PreferredLocales = preferredLocales,
                     TakeoverFrom = handoff,
@@ -522,12 +530,18 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
         /// <summary>
         /// Dequeues a ResendData request observed by the scripted server.
         /// </summary>
-        public ValueTask<CallRequest> NextResendAsync() => m_resends.Reader.ReadAsync(CancellationToken);
+        public ValueTask<CallRequest> NextResendAsync()
+        {
+            return m_resends.Reader.ReadAsync(CancellationToken);
+        }
 
         /// <summary>
         /// Dequeues a snapshot delivered to the application handler.
         /// </summary>
-        public ValueTask<ReceivedSnapshot> NextSnapshotAsync() => m_snapshots.Reader.ReadAsync(CancellationToken);
+        public ValueTask<ReceivedSnapshot> NextSnapshotAsync()
+        {
+            return m_snapshots.Reader.ReadAsync(CancellationToken);
+        }
 
         /// <summary>
         /// Dequeues the next monitored-item creation request received by the script,
@@ -772,7 +786,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                 case CallRequest call when call.MethodsToCall.Count > 0 &&
                     call.MethodsToCall[0].MethodId == MethodIds.Server_ResendData:
                     m_resends.Writer.TryWrite(call);
-                    return new CallResponse
+                    var resend = new CallResponse
                     {
                         ResponseHeader = channel.CreateGoodHeader(),
                         Results = call.MethodsToCall.ToList()
@@ -784,6 +798,12 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                                         : ResendStatus
                             }).ToArrayOf()
                     };
+                    if (FailResendDelivery)
+                    {
+                        throw new ComplexTypeDeliveryException(resend, ["ResponseHeader.AdditionalHeader"],
+                            new ServiceResultException(StatusCodes.BadDecodingError));
+                    }
+                    return resend;
                 case CallRequest call when call.MethodsToCall.Count > 0 &&
                     call.MethodsToCall[0].MethodId == MethodIds.Server_GetMonitoredItems &&
                     StatusCode.IsGood(TransferStatus):
@@ -792,7 +812,8 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
                         ResponseHeader = channel.CreateGoodHeader(),
                         Results = [new CallMethodResult { StatusCode = StatusCodes.BadMethodInvalid }]
                     };
-                case ReadRequest read when SnapshotRead != null && read.NodesToRead.Count > 0 &&
+                case ReadRequest read when SnapshotRead != null &&
+                    read.NodesToRead.Count > 0 &&
                     read.NodesToRead[0].NodeId.NamespaceIndex == 1:
                     return new ReadResponse
                     {

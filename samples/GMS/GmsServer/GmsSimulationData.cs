@@ -236,36 +236,46 @@ namespace GmsSample.Server
         /// <summary>
         /// Supplies a calculated monitoring value, never a request to change an upstream machine.
         /// </summary>
-        internal static GmsCorrection Correction(string id, int tick, DateTimeUtc acquired) => new(
-            id + "-correction", id + "-bore", relativeValue: Analog(0.25 + tick / 1000.0, acquired))
+        internal static GmsCorrection Correction(string id, int tick, DateTimeUtc acquired)
         {
-            Description = new LocalizedText("SIMULATION: calculated deviation only; do not apply to equipment."),
-            ProgramName = "SIMULATION inspection",
-            LowerControlLimit = Analog(-0.5, acquired),
-            UpperControlLimit = Analog(0.5, acquired)
-        };
+            return new(
+            id + "-correction", id + "-bore", relativeValue: Analog(0.25 + tick / 1000.0, acquired))
+            {
+                Description = new LocalizedText("SIMULATION: calculated deviation only; do not apply to equipment."),
+                ProgramName = "SIMULATION inspection",
+                LowerControlLimit = Analog(-0.5, acquired),
+                UpperControlLimit = Analog(0.5, acquired)
+            };
+        }
 
         /// <summary>
         /// Retains a simulated source timestamp and quality without substituting client receive time.
         /// </summary>
-        private static DataValue Sample(Variant value, DateTimeUtc acquired, StatusCode status = default) =>
-            new(value, status, acquired);
+        private static DataValue Sample(Variant value, DateTimeUtc acquired, StatusCode status = default)
+        {
+            return new(value, status, acquired);
+        }
 
         /// <summary>
         /// Supplies unmodified analog quality independently of tolerance evaluation.
         /// </summary>
-        private static GmsAnalogValue Analog(double value, DateTimeUtc acquired) =>
-            new(Sample(Variant.From(value), acquired, StatusCodes.UncertainDataSubNormal), Millimetres());
+        private static GmsAnalogValue Analog(double value, DateTimeUtc acquired)
+        {
+            return new(Sample(Variant.From(value), acquired, StatusCodes.UncertainDataSubNormal), Millimetres());
+        }
 
         /// <summary>
         /// Uses the released UNECE millimetre unit rather than inventing workspace unit fields.
         /// </summary>
-        private static EUInformation Millimetres() => new()
+        private static EUInformation Millimetres()
         {
-            NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
-            UnitId = 5066068,
-            DisplayName = new LocalizedText("mm"),
-            Description = new LocalizedText("millimetre")
-        };
+            return new()
+            {
+                NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
+                UnitId = 5066068,
+                DisplayName = new LocalizedText("mm"),
+                Description = new LocalizedText("millimetre")
+            };
+        }
     }
 }

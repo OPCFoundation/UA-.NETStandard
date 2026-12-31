@@ -24,6 +24,86 @@ namespace Opc.Ua.SourceGeneration
             """);
 
         /// <summary>
+        /// Service implementations that share the client assembly's private session state.
+        /// </summary>
+        public static readonly TemplateString SessionServices = TemplateString.Parse(
+            $$"""
+            {{Tokens.CodeHeader}}
+
+            using System;
+
+            namespace {{Tokens.Prefix}}.Client
+            {
+                public partial class Session
+                {
+                    {{Tokens.SessionOverrides}}
+
+                    private sealed partial class SessionEngineContext
+                    {
+                        {{Tokens.SubscriptionMethods}}
+                    }
+                }
+
+                internal sealed partial class ComplexTypeServiceAdapter
+                {
+                    private static bool BypassesDelivery(global::Opc.Ua.IServiceRequest request)
+                    {
+                        return request is {{Tokens.ControlRequests}};
+                    }
+
+                    {{Tokens.ControlMethods}}
+
+                    {{Tokens.DeliveryMethods}}
+                }
+            }
+            """);
+
+        /// <summary>
+        /// Dispatch through the optional adapter unless this call releases a continuation point.
+        /// </summary>
+        public static readonly TemplateString SessionOverride = TemplateString.Parse(
+            $$"""
+            /// <inheritdoc/>
+            {{Tokens.ClientMethodAsync}}
+            {
+                return m_serviceAdapter == null{{Tokens.DeliveryBypass}}
+                    ? base.{{Tokens.Name}}Async({{Tokens.ListOfInputArguments}})
+                    : m_serviceAdapter.{{Tokens.Name}}Async({{Tokens.ListOfInputArguments}});
+            }
+
+            """);
+
+        /// <summary>
+        /// Forward a control service or a subscription engine call directly to its owner.
+        /// </summary>
+        public static readonly TemplateString ForwardMethod = TemplateString.Parse(
+            $$"""
+            /// <inheritdoc/>
+            {{Tokens.ClientMethodAsync}}
+            {
+                return {{Tokens.ForwardTarget}}.{{Tokens.Name}}Async({{Tokens.ListOfInputArguments}});
+            }
+
+            """);
+
+        /// <summary>
+        /// Prepare a logical request once before the client splits it into wire batches.
+        /// </summary>
+        public static readonly TemplateString DeliveryMethod = TemplateString.Parse(
+            $$"""
+            /// <inheritdoc/>
+            {{Tokens.ClientMethodAsync}}
+            {
+                var request = new global::Opc.Ua.{{Tokens.Name}}Request();
+                {{Tokens.RequestParameters}}
+                return ExecuteDeliveryAsync(request, requestHeader == null,
+                    static (next, prepared, useDefaults, token) =>
+                    next.{{Tokens.Name}}Async({{Tokens.PreparedArguments}}), ct);
+            }
+
+            """);
+
+        /// <summary>
         /// Client API service set template (interface + class)
         /// </summary>
         public static readonly TemplateString ServiceSet = TemplateString.Parse(
@@ -122,7 +202,7 @@ namespace Opc.Ua.SourceGeneration
                 try
                 {
                     global::Opc.Ua.IServiceResponse? genericResponse =
-                        await TransportChannel.SendRequestAsync(request, ct).ConfigureAwait(false);
+                        await SendServiceRequestAsync(request, ct).ConfigureAwait(false);
 
                     if (genericResponse == null)
                     {

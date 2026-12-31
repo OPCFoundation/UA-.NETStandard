@@ -600,5 +600,4 @@ namespace Opc.Ua.PubSub.Security.Sks
             Message = "SKS response for SecurityGroupId {GroupId} contained no usable keys.")]
         public static partial void SksResponseContainedNoUsableKeys(this ILogger logger, string groupId);
     }
-
 }

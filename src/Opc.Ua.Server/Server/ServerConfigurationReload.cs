@@ -48,7 +48,6 @@ namespace Opc.Ua.Server
         /// <param name="configuration">The configuration the server started with.</param>
         public void Start(ApplicationConfiguration configuration)
         {
-
             lock (m_reloadLock)
             {
                 m_reloadCancellation?.Dispose();

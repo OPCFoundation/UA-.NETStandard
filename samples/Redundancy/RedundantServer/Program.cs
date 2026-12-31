@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Crdt;
 using Microsoft.Extensions.Configuration;
@@ -112,13 +113,18 @@ static async Task RunAsync(string[] args)
     {
         throw new InvalidOperationException("HA_INSECURE cannot be used with external Raft.");
     }
-    if (localDemo && useStrongConsistency &&
-        (Read("HA_RAFT_ID") != null || Read("HA_RAFT_MEMBERS") != null ||
-            Read("HA_RAFT_BIND") != null || Read("HA_RAFT_PEERS") != null || !redundantPeers.IsEmpty))
+    if (localDemo &&
+        useStrongConsistency &&
+        (Read("HA_RAFT_ID") != null ||
+            Read("HA_RAFT_MEMBERS") != null ||
+            Read("HA_RAFT_BIND") != null ||
+            Read("HA_RAFT_PEERS") != null ||
+            !redundantPeers.IsEmpty))
     {
         throw new InvalidOperationException("HA_LOCAL_DEMO strong mode uses one in-process Raft member and no peers.");
     }
-    if (!activeActive && !useStrongConsistency &&
+    if (!activeActive &&
+        !useStrongConsistency &&
         (redundancyMode != RedundancySupport.None || !redundantPeers.IsEmpty))
     {
         throw new InvalidOperationException("Active/passive redundancy requires HA_CONSISTENCY=strong.");
@@ -153,16 +159,18 @@ static async Task RunAsync(string[] args)
             IPAddress.Parse(Read("HA_GOSSIP_BIND") ?? (allowInsecure || localDemo ? "127.0.0.1" : "0.0.0.0")),
             int.Parse(Read("HA_GOSSIP_PORT") ?? "4840", CultureInfo.InvariantCulture))
         : null;
-    var gossipPeers = gossipBind != null && !allowInsecure
+    List<(IPEndPoint Address, string Pin)> gossipPeers = gossipBind != null && !allowInsecure
         ? SampleCluster.ReadGossip(Read, "HA", gossipBind)
         : [];
-    var localGossipPeers = gossipBind != null && allowInsecure
+    List<IPEndPoint> localGossipPeers = gossipBind != null && allowInsecure
         ? SampleCluster.ReadList(Read("HA_GOSSIP_PEERS")).Select(peer => SampleCluster.ParseEndpoint(peer)).ToList()
         : [];
     if (gossipBind != null &&
-        (gossipBind.Port == 0 || ((allowInsecure || localDemo) && (!IPAddress.IsLoopback(gossipBind.Address) ||
-            localGossipPeers.Any(peer => !IPAddress.IsLoopback(peer.Address)) ||
-            gossipPeers.Any(peer => !IPAddress.IsLoopback(peer.Address.Address))))))
+        (gossipBind.Port == 0 ||
+            ((allowInsecure || localDemo) &&
+            (!IPAddress.IsLoopback(gossipBind.Address) ||
+                localGossipPeers.Any(peer => !IPAddress.IsLoopback(peer.Address)) ||
+                gossipPeers.Any(peer => !IPAddress.IsLoopback(peer.Address.Address))))))
     {
         throw new InvalidOperationException("Isolated gossip requires loopback addresses and a nonzero port.");
     }
@@ -294,9 +302,10 @@ static async Task RunAsync(string[] args)
     builder.Services.AddSingleton<IServerStartupTask>(
         static _ => new HaSampleSimulationStartupTask());
     IHost application = builder.Build();
-    await using var applicationLifetime = ((IAsyncDisposable)application).ConfigureAwait(false);
-    if (externalRaft && await SampleFreshness.VerifyOrEnrollAsync(application.Services, Read, "HA")
-        .ConfigureAwait(false))
+    await using ConfiguredAsyncDisposable applicationLifetime = ((IAsyncDisposable)application).ConfigureAwait(false);
+    if (externalRaft &&
+        await SampleFreshness.VerifyOrEnrollAsync(application.Services, Read, "HA")
+            .ConfigureAwait(false))
     {
         return;
     }

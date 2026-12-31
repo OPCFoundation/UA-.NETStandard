@@ -669,7 +669,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public async Task AssertReplacementMissesAsync()
             {
                 OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(m_item.Object);
-                MonitoredReadInputs inputs = MonitoredReadInputs.Capture(m_session, Node);
+                var inputs = MonitoredReadInputs.Capture(m_session, Node);
                 (_, MonitoredReadVerdict? verdict) = await MonitoredReadVerdict.ValidateAsync(
                     m_server.Object, Owner, Node, context.Execution.GetSystemContext(context, Owner.SystemContext),
                     Attributes.Value, inputs, CancellationToken.None).ConfigureAwait(false);
@@ -690,7 +690,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public async Task AssertConcurrentRevocationAsync()
             {
                 OperationContext context = MonitoredReadAuthorization.GetSubscriberContext(m_item.Object);
-                MonitoredReadInputs inputs = MonitoredReadInputs.Capture(m_session, Node);
+                var inputs = MonitoredReadInputs.Capture(m_session, Node);
                 (_, MonitoredReadVerdict? verdict) = await MonitoredReadVerdict.ValidateAsync(
                     m_server.Object, Owner, Node, context.Execution.GetSystemContext(context, Owner.SystemContext),
                     Attributes.Value, inputs, CancellationToken.None).ConfigureAwait(false);

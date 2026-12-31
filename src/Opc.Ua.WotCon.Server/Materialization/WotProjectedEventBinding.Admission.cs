@@ -97,17 +97,18 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     local.GetChildren(m_context, children);
                     var references = new List<IReference>();
                     local.GetReferences(m_context, references);
-                    if (children.Count != 0 || declarationOwners.Contains(localId) ||
+                    if (children.Count != 0 ||
+                        declarationOwners.Contains(localId) ||
                         references.Exists(reference => !reference.IsInverse &&
-                        m_context.TypeTable.IsTypeOf(reference.ReferenceTypeId, Ua.ReferenceTypeIds.Aggregates)))
+                            m_context.TypeTable.IsTypeOf(reference.ReferenceTypeId, Ua.ReferenceTypeIds.Aggregates)))
                     {
                         throw new ServiceResultException(
                             StatusCodes.BadNotSupported,
                             "Transparent activation supports Core event types without custom instance declarations.");
                     }
                 }
-                ExpandedNodeId identity = NodeId.ToExpandedNodeId(localId, m_context.NamespaceUris);
-                NodeId remoteId = ExpandedNodeId.ToNodeId(identity, source.Context.NamespaceUris);
+                var identity = NodeId.ToExpandedNodeId(localId, m_context.NamespaceUris);
+                var remoteId = ExpandedNodeId.ToNodeId(identity, source.Context.NamespaceUris);
                 if (remoteId.IsNull)
                 {
                     throw new ServiceResultException(
@@ -134,9 +135,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     nodeClass != (int)NodeClass.ObjectType ||
                     !response.Results[1].WrappedValue.TryGetValue(out bool isAbstract) ||
                     !response.Results[2].WrappedValue.TryGetValue(out QualifiedName browseName) ||
-                    (local is not null && (isAbstract != local.IsAbstract ||
-                        WotBindingValueMapper.Translate(new Variant(browseName), source.Context, m_valueContext) !=
-                            new Variant(local.BrowseName))))
+                    (local is not null &&
+                        (isAbstract != local.IsAbstract ||
+                            WotBindingValueMapper.Translate(new Variant(browseName), source.Context, m_valueContext) !=
+                                new Variant(local.BrowseName))))
                 {
                     throw new ServiceResultException(
                         StatusCodes.BadTypeDefinitionInvalid, "The source event type differs from its projected type.");

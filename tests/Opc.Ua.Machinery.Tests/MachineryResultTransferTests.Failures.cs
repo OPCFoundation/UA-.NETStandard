@@ -468,9 +468,9 @@ namespace Opc.Ua.Machinery.Tests
 
         private static IEnumerable<TestCaseData> InvalidGenerationOutputs()
         {
-            Variant file = Variant.From(TransferHarness.FileId);
-            Variant handle = Variant.From(37u);
-            Variant completion = Variant.From(NodeId.Null);
+            var file = Variant.From(TransferHarness.FileId);
+            var handle = Variant.From(37u);
+            var completion = Variant.From(NodeId.Null);
             yield return new TestCaseData(ArrayOf<Variant>.Empty, false);
             yield return new TestCaseData(ArrayOf.Wrapped(new[] { file }), false);
             yield return new TestCaseData(ArrayOf.Wrapped(new[] { Variant.From("file"), handle, completion }), false);

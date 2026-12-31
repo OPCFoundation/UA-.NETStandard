@@ -51,7 +51,9 @@ namespace Opc.Ua.Gds.Fdo
         /// </summary>
         public ValueTask<ByteString> RunAsync(
             Uri owner, FdoHttpPrivateTrust? privateTrust = null, CancellationToken ct = default)
-            => RunCoreAsync(owner, null, privateTrust, ct);
+        {
+            return RunCoreAsync(owner, null, privateTrust, ct);
+        }
 
         /// <summary>
         /// Enrolls against a host-admitted DNS destination, retaining the original HTTP and TLS authority.
@@ -109,7 +111,10 @@ namespace Opc.Ua.Gds.Fdo
             public Task<ByteString> Leaf => m_leaf.Task;
             public bool Accepted { get; private set; }
 
-            public void ConfirmValidation() => Volatile.Write(ref m_validated, true);
+            public void ConfirmValidation()
+            {
+                Volatile.Write(ref m_validated, true);
+            }
 
             public IReadOnlyList<Fdo11ServiceInfoValue> Receive(Fdo11ServiceInfoValue message)
             {
@@ -134,6 +139,7 @@ namespace Opc.Ua.Gds.Fdo
 
             private readonly TaskCompletionSource<ByteString> m_leaf =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private bool m_active;
             private bool m_requested;
             private bool m_validated;

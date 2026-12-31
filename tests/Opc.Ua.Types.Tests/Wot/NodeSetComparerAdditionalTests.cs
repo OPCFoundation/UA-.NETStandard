@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using Opc.Ua.Export;
@@ -37,7 +38,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             UANodeSet original = WotTestData.CreateReconstructableNodeSet();
             UANodeSet modified = WotTestData.CreateReconstructableNodeSet();
-            var extraItems = modified.Items!.ToList();
+            List<UANode> extraItems = modified.Items!.ToList();
             extraItems.Add(new UAObjectType { NodeId = "ns=1;i=9999", BrowseName = "1:ExtraType" });
             modified.Items = [.. extraItems];
 
@@ -141,8 +142,10 @@ namespace Opc.Ua.Types.Tests.Wot
 
             // Strip any existing UTF-8 BOM so that the manually-prepended BOM
             // is the only one and StripPreamble removes exactly it.
-            byte[] xmlOnly = serialized.Length >= 3
-                && serialized[0] == 0xEF && serialized[1] == 0xBB && serialized[2] == 0xBF
+            byte[] xmlOnly = serialized.Length >= 3 &&
+                serialized[0] == 0xEF &&
+                serialized[1] == 0xBB &&
+                serialized[2] == 0xBF
                 ? serialized.Skip(3).ToArray()
                 : serialized;
             byte[] withBom = [0xEF, 0xBB, 0xBF, .. xmlOnly];

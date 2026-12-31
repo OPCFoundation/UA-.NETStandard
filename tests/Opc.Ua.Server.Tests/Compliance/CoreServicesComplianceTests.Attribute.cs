@@ -99,7 +99,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                 Assert.That(results[ii].StatusCode, Is.EqualTo(StatusCodes.Good), s_matrixSuffixes[ii]);
                 Assert.That(results[ii].WrappedValue.TypeInfo.ValueRank, Is.EqualTo(ValueRanks.TwoDimensions),
                     s_matrixSuffixes[ii]);
-                Matrix matrix = ((IConvertableToMatrix)results[ii].WrappedValue.AsBoxedObject()!)
+                var matrix = ((IConvertableToMatrix)results[ii].WrappedValue.AsBoxedObject()!)
                     .ToMatrix(results[ii].WrappedValue.TypeInfo.BuiltInType);
                 Assert.That(matrix.Dimensions, Is.EqualTo(new[] { 3, 4 }), s_matrixSuffixes[ii]);
             }
@@ -334,6 +334,7 @@ namespace Opc.Ua.Server.Tests.Compliance
                 Assert.That(error!.StatusCode, Is.AnyOf(StatusCodes.BadDecodingError, StatusCodes.BadEncodingLimitsExceeded));
             }
         }
+
         /// <summary>
         /// An IndexRange on a scalar, or outside the dimensions of a matrix, is rejected.
         /// </summary>
@@ -353,7 +354,7 @@ namespace Opc.Ua.Server.Tests.Compliance
             {
                 NodeId nodeId = N("Scalar_Static_Arrays2D_" + suffix);
                 DataValue current = await m_session.ReadValueAsync(nodeId).ConfigureAwait(false);
-                Matrix matrix = ((IConvertableToMatrix)current.WrappedValue.AsBoxedObject()!)
+                var matrix = ((IConvertableToMatrix)current.WrappedValue.AsBoxedObject()!)
                     .ToMatrix(current.WrappedValue.TypeInfo.BuiltInType);
                 DataValue element = await m_session.ReadAsync(new ReadValueId
                 {
@@ -547,7 +548,7 @@ namespace Opc.Ua.Server.Tests.Compliance
             if (StatusCode.IsGood(status))
             {
                 DataValue read = await m_session.ReadValueAsync(nodeId).ConfigureAwait(false);
-                Matrix matrix = ((IConvertableToMatrix)read.WrappedValue.AsBoxedObject()!).ToMatrix(BuiltInType.Int32);
+                var matrix = ((IConvertableToMatrix)read.WrappedValue.AsBoxedObject()!).ToMatrix(BuiltInType.Int32);
                 Assert.That(matrix.Dimensions, Is.EqualTo(new[] { 6, 6 }));
                 StatusCode restored = await m_session.WriteValueAsync(nodeId, new DataValue(current.WrappedValue))
                     .ConfigureAwait(false);

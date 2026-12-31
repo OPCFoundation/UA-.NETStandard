@@ -56,12 +56,12 @@ namespace Opc.Ua.GMS.Client
                 await foreach (ReferenceDescription reference in BrowseAsync(
                     analogFolder.ObjectId, NodeClass.Variable, budget, ct).ConfigureAwait(false))
                 {
-                    NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
+                    var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
                     if (!await IsTypeAsync(type, VariableTypeIds.AdditionalSensorType, ct).ConfigureAwait(false))
                     {
                         continue;
                     }
-                    NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                    var node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                     budget.Element(node);
                     ArrayOf<DataValue> sample = await ReadValuesAsync([node], budget, ct).ConfigureAwait(false);
                     ArrayOf<GmsVariableReading> fields = await ReadFieldsAsync(node,
@@ -134,8 +134,8 @@ namespace Opc.Ua.GMS.Client
         private async ValueTask<GmsAccessoryReadSnapshot?> ReadAccessoryAsync(
             ReferenceDescription reference, ReadBudget budget, CancellationToken ct)
         {
-            NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
-            NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, Session.NamespaceUris);
+            var node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
             GmsAccessoryKind kind;
             MachineryItemIdentificationTypeClient? identity;
             if (await IsTypeAsync(type, ObjectTypeIds.RotaryTableType, ct).ConfigureAwait(false))

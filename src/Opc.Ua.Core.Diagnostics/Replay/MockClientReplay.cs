@@ -272,7 +272,6 @@ namespace Opc.Ua.Pcap.Replay
                 m_logger.DecodeCapturedRequestFailed(ex);
                 return null;
             }
-
         }
 
         private async ValueTask<ISession> CreateSessionAsync(CancellationToken ct)
@@ -673,5 +672,4 @@ namespace Opc.Ua.Pcap.Replay
             Message = "Unable to decode captured request for mock-client replay.")]
         public static partial void DecodeCapturedRequestFailed(this ILogger logger, Exception exception);
     }
-
 }

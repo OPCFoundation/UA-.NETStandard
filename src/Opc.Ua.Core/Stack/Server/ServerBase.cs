@@ -1335,7 +1335,8 @@ namespace Opc.Ua
                     TransportListeners.Add(listener);
                     // listeners added while the activation runs start themselves.
                     accepting = m_acceptTask != null &&
-                        !m_acceptTask.IsFaulted && !m_acceptTask.IsCanceled;
+                        !m_acceptTask.IsFaulted &&
+                        !m_acceptTask.IsCanceled;
                 }
                 tracked = true;
 

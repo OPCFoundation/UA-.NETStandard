@@ -215,10 +215,10 @@ namespace Opc.Ua.Tools.Tests.Mcp
             IServiceMessageContext context = ServiceMessageContext.Create(
                 provider.GetRequiredService<OpcUaSessionManager>().Telemetry);
             var translation = new ThreeDCartesianCoordinates { X = 1.0, Y = 2.0, Z = 3.0 };
-            RslFrameTransform transform = RslFrameTransform.FromComponents(
+            var transform = RslFrameTransform.FromComponents(
                 new ThreeDOrientation { A = 0.0, B = 0.0, C = 90.0 }, translation, AngleUnit.Degrees);
-            NodeId node = NodeId.Parse("ns=2;s=child");
-            NodeId parent = NodeId.Parse("ns=2;s=parent");
+            var node = NodeId.Parse("ns=2;s=child");
+            var parent = NodeId.Parse("ns=2;s=parent");
             var value = new ResolvedRelativeSpatialFrame(node, transform, ArrayOf.Create<NodeId>([node, parent]));
             JsonObject json = PositioningJson.Resolved(value, angleUnit, context);
             double[] rotation = json["rotationMatrixRowMajor"]!.AsArray()
@@ -246,8 +246,8 @@ namespace Opc.Ua.Tools.Tests.Mcp
             await using ServiceProvider provider = CreateProvider();
             IServiceMessageContext context = ServiceMessageContext.Create(
                 provider.GetRequiredService<OpcUaSessionManager>().Telemetry);
-            NodeId node = NodeId.Parse("ns=2;s=frame");
-            NodeId parent = NodeId.Parse("ns=2;s=base");
+            var node = NodeId.Parse("ns=2;s=frame");
+            var parent = NodeId.Parse("ns=2;s=base");
             var value = new RelativeSpatialFrameValue(node, parent,
                 RslFrameTransform.Identity.ToFrame(AngleUnit.Radians),
                 StatusCodes.BadOutOfService, new DateTimeUtc(2026, 1, 2, 3, 4, 5));
@@ -337,6 +337,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
             "positioning_gpos_list", "positioning_gpos_read", "positioning_gpos_transform",
             "positioning_gpos_observe"
         ];
+
         private static readonly string[] s_directions = ["GlobalToLocal", "LocalToGlobal"];
         private static readonly string[] s_angleUnits = ["Radians", "Degrees"];
         private static readonly string[] s_transformFields = ["zoneNodeId", "direction", "x", "y", "angleUnit"];

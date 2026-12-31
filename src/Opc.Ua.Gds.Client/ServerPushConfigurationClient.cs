@@ -80,6 +80,9 @@ namespace Opc.Ua.Gds.Client
         /// Each dispatch checks the captured generation; callers must authenticate and validate the device first.
         /// Use DisposeAsync to release the local context, not DisconnectAsync.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="configuration"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<ServerPushConfigurationClient> CaptureAsync(
             ApplicationConfiguration configuration,
             ISession session,
@@ -461,7 +464,6 @@ namespace Opc.Ua.Gds.Client
             await m_lock.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-
                 ISession? session = Session;
                 Session = null;
                 m_serverConfiguration = null;
@@ -545,7 +547,7 @@ namespace Opc.Ua.Gds.Client
                     : maxTrustListSize;
                 int chunkSize = m_options.FileTransferChunkSize;
 
-                uint fileHandle = await trustListClient.OpenWithMasksAsync((uint)masks, ct)
+                uint fileHandle = await trustListClient.OpenWithMasksOwnedAsync((uint)masks, ct)
                     .ConfigureAwait(false);
                 if (m_requestContext != null)
                 {
@@ -856,7 +858,8 @@ namespace Opc.Ua.Gds.Client
             double restartDelayTime,
             CancellationToken ct = default)
         {
-            if (applicationConfigurationId.IsNull || applicationConfigurationId.ServerIndex != 0 ||
+            if (applicationConfigurationId.IsNull ||
+                applicationConfigurationId.ServerIndex != 0 ||
                 string.IsNullOrEmpty(applicationConfigurationId.NamespaceUri) ||
                 applicationConfigurationId.NamespaceUri == Namespaces.OpcUa)
             {
@@ -929,8 +932,10 @@ namespace Opc.Ua.Gds.Client
                     StatusCodes.BadInvalidArgument,
                     "At least one update target is required.");
             }
-            if (!revertAfterTime.IsFinite() || revertAfterTime < 0 ||
-                !restartDelayTime.IsFinite() || restartDelayTime < 0)
+            if (!revertAfterTime.IsFinite() ||
+                revertAfterTime < 0 ||
+                !restartDelayTime.IsFinite() ||
+                restartDelayTime < 0)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadInvalidArgument,
@@ -951,7 +956,7 @@ namespace Opc.Ua.Gds.Client
             uint versionToUpdate = await ReadConfigurationFileVersionAsync(session, file, ct).ConfigureAwait(false);
             int chunkSize = await ReadConfigurationFileTransferLimitAsync(session, file, ct).ConfigureAwait(false);
             byte mode = (byte)(OpenFileMode.Read | OpenFileMode.Write);
-            uint fileHandle = await file.OpenAsync(mode, ct).ConfigureAwait(false);
+            uint fileHandle = await file.OpenOwnedAsync(mode, ct).ConfigureAwait(false);
             bool closeAndUpdateInvoked = false;
             try
             {
@@ -989,16 +994,22 @@ namespace Opc.Ua.Gds.Client
                 }
 
                 closeAndUpdateInvoked = true;
-                (ArrayOf<StatusCode> updateResults, uint newVersion, Uuid updateId) response;
+                CallResponse response;
                 try
                 {
-                    response = await file.CloseAndUpdateAsync(
-                        fileHandle,
-                        versionToUpdate,
-                        targets,
-                        revertAfterTime,
-                        restartDelayTime,
-                        ct).ConfigureAwait(false);
+                    response = await CallConfigurationMethodAsync(
+                        file, Ua.MethodIds.ConfigurationFileType_CloseAndUpdate, Ua.BrowseNames.CloseAndUpdate,
+                        [
+                            Variant.From(fileHandle),
+                            Variant.From(versionToUpdate),
+                            Variant.FromStructure(targets),
+                            Variant.From(revertAfterTime),
+                            Variant.From(restartDelayTime)
+                        ], ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is MethodOutputException or ComplexTypeDeliveryException)
+                {
+                    throw;
                 }
                 catch (ServiceResultException ex) when (IsCommunicationFailure(ex.StatusCode))
                 {
@@ -1040,25 +1051,35 @@ namespace Opc.Ua.Gds.Client
                         StatusCodes.BadUnexpectedError);
                 }
 
-                if (ContainsBadTargetResult(response.updateResults))
+                CallMethodResult update = response.Results[0];
+                ArrayOf<Variant> outputs = update.OutputArguments;
+                if (outputs.Count < 3 ||
+                    !outputs[0].TryGetValue(out ArrayOf<StatusCode> updateResults) ||
+                    !outputs[1].TryGetValue(out uint newVersion) ||
+                    !outputs[2].TryGetValue(out Uuid updateId))
                 {
-                    return new ConfigurationFileUpdateResult(
-                        ConfigurationFileUpdateOutcome.Rejected,
-                        response.newVersion,
-                        response.updateId,
-                        response.updateResults,
-                        StatusCodes.Uncertain);
+                    throw new MethodOutputException(response, new ServiceResultException(
+                        StatusCodes.BadDecodingError, "CloseAndUpdate returned invalid configuration outputs."));
                 }
 
-                bool requiresConfirmation = response.updateId.Guid != Guid.Empty;
+                if (ContainsBadTargetResult(updateResults))
+                {
+                    return new ConfigurationFileUpdateResult(
+                        ConfigurationFileUpdateOutcome.Rejected, newVersion, updateId, updateResults,
+                        update.StatusCode);
+                }
+                if (StatusCode.IsUncertain(update.StatusCode))
+                {
+                    return new ConfigurationFileUpdateResult(
+                        ConfigurationFileUpdateOutcome.OutcomeUnknown, newVersion, updateId, updateResults,
+                        update.StatusCode);
+                }
+
+                bool requiresConfirmation = updateId.Guid != Guid.Empty;
                 if (!requiresConfirmation && restartDelayTime <= 0)
                 {
                     return new ConfigurationFileUpdateResult(
-                        ConfigurationFileUpdateOutcome.Applied,
-                        response.newVersion,
-                        response.updateId,
-                        response.updateResults,
-                        StatusCodes.Good);
+                        ConfigurationFileUpdateOutcome.Applied, newVersion, updateId, updateResults, update.StatusCode);
                 }
 
                 ConfiguredEndpoint endpoint = session.ConfiguredEndpoint;
@@ -1094,20 +1115,16 @@ namespace Opc.Ua.Gds.Client
                         requiresConfirmation
                             ? ConfigurationFileUpdateOutcome.ConfirmationPending
                             : ConfigurationFileUpdateOutcome.OutcomeUnknown,
-                        response.newVersion,
-                        response.updateId,
-                        response.updateResults,
+                        newVersion,
+                        updateId,
+                        updateResults,
                         statusCode);
                 }
 
                 if (!requiresConfirmation)
                 {
                     return new ConfigurationFileUpdateResult(
-                        ConfigurationFileUpdateOutcome.Applied,
-                        response.newVersion,
-                        response.updateId,
-                        response.updateResults,
-                        StatusCodes.Good);
+                        ConfigurationFileUpdateOutcome.Applied, newVersion, updateId, updateResults, update.StatusCode);
                 }
 
                 try
@@ -1122,39 +1139,36 @@ namespace Opc.Ua.Gds.Client
                     if (reconnectedFile == null)
                     {
                         return new ConfigurationFileUpdateResult(
-                            ConfigurationFileUpdateOutcome.ConfirmationPending,
-                            response.newVersion,
-                            response.updateId,
-                            response.updateResults,
+                            ConfigurationFileUpdateOutcome.ConfirmationPending, newVersion, updateId, updateResults,
                             StatusCodes.BadNotSupported);
                     }
 
-                    await reconnectedFile.ConfirmUpdateAsync(response.updateId, ct).ConfigureAwait(false);
+                    CallResponse confirmation = await CallConfigurationMethodAsync(
+                        reconnectedFile, Ua.MethodIds.ConfigurationFileType_ConfirmUpdate, Ua.BrowseNames.ConfirmUpdate,
+                        [Variant.From(updateId)], ct).ConfigureAwait(false);
+                    StatusCode status = confirmation.Results[0].StatusCode;
                     return new ConfigurationFileUpdateResult(
-                        ConfigurationFileUpdateOutcome.Confirmed,
-                        response.newVersion,
-                        response.updateId,
-                        response.updateResults,
-                        StatusCodes.Good);
+                        StatusCode.IsGood(status)
+                            ? ConfigurationFileUpdateOutcome.Confirmed
+                            : ConfigurationFileUpdateOutcome.ConfirmationPending,
+                        newVersion, updateId, updateResults, status);
+                }
+                catch (Exception ex) when (ex is MethodOutputException or ComplexTypeDeliveryException)
+                {
+                    throw;
                 }
                 catch (ServiceResultException ex) when (IsCommunicationFailure(ex.StatusCode))
                 {
                     m_logger.ConfigurationFileUpdateOutcomeUnknown(ex);
                     return new ConfigurationFileUpdateResult(
-                        ConfigurationFileUpdateOutcome.OutcomeUnknown,
-                        response.newVersion,
-                        response.updateId,
-                        response.updateResults,
+                        ConfigurationFileUpdateOutcome.OutcomeUnknown, newVersion, updateId, updateResults,
                         ex.StatusCode);
                 }
                 catch (OperationCanceledException ex)
                 {
                     m_logger.ConfigurationFileUpdateOutcomeUnknown(ex);
                     return new ConfigurationFileUpdateResult(
-                        ConfigurationFileUpdateOutcome.OutcomeUnknown,
-                        response.newVersion,
-                        response.updateId,
-                        response.updateResults,
+                        ConfigurationFileUpdateOutcome.OutcomeUnknown, newVersion, updateId, updateResults,
                         StatusCodes.BadRequestCancelledByClient);
                 }
                 catch (Exception ex)
@@ -1164,10 +1178,7 @@ namespace Opc.Ua.Gds.Client
                         : StatusCodes.BadUnexpectedError;
                     m_logger.ConfigurationFileConfirmationPending(ex);
                     return new ConfigurationFileUpdateResult(
-                        ConfigurationFileUpdateOutcome.ConfirmationPending,
-                        response.newVersion,
-                        response.updateId,
-                        response.updateResults,
+                        ConfigurationFileUpdateOutcome.ConfirmationPending, newVersion, updateId, updateResults,
                         statusCode);
                 }
             }
@@ -1197,7 +1208,7 @@ namespace Opc.Ua.Gds.Client
             {
                 return m_serverConfiguration ?? throw new ServiceResultException(StatusCodes.BadInvalidState);
             }
-            NodeId nodeId = ExpandedNodeId.ToNodeId(configurationId, session.NamespaceUris);
+            var nodeId = ExpandedNodeId.ToNodeId(configurationId, session.NamespaceUris);
             if (nodeId.IsNull || nodeId.NamespaceIndex == 0)
             {
                 throw new ServiceResultException(
@@ -1289,22 +1300,25 @@ namespace Opc.Ua.Gds.Client
             // is browsed like any other group.
             bool isNamespaceZero = certificateGroupId.NamespaceIndex == 0;
             if (certificateGroupId.IsNull ||
-                (isNamespaceZero && certificateGroupId ==
-                    Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup))
+                (isNamespaceZero &&
+                    certificateGroupId ==
+                        Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultApplicationGroup))
             {
                 return new ValueTask<NodeId>(ExpandedNodeId.ToNodeId(Ua.ObjectIds
                     .ServerConfiguration_CertificateGroups_DefaultApplicationGroup_TrustList, Session!.NamespaceUris));
             }
 
-            if (isNamespaceZero && certificateGroupId ==
-                Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultHttpsGroup)
+            if (isNamespaceZero &&
+                certificateGroupId ==
+                    Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultHttpsGroup)
             {
                 return new ValueTask<NodeId>(ExpandedNodeId.ToNodeId(Ua.ObjectIds
                     .ServerConfiguration_CertificateGroups_DefaultHttpsGroup_TrustList, Session!.NamespaceUris));
             }
 
-            if (isNamespaceZero && certificateGroupId ==
-                Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultUserTokenGroup)
+            if (isNamespaceZero &&
+                certificateGroupId ==
+                    Ua.ObjectIds.ServerConfiguration_CertificateGroups_DefaultUserTokenGroup)
             {
                 return new ValueTask<NodeId>(ExpandedNodeId.ToNodeId(Ua.ObjectIds
                     .ServerConfiguration_CertificateGroups_DefaultUserTokenGroup_TrustList, Session!.NamespaceUris));
@@ -1464,7 +1478,7 @@ namespace Opc.Ua.Gds.Client
                     "The ConfigurationFile node does not expose CurrentVersion.");
             }
 
-            NodeId versionNodeId = ExpandedNodeId.ToNodeId(
+            var versionNodeId = ExpandedNodeId.ToNodeId(
                 translated.Results[0].Targets[0].TargetId,
                 session.NamespaceUris);
             if (versionNodeId.IsNull)
@@ -1532,10 +1546,11 @@ namespace Opc.Ua.Gds.Client
             if (translated.Results.Count == 1)
             {
                 BrowsePathResult result = translated.Results[0];
-                if (StatusCode.IsGood(result.StatusCode) && result.Targets.Count == 1 &&
+                if (StatusCode.IsGood(result.StatusCode) &&
+                    result.Targets.Count == 1 &&
                     result.Targets[0].RemainingPathIndex == uint.MaxValue)
                 {
-                    NodeId id = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, session.NamespaceUris);
+                    var id = ExpandedNodeId.ToNodeId(result.Targets[0].TargetId, session.NamespaceUris);
                     DataValue value = await session.ReadValueAsync(id, ct).ConfigureAwait(false);
                     if (StatusCode.IsBad(value.StatusCode))
                     {
@@ -1559,7 +1574,7 @@ namespace Opc.Ua.Gds.Client
             uint advertisedLimit = fileLimit;
             if (advertisedLimit == 0)
             {
-                var (values, _) = await session.ReadValuesAsync(
+                (ArrayOf<DataValue> values, ArrayOf<ServiceResult> _) = await session.ReadValuesAsync(
                     [Ua.VariableIds.Server_ServerCapabilities_MaxByteStringLength], ct).ConfigureAwait(false);
                 if (values.Count != 1)
                 {
@@ -1761,6 +1776,45 @@ namespace Opc.Ua.Gds.Client
         }
 
         /// <summary>
+        /// Retains the completed configuration method for status checks and output projection, even when
+        /// local delivery of the response header failed.
+        /// </summary>
+        private async ValueTask<CallResponse> CallConfigurationMethodAsync(
+            ApplicationConfigurationFileTypeClient file,
+            NodeId methodId,
+            string browseName,
+            ArrayOf<Variant> arguments,
+            CancellationToken ct)
+        {
+            try
+            {
+                return await file.CallFileMethodAsync(methodId, browseName, arguments, ct).ConfigureAwait(false);
+            }
+            catch (ComplexTypeDeliveryException ex) when (ex.Response is CallResponse response &&
+                response.ResponseHeader != null &&
+                StatusCode.IsGood(response.ResponseHeader.ServiceResult) &&
+                response.Results.Count > 0 &&
+                response.Results[0] != null)
+            {
+                m_logger.ConfigurationFileHeaderDeliveryFailed(ex);
+                StatusCode status = response.Results[0].StatusCode;
+                if (response.Results.Count != 1 || response.DiagnosticInfos.Count > 1)
+                {
+                    if (StatusCode.IsNotBad(status))
+                    {
+                        throw new MethodOutputException(response, ex);
+                    }
+                    throw;
+                }
+                if (StatusCode.IsBad(status))
+                {
+                    throw new ServiceResultException(status);
+                }
+                return response;
+            }
+        }
+
+        /// <summary>
         /// Reconnects with retry using the identity that performed the update.
         /// </summary>
         /// <param name="endpoint">The configured endpoint to reconnect to.</param>
@@ -1932,5 +1986,14 @@ namespace Opc.Ua.Gds.Client
             Level = LogLevel.Debug,
             Message = "Failed to close the ConfigurationFile upload handle.")]
         public static partial void FailedToCloseConfigurationFileHandle(this ILogger logger, Exception exception);
+
+        /// <summary>
+        /// Reports a local header failure separately from the received configuration method result.
+        /// </summary>
+        [LoggerMessage(
+            EventId = GdsClientCommonEventIds.ServerPushConfigurationClientContinued + 0,
+            Level = LogLevel.Warning,
+            Message = "Using the received ConfigurationFile method result after local header delivery failed.")]
+        public static partial void ConfigurationFileHeaderDeliveryFailed(this ILogger logger, Exception exception);
     }
 }

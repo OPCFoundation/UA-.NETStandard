@@ -314,7 +314,8 @@ namespace Opc.Ua.MachineTool.Tests
             await using WmtpPeripheral peripheral = await equipment.Builder(fixture.Context)
                 .AddMeasurement(WmtpTestEquipment.Definition() with
                 {
-                    DataType = BuiltInType.UInt64, Delta = Variant.From(0ul),
+                    DataType = BuiltInType.UInt64,
+                    Delta = Variant.From(0ul),
                     InstrumentRange = new Range { Low = 0, High = 1e19 }
                 }).BuildAsync().ConfigureAwait(false);
             await using var transport = new ClientFixture(telemetry);
@@ -362,7 +363,8 @@ namespace Opc.Ua.MachineTool.Tests
             var range = new WmtpRecordQuery
             {
                 Selection = WmtpRecordSelection.Time,
-                FromTime = WmtpRecordStoreTests.Record(2).Timestamp, ToTime = WmtpRecordStoreTests.Record(3).Timestamp
+                FromTime = WmtpRecordStoreTests.Record(2).Timestamp,
+                ToTime = WmtpRecordStoreTests.Record(3).Timestamp
             };
             Assert.That(await client.CountAsync(all).ConfigureAwait(false), Is.EqualTo(3));
             ArrayOf<WMTPOutputDataType> records = await client.ReadAsync(all).ConfigureAwait(false);

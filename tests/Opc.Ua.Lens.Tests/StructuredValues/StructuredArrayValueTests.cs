@@ -15,8 +15,8 @@ public sealed class StructuredArrayValueTests
     public void TypedArrayElementsAreNotStringifiedAndEmptyArraysKeepTheirElementType()
     {
         using var context = new StructuredValueTestContext();
-        Variant original = Variant.From((ArrayOf<int>)[1, 2]);
-        StructuredArrayValue snapshot = StructuredArrayValue.Read(original, context.MessageContext);
+        var original = Variant.From((ArrayOf<int>)[1, 2]);
+        var snapshot = StructuredArrayValue.Read(original, context.MessageContext);
         Assert.That(snapshot.Elements[0].TryGetValue(out int first), Is.True);
         Assert.That(first, Is.EqualTo(1));
         Variant edited = snapshot.WithElements([Variant.From(3), Variant.From(4)], context.MessageContext);
@@ -36,11 +36,11 @@ public sealed class StructuredArrayValueTests
     {
         using var context = new StructuredValueTestContext();
         ArrayOf<int> nullArray = default;
-        StructuredArrayValue snapshot = StructuredArrayValue.Read(
+        var snapshot = StructuredArrayValue.Read(
             Variant.From(nullArray), context.MessageContext);
         Assert.That(snapshot.IsNull, Is.True);
 
-        Variant retained = snapshot.ToVariant(context.MessageContext);
+        var retained = snapshot.ToVariant(context.MessageContext);
         Assert.That(retained.TryGetValue(out ArrayOf<int> retainedValues), Is.True);
         Assert.That(retainedValues.IsNull, Is.True);
         Variant emptied = snapshot.WithElements([], context.MessageContext);
@@ -53,14 +53,14 @@ public sealed class StructuredArrayValueTests
     public void ByteStringAndEnumerationArraysPreserveTheirWireTypes()
     {
         using var context = new StructuredValueTestContext();
-        ArrayOf<ByteString> bytes = [ByteString.From([0, 255]), default(ByteString)];
-        StructuredArrayValue byteSnapshot = StructuredArrayValue.Read(Variant.From(bytes), context.MessageContext);
-        Variant copiedBytes = byteSnapshot.ToVariant(context.MessageContext);
+        ArrayOf<ByteString> bytes = [ByteString.From([0, 255]), default];
+        var byteSnapshot = StructuredArrayValue.Read(Variant.From(bytes), context.MessageContext);
+        var copiedBytes = byteSnapshot.ToVariant(context.MessageContext);
         Assert.That(copiedBytes.TryGetValue(out ArrayOf<ByteString> resultBytes), Is.True);
         Assert.That(resultBytes, Is.EqualTo(bytes));
 
         ArrayOf<NamingRuleType> enums = [NamingRuleType.Mandatory, NamingRuleType.Optional];
-        StructuredArrayValue enumSnapshot = StructuredArrayValue.Read(Variant.From(enums), context.MessageContext);
+        var enumSnapshot = StructuredArrayValue.Read(Variant.From(enums), context.MessageContext);
         Variant edited = enumSnapshot.WithElements(
             [Variant.From(NamingRuleType.Optional), Variant.From(NamingRuleType.Mandatory)], context.MessageContext);
         Assert.That(edited.TryGetValue(out ArrayOf<NamingRuleType> resultEnums), Is.True);
@@ -74,8 +74,8 @@ public sealed class StructuredArrayValueTests
     {
         using var context = new StructuredValueTestContext();
         ArrayOf<int> flat = [1, 2, 3, 4];
-        Variant original = Variant.From(flat.ToMatrix([2, 2]));
-        StructuredArrayValue snapshot = StructuredArrayValue.Read(original, context.MessageContext);
+        var original = Variant.From(flat.ToMatrix([2, 2]));
+        var snapshot = StructuredArrayValue.Read(original, context.MessageContext);
         Assert.That(snapshot.Dimensions, Is.EqualTo((ArrayOf<int>)[2, 2]));
 
         Variant edited = snapshot.WithElements(
@@ -91,7 +91,7 @@ public sealed class StructuredArrayValueTests
     public void MismatchedArrayElementCannotBeSilentlyCoercedOrDropped()
     {
         using var context = new StructuredValueTestContext();
-        StructuredArrayValue snapshot = StructuredArrayValue.Read(
+        var snapshot = StructuredArrayValue.Read(
             Variant.From((ArrayOf<int>)[1]), context.MessageContext);
         Assert.That(() => snapshot.WithElements([Variant.From("not an integer")], context.MessageContext),
             Throws.TypeOf<ServiceResultException>());
@@ -104,7 +104,7 @@ public sealed class StructuredArrayValueTests
     {
         using var context = new StructuredValueTestContext();
         var snapshot = new StructuredArrayValue(BuiltInType.Variant, [Variant.From(1), Variant.From("two")]);
-        Variant value = snapshot.ToVariant(context.MessageContext);
+        var value = snapshot.ToVariant(context.MessageContext);
         Assert.That(value.TryGetValue(out ArrayOf<Variant> elements), Is.True);
         Assert.That(elements[0].TryGetValue(out int first), Is.True);
         Assert.That(first, Is.EqualTo(1));
@@ -115,22 +115,22 @@ public sealed class StructuredArrayValueTests
     [Test]
     public void ScalarEditsPreserveWhitespaceLocalesTypedNullAndByteStringFormat()
     {
-        Variant text = Variant.From("  original  ");
+        var text = Variant.From("  original  ");
         Assert.That(StructuredScalarValue.TryParse(BuiltInType.String, "  edited  ", text,
             out Variant editedText, out string? error), Is.True, error);
         Assert.That(editedText.TryGetValue(out string parsed), Is.True);
         Assert.That(parsed, Is.EqualTo("  edited  "));
 
-        Variant localized = Variant.From(new LocalizedText("de", "Original"));
+        var localized = Variant.From(new LocalizedText("de", "Original"));
         Assert.That(StructuredScalarValue.TryParse(BuiltInType.LocalizedText, "Updated", localized,
             out Variant editedLocalized, out error), Is.True, error);
         Assert.That(editedLocalized.TryGetValue(out LocalizedText result), Is.True);
         Assert.That(result.Locale, Is.EqualTo("de"));
         Assert.That(result.Text, Is.EqualTo("Updated"));
 
-        Variant bytes = Variant.From(ByteString.From([0, 255]));
+        var bytes = Variant.From(ByteString.From([0, 255]));
         Assert.That(StructuredScalarValue.Format(bytes), Is.EqualTo("AP8="));
-        Variant nullBytes = Variant.From(default(ByteString));
+        var nullBytes = Variant.From(default(ByteString));
         Assert.That(StructuredScalarValue.TryParse(BuiltInType.ByteString, string.Empty, nullBytes,
             out Variant retainedNull, out error), Is.True, error);
         Assert.That(retainedNull.TryGetValue(out ByteString retainedBytes), Is.True);

@@ -16,6 +16,11 @@ namespace Opc.Ua.Client.Subscriptions.Fakes
     {
         public TimeSpan SessionTimeout { get; set; } = TimeSpan.FromSeconds(60);
 
+        /// <summary>
+        /// Gets or sets the policy used to convert notifications and report delivery failures.
+        /// </summary>
+        public INotificationDelivery? NotificationDelivery { get; set; }
+
         public ISubscriptionServiceSetClientMethods SubscriptionServiceSet { get; set; }
             = null!;
 

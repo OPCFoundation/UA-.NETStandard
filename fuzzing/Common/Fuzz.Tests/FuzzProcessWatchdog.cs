@@ -39,7 +39,7 @@ namespace Opc.Ua.Fuzzing
             Task<string> error = process.StandardError.ReadToEndAsync();
             try
             {
-                Task deadline = Task.Delay(timeout, cancellation.Token);
+                var deadline = Task.Delay(timeout, cancellation.Token);
                 Task completed = await Task.WhenAny(exited.Task, deadline).ConfigureAwait(false);
                 bool timedOut = completed != exited.Task;
                 if (timedOut)

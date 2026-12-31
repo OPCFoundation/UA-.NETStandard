@@ -302,6 +302,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
 
         private MachineToolMcpFixture m_fixture = null!;
         private MachineToolMcpHarness m_mcp = null!;
+
         private static readonly string[] s_passiveNames =
         [
             "machinetool_list_devices", "machinetool_read_machine", "machinetool_read_equipment",

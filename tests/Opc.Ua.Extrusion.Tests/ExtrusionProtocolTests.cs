@@ -7,9 +7,14 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Opc.Ua.Extrusion.Cutter;
+using Opc.Ua.Extrusion.Extruder;
+using Opc.Ua.Extrusion.Filter;
+using Opc.Ua.Extrusion.HaulOff;
 using Opc.Ua.Extrusion.Line;
 using Opc.Ua.Extrusion.Server;
 using Opc.Ua.PlasticsRubber;
+using Opc.Ua.Server;
 
 namespace Opc.Ua.Extrusion.Tests
 {
@@ -51,7 +56,7 @@ namespace Opc.Ua.Extrusion.Tests
             provider.Deny = true;
             var device = await m_fixture.Runtime.CreateHaulOffAsync(options).ConfigureAwait(false);
             MethodState open = device.Node.OpenClamp!;
-            var caller = m_fixture.Runtime.SystemContext.Copy();
+            ServerSystemContext caller = m_fixture.Runtime.SystemContext.Copy();
             ServiceResult denied = await CallAsync(open, caller, device.NodeId).ConfigureAwait(false);
             Assert.Multiple(() =>
             {

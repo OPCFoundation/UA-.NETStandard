@@ -255,7 +255,8 @@ namespace Opc.Ua.Vision.Tests
                     Assert.That(recipeError, Is.Zero);
                     var recipeProxy = new RecipeTypeClient(session, recipeNodeId, visionClient.Telemetry);
                     FileTypeClient file = await recipeProxy.GetHandleAsync(visionClient.Telemetry, ct)
-                        .ConfigureAwait(false) ?? throw new InvalidOperationException("The recipe file is missing.");
+                        .ConfigureAwait(false) ??
+                        throw new InvalidOperationException("The recipe file is missing.");
                     uint writer = await file.OpenAsync(6, ct).ConfigureAwait(false);
                     await file.WriteAsync(writer, ByteString.From(new byte[] { 1, 2, 3 }), ct).ConfigureAwait(false);
                     await file.CloseAsync(writer, ct).ConfigureAwait(false);

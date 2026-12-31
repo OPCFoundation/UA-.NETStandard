@@ -1254,7 +1254,7 @@ namespace Opc.Ua.Client.Tests
                     (primaryDown && channel.OpenedEndpointUrl == "opc.tcp://primary:4840") ||
                     (alternateDown && channel.OpenedEndpointUrl == "opc.tcp://alternate:4840")
                         ? throw new ServiceResultException(StatusCodes.BadCommunicationError)
-                        : default(ValueTask);
+                        : default;
                 channel.Mock.As<ISecureChannel>().Setup(value => value.OpenAsync(
                         It.Is<Uri>(uri => (primaryDown && uri.Host == "primary") ||
                             (alternateDown && uri.Host == "alternate")),

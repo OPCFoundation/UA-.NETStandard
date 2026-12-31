@@ -63,7 +63,7 @@ namespace Opc.Ua.Mcp.Tools
                 throw new IOException("The export path has no volume root.");
             if (OperatingSystem.IsWindows() &&
                 (volumeRoot.StartsWith(@"\\", StringComparison.Ordinal) ||
-                 volumeRoot.StartsWith("//", StringComparison.Ordinal)))
+                    volumeRoot.StartsWith("//", StringComparison.Ordinal)))
             {
                 throw new IOException("Network export roots are not supported.");
             }
@@ -93,7 +93,8 @@ namespace Opc.Ua.Mcp.Tools
                     else
                     {
                         Directory.CreateDirectory(current, UnixFileMode.UserRead |
-                            UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                            UnixFileMode.UserWrite |
+                            UnixFileMode.UserExecute);
                     }
                 }
 
@@ -108,12 +109,18 @@ namespace Opc.Ua.Mcp.Tools
                     if (isRoot)
                     {
                         File.SetUnixFileMode(current, UnixFileMode.UserRead |
-                            UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                            UnixFileMode.UserWrite |
+                            UnixFileMode.UserExecute);
                     }
                     UnixFileMode mode = File.GetUnixFileMode(current);
                     if (isRoot &&
-                        (mode & (UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
-                            UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) != 0)
+                        (mode &
+                            (UnixFileMode.GroupRead |
+                            UnixFileMode.GroupWrite |
+                            UnixFileMode.GroupExecute |
+                                UnixFileMode.OtherRead |
+                            UnixFileMode.OtherWrite |
+                            UnixFileMode.OtherExecute)) != 0)
                     {
                         throw new SecurityException(
                             "The configured export root must be private to the current account.");

@@ -80,25 +80,14 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (SilenceState is not { } silenceState)
+            if (SilenceState == null)
             {
                 return;
             }
-
-            TranslationInfo state = silenced
-                ? new TranslationInfo("ConditionStateSilenced", "en-US", ConditionStateNames.Silenced)
-                : new TranslationInfo("ConditionStateNotSilenced", "en-US", ConditionStateNames.NotSilenced);
-
-            silenceState.Value = new LocalizedText(state);
-            silenceState.Id!.Value = silenced;
-            silenceState.TransitionTime?.Value = DateTimeUtc.Now;
-            silenceState.Timestamp = DateTimeUtc.Now;
-            UpdateEffectiveState(context);
-            if (clearChangeMasks)
-            {
-                await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
+            await ChangeAsync(
+                context,
+                () => SetSilenceState(context, silenced, clearChangeMasks),
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -113,6 +102,7 @@ namespace Opc.Ua
             {
                 return;
             }
+            using TransitionScope transition = EnterTransition(context);
 
             TranslationInfo state = silenced
                 ? new TranslationInfo("ConditionStateSilenced", "en-US", ConditionStateNames.Silenced)
@@ -121,13 +111,13 @@ namespace Opc.Ua
             silenceState.Value = new LocalizedText(state);
             silenceState.Id!.Value = silenced; // Id is created with SilenceState
 
-            silenceState.TransitionTime?.Value = DateTimeUtc.Now;
-            silenceState.Timestamp = DateTimeUtc.Now;
+            silenceState.TransitionTime?.Value = UtcNow;
+            silenceState.Timestamp = UtcNow;
 
             UpdateEffectiveState(context);
             if (clearChangeMasks)
             {
-                ClearChangeMasks(context, includeChildren: true);
+                NotifyStateChange(context);
             }
         }
 
@@ -142,6 +132,7 @@ namespace Opc.Ua
             {
                 return;
             }
+            using TransitionScope transition = EnterTransition(context);
 
             TranslationInfo state = outOfService
                 ? new TranslationInfo("ConditionStateOutOfService", "en-US", ConditionStateNames.OutOfService)
@@ -150,8 +141,8 @@ namespace Opc.Ua
             outOfServiceState.Value = new LocalizedText(state);
             outOfServiceState.Id!.Value = outOfService; // Id is created with OutOfServiceState
 
-            outOfServiceState.TransitionTime?.Value = DateTimeUtc.Now;
-            outOfServiceState.Timestamp = DateTimeUtc.Now;
+            outOfServiceState.TransitionTime?.Value = UtcNow;
+            outOfServiceState.Timestamp = UtcNow;
 
             // OutOfServiceState participates in SuppressedOrShelved (Part 9 §5.8.2)
             if (outOfService)
@@ -170,7 +161,7 @@ namespace Opc.Ua
             }
 
             UpdateEffectiveState(context);
-            ClearChangeMasks(context, includeChildren: true);
+            NotifyStateChange(context);
         }
 
         /// <summary>
@@ -219,25 +210,14 @@ namespace Opc.Ua
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (LatchedState is not { } latchedState)
+            if (LatchedState == null)
             {
                 return;
             }
-
-            TranslationInfo state = latched
-                ? new TranslationInfo("ConditionStateLatched", "en-US", ConditionStateNames.Latched)
-                : new TranslationInfo("ConditionStateUnlatched", "en-US", ConditionStateNames.Unlatched);
-
-            latchedState.Value = new LocalizedText(state);
-            latchedState.Id!.Value = latched;
-            latchedState.TransitionTime?.Value = DateTimeUtc.Now;
-            latchedState.Timestamp = DateTimeUtc.Now;
-            UpdateEffectiveState(context);
-            if (clearChangeMasks)
-            {
-                await ClearChangeMasksAsync(context, includeChildren: true, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
+            await ChangeAsync(
+                context,
+                () => SetLatchedState(context, latched, clearChangeMasks),
+                CancellationToken.None).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -252,6 +232,7 @@ namespace Opc.Ua
             {
                 return;
             }
+            using TransitionScope transition = EnterTransition(context);
 
             TranslationInfo state = latched
                 ? new TranslationInfo("ConditionStateLatched", "en-US", ConditionStateNames.Latched)
@@ -260,13 +241,13 @@ namespace Opc.Ua
             latchedState.Value = new LocalizedText(state);
             latchedState.Id!.Value = latched; // Id is created with LatchedState
 
-            latchedState.TransitionTime?.Value = DateTimeUtc.Now;
-            latchedState.Timestamp = DateTimeUtc.Now;
+            latchedState.TransitionTime?.Value = UtcNow;
+            latchedState.Timestamp = UtcNow;
 
             UpdateEffectiveState(context);
             if (clearChangeMasks)
             {
-                ClearChangeMasks(context, includeChildren: true);
+                NotifyStateChange(context);
             }
         }
 
@@ -298,7 +279,7 @@ namespace Opc.Ua
 
         /// <summary>
         /// Wires the Part 9 alarm methods introduced in this partial file.
-        /// Called from <see cref="OnAfterCreate"/>.
+        /// Called from <see cref="BindDefaultMethods"/>.
         /// </summary>
         private void WireAlarmMethods()
         {
@@ -359,15 +340,10 @@ namespace Opc.Ua
 
                     return ServiceResult.Good;
                 },
-                execute: (c, comment) =>
+                handler: () => OnSilenceRequested?.Invoke(context, this),
+                change: () =>
                 {
-                    ServiceResult? result = OnSilenceRequested?.Invoke(c, this);
-                    if (result != null && ServiceResult.IsBad(result))
-                    {
-                        return result;
-                    }
-
-                    SetSilenceState(c, true);
+                    SetSilenceState(context, true);
                     return ServiceResult.Good;
                 },
                 createAuditEvent: () => new AuditConditionSilenceEventState(null));
@@ -419,16 +395,10 @@ namespace Opc.Ua
 
                     return ServiceResult.Good;
                 },
-                execute: (c, cmt) =>
+                handler: () => OnSuppressRequested?.Invoke(context, this, true),
+                change: () =>
                 {
-                    ServiceResult? result = OnSuppressRequested?.Invoke(c, this, true);
-                    if (result != null && ServiceResult.IsBad(result))
-                    {
-                        return result;
-                    }
-
-                    SetSuppressedState(c, true);
-                    ApplyComment(c, cmt);
+                    SetSuppressedState(context, true);
                     return ServiceResult.Good;
                 },
                 createAuditEvent: () => new AuditConditionSuppressionEventState(null));
@@ -480,16 +450,10 @@ namespace Opc.Ua
 
                     return ServiceResult.Good;
                 },
-                execute: (c, cmt) =>
+                handler: () => OnSuppressRequested?.Invoke(context, this, false),
+                change: () =>
                 {
-                    ServiceResult? result = OnSuppressRequested?.Invoke(c, this, false);
-                    if (result != null && ServiceResult.IsBad(result))
-                    {
-                        return result;
-                    }
-
-                    SetSuppressedState(c, false);
-                    ApplyComment(c, cmt);
+                    SetSuppressedState(context, false);
                     return ServiceResult.Good;
                 },
                 createAuditEvent: () => new AuditConditionSuppressionEventState(null));
@@ -568,16 +532,10 @@ namespace Opc.Ua
 
                     return ServiceResult.Good;
                 },
-                execute: (c, cmt) =>
+                handler: () => OnOutOfServiceRequested?.Invoke(context, this, outOfService),
+                change: () =>
                 {
-                    ServiceResult? result = OnOutOfServiceRequested?.Invoke(c, this, outOfService);
-                    if (result != null && ServiceResult.IsBad(result))
-                    {
-                        return result;
-                    }
-
-                    SetOutOfServiceState(c, outOfService);
-                    ApplyComment(c, cmt);
+                    SetOutOfServiceState(context, outOfService);
                     return ServiceResult.Good;
                 },
                 createAuditEvent: () => new AuditConditionOutOfServiceEventState(null));
@@ -629,42 +587,50 @@ namespace Opc.Ua
                         return StatusCodes.BadInvalidState;
                     }
 
-                    if (ActiveState!.Id!.Value)
-                    {
-                        // Still active — cannot reset while process condition is present
-                        return StatusCodes.BadInvalidState;
-                    }
-
-                    if (AckedState is { } ackedState && !ackedState.Id!.Value)
-                    {
-                        // Must acknowledge before reset
-                        return StatusCodes.BadInvalidState;
-                    }
-
-                    if (ConfirmedState is { } confirmedState && !confirmedState.Id!.Value)
-                    {
-                        // Must confirm before reset
-                        return StatusCodes.BadInvalidState;
-                    }
-
-                    return ServiceResult.Good;
+                    return CheckReset();
                 },
-                execute: (c, cmt) =>
+                handler: () => OnResetRequested?.Invoke(context, this),
+                change: () =>
                 {
-                    ServiceResult? result = OnResetRequested?.Invoke(c, this);
-                    if (result != null && ServiceResult.IsBad(result))
+                    // The alarm can have become active again while the application handled the call.
+                    StatusCode check = CheckReset();
+                    if (StatusCode.IsBad(check))
                     {
-                        return result;
+                        return check;
                     }
-
-                    SetLatchedState(c, false);
+                    SetLatchedState(context, false);
                     // The latch retained the inactive alarm; nothing else may do so any more.
                     UpdateRetainState();
-                    ClearChangeMasks(c, includeChildren: true);
-                    ApplyComment(c, cmt);
+                    NotifyStateChange(context);
                     return ServiceResult.Good;
                 },
                 createAuditEvent: () => new AuditConditionResetEventState(null));
+        }
+
+        /// <summary>
+        /// Checks whether the state of the alarm allows to end the latch.
+        /// </summary>
+        private StatusCode CheckReset()
+        {
+            if (ActiveState!.Id!.Value)
+            {
+                // Still active — cannot reset while process condition is present
+                return StatusCodes.BadInvalidState;
+            }
+
+            if (AckedState is { } ackedState && !ackedState.Id!.Value)
+            {
+                // Must acknowledge before reset
+                return StatusCodes.BadInvalidState;
+            }
+
+            if (ConfirmedState is { } confirmedState && !confirmedState.Id!.Value)
+            {
+                // Must confirm before reset
+                return StatusCodes.BadInvalidState;
+            }
+
+            return StatusCodes.Good;
         }
 
         /// <summary>
@@ -730,8 +696,8 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Common pattern for Part 9 alarm method handlers: validate, execute,
-        /// report state change, emit audit event.
+        /// Common pattern for Part 9 alarm method handlers: validate, ask the application, change and
+        /// report the state in one transition, emit audit event.
         /// </summary>
         private ServiceResult HandleAlarmMethod(
             ISystemContext context,
@@ -741,7 +707,8 @@ namespace Opc.Ua
             string auditMessage,
             string sourceName,
             Func<ServiceResult> validate,
-            Func<ISystemContext, LocalizedText, ServiceResult> execute,
+            Func<ServiceResult?> handler,
+            Func<ServiceResult> change,
             Func<AuditConditionEventState> createAuditEvent)
         {
             ServiceResult? error = null;
@@ -759,12 +726,18 @@ namespace Opc.Ua
                     return error;
                 }
 
-                error = execute(context, comment);
-
-                if (ServiceResult.IsGood(error))
-                {
-                    ReportStateChange(context, false);
-                }
+                error = ChangeByMethod(
+                    context,
+                    handler,
+                    () =>
+                    {
+                        ServiceResult result = change();
+                        if (ServiceResult.IsGood(result))
+                        {
+                            ApplyComment(context, comment);
+                        }
+                        return result;
+                    });
             }
             catch (Exception ex)
             {
@@ -786,7 +759,7 @@ namespace Opc.Ua
                         EventSeverity.Low,
                         new LocalizedText(info),
                         ServiceResult.IsGood(error),
-                        DateTime.UtcNow);
+                        UtcNow.ToDateTime());
 
                     e.SetChildValue(context, BrowseNames.SourceNode, NodeId, false);
                     e.SetChildValue(context, BrowseNames.SourceName, sourceName, false);
@@ -817,6 +790,7 @@ namespace Opc.Ua
         /// </remarks>
         public virtual void ProcessReAlarm(ISystemContext context)
         {
+            using TransitionScope transition = EnterTransition(context);
             if (!EnabledState!.Id!.Value || !ActiveState!.Id!.Value)
             {
                 return;
@@ -835,11 +809,11 @@ namespace Opc.Ua
             if (ReAlarmRepeatCount != null)
             {
                 ReAlarmRepeatCount.Value++;
-                ReAlarmRepeatCount.Timestamp = DateTimeUtc.Now;
+                ReAlarmRepeatCount.Timestamp = UtcNow;
             }
 
             ReportStateChange(context, false);
-            ClearChangeMasks(context, includeChildren: true);
+            NotifyStateChange(context);
         }
 
         /// <summary>
@@ -852,7 +826,7 @@ namespace Opc.Ua
             if (ReAlarmRepeatCount != null && ReAlarmRepeatCount.Value != 0)
             {
                 ReAlarmRepeatCount.Value = 0;
-                ReAlarmRepeatCount.Timestamp = DateTimeUtc.Now;
+                ReAlarmRepeatCount.Timestamp = UtcNow;
                 ClearChangeMasks(context, includeChildren: true);
             }
         }
@@ -891,7 +865,7 @@ namespace Opc.Ua
                 if (AudibleSound != null && !soundData.IsNull)
                 {
                     AudibleSound.Value = soundData;
-                    AudibleSound.Timestamp = DateTimeUtc.Now;
+                    AudibleSound.Timestamp = UtcNow;
                 }
 
                 // Activating an audible alarm clears the silence state

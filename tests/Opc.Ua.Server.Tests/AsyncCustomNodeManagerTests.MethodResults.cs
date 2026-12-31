@@ -6,8 +6,8 @@ using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
-using Opc.Ua.Tests;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests
 {
@@ -16,6 +16,47 @@ namespace Opc.Ua.Server.Tests
     /// </summary>
     public partial class AsyncCustomNodeManagerTests
     {
+        /// <summary>
+        /// The failing call's argument status can tip an otherwise fitting batch over the limit.
+        /// </summary>
+        [Test]
+        public async Task CallResponseBudgetIncludesInvalidArgumentPayloadAsync()
+        {
+            (MasterNodeManager dispatcher, BaseObjectState owner, MethodState method, Counter calls) =
+                await CreateCallDispatcherAsync().ConfigureAwait(false);
+            await using (dispatcher.ConfigureAwait(false))
+            {
+                method.InputArguments =
+                    new PropertyState<ArrayOf<Argument>>.Implementation<StructureBuilder<Argument>>(method)
+                    {
+                        Value = [new Argument("Index", DataTypeIds.Int32, ValueRanks.Scalar, string.Empty)]
+                    };
+                CallMethodResult reduced = CallOutput([42u]);
+                method.OnResponseBudgetFallback = _ => reduced.OutputArguments;
+                int budget = CallResponseSize(
+                    [CallOutput(new uint[1024]), new CallMethodResult { StatusCode = StatusCodes.BadInvalidArgument }]);
+                using var context = new OperationContext(m_mockSession.Object, DiagnosticsMasks.None);
+                context.Execution.StartResponseBudget(budget);
+                (ArrayOf<CallMethodResult> results, _) = await dispatcher.CallAsync(context,
+                [
+                    new CallMethodRequest
+                    {
+                        ObjectId = owner.NodeId, MethodId = method.NodeId, InputArguments = [new Variant(1)]
+                    },
+                    new CallMethodRequest
+                    {
+                        ObjectId = owner.NodeId, MethodId = method.NodeId, InputArguments = [new Variant("wrong")]
+                    }
+                ]).ConfigureAwait(false);
+
+                Assert.That(calls.Value, Is.EqualTo(1));
+                Assert.That(results[0].OutputArguments, Is.EqualTo(reduced.OutputArguments));
+                Assert.That(results[1].StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                Assert.That(results[1].InputArgumentResults[0], Is.EqualTo(StatusCodes.BadTypeMismatch));
+                Assert.That(CallResponseSize(results), Is.LessThanOrEqualTo(budget));
+            }
+        }
+
         /// <summary>
         /// Verifies that ordinary callbacks retain their null-result success convention.
         /// </summary>

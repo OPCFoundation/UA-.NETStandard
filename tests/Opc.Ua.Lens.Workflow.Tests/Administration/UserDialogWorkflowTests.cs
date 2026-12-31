@@ -17,7 +17,6 @@ namespace UaLens.Tests.Administration;
 [NonParallelizable]
 public sealed partial class UserDialogWorkflowTests
 {
-
     [TestCase(UserConfigurationMask.None, false)]
     [TestCase(UserConfigurationMask.MustChangePassword | UserConfigurationMask.NoDelete, true)]
     [TestCase(UserConfigurationMask.Disabled | UserConfigurationMask.NoChangeByUser, true)]
@@ -96,8 +95,10 @@ public sealed partial class UserDialogWorkflowTests
     {
         return AvaloniaDesktopTestHost.RunAsync(async () =>
         {
-            const UserConfigurationMask original = UserConfigurationMask.Disabled | UserConfigurationMask.NoDelete |
-                UserConfigurationMask.MustChangePassword | UserConfigurationMask.NoChangeByUser;
+            const UserConfigurationMask original = UserConfigurationMask.Disabled |
+                UserConfigurationMask.NoDelete |
+                UserConfigurationMask.MustChangePassword |
+                UserConfigurationMask.NoChangeByUser;
             string password = NewPassword();
             var dialog = new ModifyUserDialog("current-operator", original);
             Task<ModifyUserDialogResult?> prompt =

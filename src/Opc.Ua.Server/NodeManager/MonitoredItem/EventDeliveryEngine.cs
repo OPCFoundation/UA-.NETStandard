@@ -302,7 +302,9 @@ namespace Opc.Ua.Server
                 }
                 (MonitoredNode2? current, bool denied, RootRestrictionSnapshot? roots) = await ResolveNotifierAsync(
                     monitoredItem, nodeManager, cancellationToken).ConfigureAwait(false);
-                if (current == null || denied || roots != null ||
+                if (current == null ||
+                    denied ||
+                    roots != null ||
                     (notifier != null && !ReferenceEquals(current, notifier)))
                 {
                     single = false;
@@ -502,7 +504,7 @@ namespace Opc.Ua.Server
                     {
                         return;
                     }
-                    NotificationAuthorization? authorization = NotificationAuthorization.Capture(session);
+                    var authorization = NotificationAuthorization.Capture(session);
                     ServiceResult result = await owner
                         .ValidateEventRolePermissionsAsync(monitoredItem, e, cancellationToken)
                         .ConfigureAwait(false);

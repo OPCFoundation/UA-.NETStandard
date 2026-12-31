@@ -4,17 +4,18 @@
 using Avalonia.Controls;
 using Avalonia.Markup.Xaml;
 
-namespace UaLens.Plugins.PubSub;
-
-internal sealed partial class PubSubView : UserControl
+namespace UaLens.Plugins.PubSub
 {
-    public PubSubView()
+    internal sealed partial class PubSubView : UserControl
     {
-        InitializeComponent();
-    }
+        public PubSubView()
+        {
+            InitializeComponent();
+        }
 
-    private void InitializeComponent()
-    {
-        AvaloniaXamlLoader.Load(this);
+        private void InitializeComponent()
+        {
+            AvaloniaXamlLoader.Load(this);
+        }
     }
 }

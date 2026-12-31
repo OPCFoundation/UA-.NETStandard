@@ -706,8 +706,10 @@ namespace Opc.Ua.Server.Tests.FileSystem
             public bool Disposed { get; private set; }
 
             /// <inheritdoc/>
-            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) =>
-                Release.Task;
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
+            {
+                return Release.Task;
+            }
 
             /// <inheritdoc/>
             protected override void Dispose(bool disposing)

@@ -436,7 +436,8 @@ namespace Opc.Ua.Bindings
             {
                 try
                 {
-                    if (Channel.TryCloseForCertificateRotation(oldThumbprint, out string? globalChannelId) &&
+                    if (Channel.TryCloseForCertificateRotation(
+                            oldThumbprint, out string? globalChannelId) &&
                         !string.IsNullOrEmpty(globalChannelId))
                     {
                         closed.Add(globalChannelId!);
@@ -649,7 +650,8 @@ namespace Opc.Ua.Bindings
                         return false;
                     }
                     // connections waiting for their delayed close still hold a socket.
-                    channelCount = m_channels.Count + m_pendingAccepts +
+                    channelCount = m_channels.Count +
+                        m_pendingAccepts +
                         (m_quotas?.TransportErrorDelay?.PendingCloses ?? 0);
                     if (m_maxChannelCount <= 0 || channelCount < m_maxChannelCount)
                     {
@@ -717,7 +719,8 @@ namespace Opc.Ua.Bindings
                 .OrderBy(channel => channel.HoldsPartialMessage)
                 .ThenByDescending(channel => channel.ElapsedSinceLastActiveTime))
             {
-                if (attempted.Contains(candidate) || candidate.UsedBySession ||
+                if (attempted.Contains(candidate) ||
+                    candidate.UsedBySession ||
                     (sharedCapacityOnly && !UaScConnectionAdmission.Lease.CanRelieveSharedCapacity(candidate.Transport)))
                 {
                     continue;
@@ -824,7 +827,7 @@ namespace Opc.Ua.Bindings
                 this,
                 m_bufferManager!,
                 m_quotas!,
-                m_serverCertificates!,
+                CurrentCertificateRegistry.Create(() => m_serverCertificates!),
                 m_descriptions!,
                 Telemetry);
         }
@@ -983,16 +986,8 @@ namespace Opc.Ua.Bindings
             using TcpListenerChannel.PendingRequestScope usage = channel.TrackPendingRequest();
             try
             {
-                var context = new SecureChannelContext(
-                    channel.GlobalChannelId,
-                    channel.EndpointDescription,
-                    RequestEncoding.Binary,
-                    channel.ClientCertificateRawData,
-                    channel.ServerCertificateRawData,
-                    channel.ChannelThumbprint,
-                    (channel.Transport?.RemoteEndpoint as IPEndPoint)?.Address);
                 IServiceResponse response = await m_callback
-                    .ProcessRequestAsync(context, request, channel.RequestCancellationToken)
+                    .ProcessRequestAsync(channel.GetRequestContext(), request, channel.RequestCancellationToken)
                     .ConfigureAwait(false);
                 if (!await ((TcpServerChannel)channel).SendResponseAsync(requestId, response).ConfigureAwait(false))
                 {
@@ -1121,7 +1116,7 @@ namespace Opc.Ua.Bindings
         private ChannelQuotas? m_quotas;
         private BufferManager? m_bufferManager;
         private readonly IBufferManagerFactory m_bufferManagerFactory;
-        private ICertificateRegistry? m_serverCertificates;
+        private volatile ICertificateRegistry? m_serverCertificates;
         private ITransportListenerCallback? m_callback;
         private ConcurrentDictionary<uint, (TcpListenerChannel Channel, TaskCompletionSource<bool> Done)>? m_channels;
         private int m_nextChannelId;

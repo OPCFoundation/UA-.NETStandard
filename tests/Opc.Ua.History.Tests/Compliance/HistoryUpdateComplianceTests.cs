@@ -467,7 +467,7 @@ namespace Opc.Ua.History.Tests.Compliance
 
         private async Task ReplaceWithServerTimestampAsync(NodeId[] nodes, int[] indexes)
         {
-            DateTime serverTimestamp = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+            var serverTimestamp = new DateTime(2026, 6, 1, 0, 0, 0, DateTimeKind.Utc);
             ArrayOf<HistoryUpdateResult> results = await UpdateAsync(nodes.Select(n => UpdateData(
                 n,
                 PerformUpdateType.Replace,

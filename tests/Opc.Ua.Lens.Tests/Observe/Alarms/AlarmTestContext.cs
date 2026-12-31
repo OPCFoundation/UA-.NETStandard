@@ -150,6 +150,7 @@ internal sealed class FakeAlarmObservation : IAlarmObservation
             FullMode = BoundedChannelFullMode.Wait,
             AllowSynchronousContinuations = false
         });
+
     private int m_refreshCount;
     private int m_executeCount;
     private int m_disposeCount;

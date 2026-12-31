@@ -142,14 +142,17 @@ namespace Opc.Ua.OpenUsd.Client
             return false;
         }
 
-        // Streams a served layer's bytes through the Part 5 FileType (Open read → Read
-        // loop → Close). The File's method NodeIds are its Open/Read/Close children.
+        /// <summary>
+        /// Streams a served layer's bytes through the Part 5 FileType (Open read → Read
+        /// loop → Close). The File's method NodeIds are its Open/Read/Close children.
+        /// </summary>
         private async Task<byte[]> ReadServedFileAsync(NodeId fileNodeId, CancellationToken ct)
         {
             Dictionary<string, NodeId> methods = await ChildrenByNameAsync(fileNodeId, ct).ConfigureAwait(false);
-            if (!methods.TryGetValue("Open", out NodeId openId)
-                || !methods.TryGetValue("Read", out NodeId readId)
-                || !methods.TryGetValue("Close", out NodeId closeId))
+
+            if (!methods.TryGetValue("Open", out NodeId openId) ||
+                !methods.TryGetValue("Read", out NodeId readId) ||
+                !methods.TryGetValue("Close", out NodeId closeId))
             {
                 throw new InvalidOperationException("Served asset File is missing Part 5 Open/Read/Close methods.");
             }
@@ -157,45 +160,45 @@ namespace Opc.Ua.OpenUsd.Client
             // Open mode 1 = Read (OPC 10000-5 §11.3.3).
             ArrayOf<Variant> openOut = await m_session.CallAsync(
                 fileNodeId, openId, ct, new Variant((byte)1)).ConfigureAwait(false);
-                if (openOut.Count == 0)
-                {
-                    throw new InvalidOperationException("Served asset Open returned no file handle.");
-                }
-                if (!VariantConversions.TryGetInt64(openOut[0], out long fileHandle))
-                {
-                    throw new InvalidOperationException("Served asset Open returned no file handle.");
-                }
-                var handle = unchecked((uint)fileHandle);
+            if (openOut.Count == 0)
+            {
+                throw new InvalidOperationException("Served asset Open returned no file handle.");
+            }
+            if (!VariantConversions.TryGetInt64(openOut[0], out long fileHandle))
+            {
+                throw new InvalidOperationException("Served asset Open returned no file handle.");
+            }
+            var handle = unchecked((uint)fileHandle);
 
-                var buffer = new List<byte>();
-                try
+            var buffer = new List<byte>();
+            try
+            {
+                const int chunkSize = 8192;
+                while (true)
                 {
-                    const int chunkSize = 8192;
-                    while (true)
+                    ArrayOf<Variant> readOut = await m_session.CallAsync(
+                        fileNodeId, readId, ct, new Variant(handle), new Variant(chunkSize)).ConfigureAwait(false);
+                    byte[] chunk = readOut.Count > 0 &&
+                        VariantConversions.TryGetBytes(readOut[0], out ByteString bytes)
+                        ? bytes.ToArray()
+                        : Array.Empty<byte>();
+                    if (chunk.Length > 0)
                     {
-                        ArrayOf<Variant> readOut = await m_session.CallAsync(
-                            fileNodeId, readId, ct, new Variant(handle), new Variant(chunkSize)).ConfigureAwait(false);
-                        byte[] chunk = readOut.Count > 0 &&
-                            VariantConversions.TryGetBytes(readOut[0], out ByteString bytes)
-                            ? bytes.ToArray()
-                            : Array.Empty<byte>();
-                        if (chunk.Length > 0)
-                    {
-                            if (buffer.Count + (long)chunk.Length > m_options.MaxAssetBytes)
-                            {
-                                // Fail-closed against a server that streams unbounded data
-                                // (never returning a short read) — bound memory and disk use.
-                                throw new InvalidOperationException(
-                                    $"Served asset exceeds the maximum size of {m_options.MaxAssetBytes} bytes.");
-                            }
-                            buffer.AddRange(chunk);
-                        }
-                        if (chunk.Length < chunkSize)
+                        if (buffer.Count + (long)chunk.Length > m_options.MaxAssetBytes)
                         {
-                            break;
+                            // Fail-closed against a server that streams unbounded data
+                            // (never returning a short read) — bound memory and disk use.
+                            throw new InvalidOperationException(
+                                $"Served asset exceeds the maximum size of {m_options.MaxAssetBytes} bytes.");
                         }
+                        buffer.AddRange(chunk);
+                    }
+                    if (chunk.Length < chunkSize)
+                    {
+                        break;
                     }
                 }
+            }
             finally
             {
                 await m_session.CallAsync(fileNodeId, closeId, ct, new Variant(handle)).ConfigureAwait(false);
@@ -283,15 +286,18 @@ namespace Opc.Ua.OpenUsd.Client
             return diff == 0;
         }
 
-        // Writes a fetched layer to the cache at its (sanitised) relative identifier so
-        // that @...@ references resolve locally. Rejects path traversal / absolute paths.
+        /// <summary>
+        /// Writes a fetched layer to the cache at its (sanitised) relative identifier so
+        /// that @...@ references resolve locally. Rejects path traversal / absolute paths.
+        /// </summary>
         private static string WriteAssetToCache(string cacheDir, string identifier, byte[] bytes)
         {
             string root = Path.GetFullPath(cacheDir);
             string rel = SanitizeRelativePath(identifier);
             string full = Path.GetFullPath(Path.Combine(root, rel));
-            if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal)
-                && !string.Equals(full, root, StringComparison.Ordinal))
+
+            if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
+                !string.Equals(full, root, StringComparison.Ordinal))
             {
                 // Traversal attempt — collapse to the file name inside the cache root.
                 full = Path.Combine(root, Path.GetFileName(rel));

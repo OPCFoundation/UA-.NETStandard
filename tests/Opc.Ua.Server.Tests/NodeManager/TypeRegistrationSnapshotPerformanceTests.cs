@@ -199,7 +199,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var namespaces = new NamespaceTable();
             var serverUris = new StringTable();
             ITelemetryContext telemetry = new Mock<ITelemetryContext>().Object;
-            EncodeableFactory factory = (EncodeableFactory)EncodeableFactory.Create();
+            var factory = (EncodeableFactory)EncodeableFactory.Create();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
             server.SetupGet(value => value.ServerUris).Returns(serverUris);
             server.SetupGet(value => value.TypeTree).Returns(types);

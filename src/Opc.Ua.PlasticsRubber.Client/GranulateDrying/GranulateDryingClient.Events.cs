@@ -16,6 +16,9 @@ namespace Opc.Ua.GranulateDrying.Client
         /// Observes generated maintenance records through an existing streaming subscription.
         /// Abstract maintenance types are decoded through their known base layout, retaining the concrete EventType.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="streaming"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public IAsyncEnumerable<MaintenanceAlarmTypeRecord> ObserveMaintenanceAsync(
             IStreamingSubscription streaming,
             NodeId notifier,
@@ -31,7 +34,7 @@ namespace Opc.Ua.GranulateDrying.Client
             }
             var registry = new EventRecordDecoderRegistry().RegisterGranulateDryingDecoders(Session.NamespaceUris);
             EventFilter filter = MaintenanceAlarmTypeRecord.EventFilters.Build(Session.NamespaceUris, registry);
-            NodeId type = ExpandedNodeId.ToNodeId(ObjectTypeIds.MaintenanceAlarmType, Session.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(ObjectTypeIds.MaintenanceAlarmType, Session.NamespaceUris);
             return PlasticsRubberEventStream.ObserveAsync<MaintenanceAlarmTypeRecord>(
                 Session, notifier, type, registry, filter, streaming, null, cancellationToken);
         }
@@ -40,6 +43,9 @@ namespace Opc.Ua.GranulateDrying.Client
         /// Observes the common alarm fields and HelpText of device and component errors.
         /// Physical reset remains a generated OperationType method; acknowledging a condition does not clear an error.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="streaming"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public IAsyncEnumerable<HelpOffNormalAlarmTypeRecord> ObserveAlarmsAsync(
             IStreamingSubscription streaming,
             NodeId notifier,
@@ -55,7 +61,7 @@ namespace Opc.Ua.GranulateDrying.Client
             }
             var registry = new EventRecordDecoderRegistry().RegisterPlasticsRubberDecoders(Session.NamespaceUris);
             EventFilter filter = HelpOffNormalAlarmTypeRecord.EventFilters.Build(Session.NamespaceUris, registry);
-            NodeId type = ExpandedNodeId.ToNodeId(PlasticsRubber.ObjectTypeIds.HelpOffNormalAlarmType,
+            var type = ExpandedNodeId.ToNodeId(PlasticsRubber.ObjectTypeIds.HelpOffNormalAlarmType,
                 Session.NamespaceUris);
             return PlasticsRubberEventStream.ObserveAsync<HelpOffNormalAlarmTypeRecord>(
                 Session, notifier, type, registry, filter, streaming, null, cancellationToken);

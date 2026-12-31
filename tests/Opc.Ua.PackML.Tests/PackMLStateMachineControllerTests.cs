@@ -1,25 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a
- * copy of this software and associated documentation files (the "Software"),
- * to deal in the Software without restriction, including without limitation
- * the rights to use, copy, modify, merge, publish, distribute, sublicense,
- * and/or sell copies of the Software, and to permit persons to whom the
- * Software is furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
- * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
- * IN THE SOFTWARE.
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections.Generic;
@@ -314,7 +294,7 @@ namespace Opc.Ua.PackML.Tests
             };
             controller.Initialize(PackMLInitialState.Aborted);
             Assert.That(ServiceResult.IsGood(await controller.ExecuteAsync(PackMLCommand.Clear)), Is.True);
-            var nested = machine.MachineState.Required();
+            PackMLMachineStateMachineState nested = machine.MachineState.Required();
             nested.SetAreEventsMonitored(context, true, includeChildren: true);
             var failure = new InvalidOperationException("The transition event failed.");
             nested.OnReportEventAsync = (_, _, _, _) => throw failure;
@@ -343,7 +323,7 @@ namespace Opc.Ua.PackML.Tests
                 AutoCompleteActingStates = false
             };
             controller.Initialize(PackMLInitialState.Idle);
-            var execute = machine.MachineState.Required().ExecuteState.Required();
+            PackMLExecuteStateMachineState execute = machine.MachineState.Required().ExecuteState.Required();
             execute.SetAreEventsMonitored(context, true, includeChildren: true);
             var failure = new InvalidOperationException("The transition event failed.");
             execute.OnReportEventAsync = (_, _, _, _) => throw failure;
@@ -489,7 +469,7 @@ namespace Opc.Ua.PackML.Tests
             var failure = new InvalidOperationException("Configuration notification failed.");
             TaskCompletionSource<bool> entered = PackMLTestSupport.Signal();
             TaskCompletionSource<bool> release = PackMLTestSupport.Signal();
-            var notificationNode = machine.MachineState.Required().CurrentState.Required();
+            FiniteStateVariableState notificationNode = machine.MachineState.Required().CurrentState.Required();
             notificationNode.OnStateChangedAsync = async (_, _, _, _) =>
             {
                 entered.TrySetResult(true);
@@ -500,7 +480,7 @@ namespace Opc.Ua.PackML.Tests
                 }
             };
             using var cancellation = new CancellationTokenSource();
-            Task configure = Task.Run(() => controller.ConfigureStatesAsync(
+            var configure = Task.Run(() => controller.ConfigureStatesAsync(
                 controller.SupportedStates, PackMLInitialState.Idle, cancellation.Token).AsTask());
             try
             {
@@ -553,7 +533,7 @@ namespace Opc.Ua.PackML.Tests
             };
             controller.Initialize(PackMLInitialState.Idle);
             Assert.That(ServiceResult.IsGood(await controller.ExecuteAsync(PackMLCommand.Start)), Is.True);
-            var execute = machine.MachineState.Required().ExecuteState.Required();
+            PackMLExecuteStateMachineState execute = machine.MachineState.Required().ExecuteState.Required();
             execute.SetAreEventsMonitored(context, true, includeChildren: true);
             TaskCompletionSource<bool> entered = PackMLTestSupport.Signal();
             TaskCompletionSource<bool> release = PackMLTestSupport.Signal();
@@ -594,7 +574,7 @@ namespace Opc.Ua.PackML.Tests
                 AutoCompleteActingStates = false
             };
             controller.Initialize(PackMLInitialState.Idle);
-            var execute = machine.MachineState.Required().ExecuteState.Required();
+            PackMLExecuteStateMachineState execute = machine.MachineState.Required().ExecuteState.Required();
             ServiceResultException? rejection = null;
             execute.CurrentState.Required().OnStateChangedAsync = async (_, _, _, _) =>
             {

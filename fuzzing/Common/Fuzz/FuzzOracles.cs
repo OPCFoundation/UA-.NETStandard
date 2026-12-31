@@ -230,6 +230,9 @@ namespace Opc.Ua.Fuzzing
         /// explicit time budget in milliseconds; 0 disables the time oracle.
         /// </summary>
         /// <exception cref="ResourceBudgetException"></exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="run"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void RunTarget(string target, long inputLength, Action run, long budget)
         {
             if (run == null)
@@ -272,7 +275,11 @@ namespace Opc.Ua.Fuzzing
         /// that throws over budget reports the finding with the decode exception as the inner
         /// exception.
         /// </summary>
+        /// <typeparam name="T">The decoded value type.</typeparam>
         /// <exception cref="ResourceBudgetException"></exception>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="decode"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static T MeasureAllocation<T>(string operation, long inputLength, Func<T> decode)
         {
             if (decode == null)
@@ -298,6 +305,9 @@ namespace Opc.Ua.Fuzzing
         /// <summary>
         /// Runs a decode under <see cref="MeasureAllocation{T}"/>.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="decode"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void MeasureAllocation(string operation, long inputLength, Action decode)
         {
             if (decode == null)
@@ -416,9 +426,11 @@ namespace Opc.Ua.Fuzzing
                 thread.Start();
             }
 
-            // A strict ping-pong: the caller releases m_workReady and blocks on m_workDone,
-            // the worker does the reverse, so only one side touches the shared fields at a
-            // time and each release/acquire publishes them. No monitor sync root is needed.
+            /// <summary>
+            /// A strict ping-pong: the caller releases m_workReady and blocks on m_workDone,
+            /// the worker does the reverse, so only one side touches the shared fields at a
+            /// time and each release/acquire publishes them. No monitor sync root is needed.
+            /// </summary>
             public long Run(Action run)
             {
                 m_work = run;

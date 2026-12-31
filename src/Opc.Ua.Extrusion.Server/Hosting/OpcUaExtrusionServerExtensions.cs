@@ -20,6 +20,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Registers a standalone extrusion endpoint using the stock Machinery owner.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddExtrusion(
             this IOpcUaServerBuilder builder,
             Action<MachineryServerOptions>? configure = null)
@@ -38,6 +41,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// <summary>
         /// Composes all twelve standard extrusion models into the already registered Machinery owner.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder AddExtrusionToMachinery(this IOpcUaServerBuilder builder)
         {
             if (builder == null)
@@ -65,6 +71,11 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Configures an exact custom DI/Machinery owner that loaded the extrusion model provider.
         /// </summary>
         /// <typeparam name="TNodeManager">The existing address-space owner.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>;
+        /// <paramref name="configure"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IOpcUaServerBuilder ConfigureExtrusionFor<TNodeManager>(
             this IOpcUaServerBuilder builder,
             Func<IExtrusionBuildContext, CancellationToken, ValueTask> configure)

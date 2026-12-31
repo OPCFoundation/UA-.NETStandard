@@ -439,14 +439,14 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             /// The include-state-property flag used to initialize <c>RefreshHarness</c>.
             /// </param>
             /// <param name="configurationProperty">The configuration property used to initialize the instance.</param>
-            /// <param name="capacity">The capacity used to initialize the instance.</param>
             /// <param name="mode">The mode used to initialize <c>RefreshHarness</c>.</param>
+            /// <param name="capacity">The capacity used to initialize the instance.</param>
             /// <param name="sourceCondition">The source Condition the binding routes actions for, if any.</param>
             public RefreshHarness(
                 string mode, bool limitType = true, bool qualifiedProperty = false, bool includeStateProperty = false,
                 string? configurationProperty = null, int capacity = 1, ExpandedNodeId sourceCondition = default)
             {
-                ServiceMessageContext messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
+                var messageContext = ServiceMessageContext.Create(NUnitTelemetryContext.Create());
                 messageContext.NamespaceUris = new NamespaceTable(
                     [Ua.Namespaces.OpcUa, SourceNamespace, LocalNamespace]);
                 var types = new TypeTable(messageContext.NamespaceUris);
@@ -578,7 +578,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     return Alarm.GetAttributeValue(filter, NodeId.Null, path,
                         clause.IsConditionIdSelection ? Attributes.NodeId : Attributes.Value, default);
                 }
-                WotCapturedEvent captured = WotCapturedEvent.Capture(m_source,
+                var captured = WotCapturedEvent.Capture(m_source,
                     WotCapturedEvent.RequiredSelectClauses,
                     WotCapturedEvent.RequiredSelectClauses.ConvertAll(clause =>
                         clause.BrowsePath == missingCapturedField ? Variant.Null :
@@ -647,11 +647,14 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         private const string LocalNamespace = "urn:wot:retained-refresh:local";
         private static readonly NodeId s_sourceType = new("LimitEventType", 1);
         private static readonly NodeId s_localType = new("LimitEventType", 2);
+
         private static readonly string s_sourceTypeText =
             new ExpandedNodeId("LimitEventType", SourceNamespace).ToString();
+
         private static readonly ByteString s_eventId = ByteString.From(new byte[] { 0xD3, 0xC4, 0x11 });
         private static readonly DateTimeUtc s_time = new(2026, 9, 18, 15, 0, 0);
         private static readonly string[] s_identityModes = ["local-re-emission", "transparent-forwarding"];
+
         private static readonly string[] s_nonStateCoreProperties =
         [
             "MaxTimeShelved", "OnDelay", "OffDelay", "ReAlarmTime",

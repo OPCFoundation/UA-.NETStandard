@@ -332,6 +332,9 @@ namespace Opc.Ua.PubSub.MetaData
         /// Registers received metadata with its authentication provenance.
         /// Unauthenticated metadata may replace only other unauthenticated metadata.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="metaData"/> is <see langword="null"/>.
+        /// </exception>
         internal bool RegisterReceived(
             in DataSetMetaDataKey key,
             DataSetMetaDataType metaData,
@@ -815,5 +818,4 @@ namespace Opc.Ua.PubSub.MetaData
             int count,
             TimeSpan idleTimeout);
     }
-
 }

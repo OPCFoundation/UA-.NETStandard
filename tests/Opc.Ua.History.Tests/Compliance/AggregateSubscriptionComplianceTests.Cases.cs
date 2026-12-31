@@ -7,7 +7,9 @@ using NUnit.Framework;
 
 namespace Opc.Ua.History.Tests.Compliance
 {
-    // One test per aggregate, so that every test case carries its own literal Compliance tag.
+    /// <summary>
+    /// One test per aggregate, so that every test case carries its own literal Compliance tag.
+    /// </summary>
     public partial class AggregateSubscriptionComplianceTests
     {
         /// <summary>

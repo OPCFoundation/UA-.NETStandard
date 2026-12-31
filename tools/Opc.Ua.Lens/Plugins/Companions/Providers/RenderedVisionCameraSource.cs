@@ -33,6 +33,7 @@ namespace UaLens.Plugins.Companions.Providers
         /// </summary>
         Task<ArrayOf<RenderedVisionCamera>> DiscoverAsync(
             CompanionContext context, CancellationToken cancellationToken);
+
         /// <summary>
         /// Rejects stale or reclassified sensor identities before accepting local frame evidence.
         /// </summary>
@@ -96,7 +97,7 @@ namespace UaLens.Plugins.Companions.Providers
             CompanionContext context, VisionSensorIdentity sensor, CancellationToken cancellationToken)
         {
             NodeId simulated = NodeId.Null;
-            NodeId expected = ExpandedNodeId.ToNodeId(
+            var expected = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Vision.Perception.ObjectTypeIds.IVisionSimulatedType, context.Session.NamespaceUris);
             await foreach (ReferenceDescription reference in IndustrialCompanionAccess.BrowseAsync(
                 context, sensor.NodeId, BrowseDirection.Forward, Opc.Ua.ReferenceTypeIds.HasInterface,

@@ -91,7 +91,7 @@ namespace Opc.Ua.OneFuzz.Validator.Tests
             AssertSuccessfulReplayPrefix(drop, expectControlReceipt: true);
             Assert.That(File.ReadAllText(Path.Combine(drop.Results, ContractDrop.ControlId + ".stderr.log")),
                 Is.Empty);
-            using JsonDocument document = JsonDocument.Parse(
+            using var document = JsonDocument.Parse(
                 File.ReadAllBytes(Path.Combine(drop.Results, ContractDrop.ControlId + ".json")));
             JsonElement receipt = document.RootElement;
             switch (field)

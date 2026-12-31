@@ -40,7 +40,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     sequences,
                     McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument document = JsonDocument.Parse(json);
+                using var document = JsonDocument.Parse(json);
                 AssertErrorPayload(document.RootElement, "BadInvalidArgument");
             }
             finally
@@ -67,7 +67,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     sequenceCount < 0 ? null : [],
                     McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument document = JsonDocument.Parse(json);
+                using var document = JsonDocument.Parse(json);
                 AssertSuccessPayload(document.RootElement);
                 Assert.That(GetRequiredProperty(document.RootElement, "subscriptionId").GetUInt32(),
                     Is.EqualTo(subscriptionId));
@@ -93,7 +93,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     [1, uint.MaxValue],
                     McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument document = JsonDocument.Parse(json);
+                using var document = JsonDocument.Parse(json);
                 AssertSuccessPayload(document.RootElement);
                 JsonElement results = GetRequiredProperty(document.RootElement, "results");
                 Assert.That(results.GetArrayLength(), Is.EqualTo(2));
@@ -123,7 +123,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     samplingInterval: 50,
                     sessionName: McpTestEnvironment.SessionName,
                     ct: timeout.Token).ConfigureAwait(false);
-                using JsonDocument monitoredDocument = JsonDocument.Parse(monitored);
+                using var monitoredDocument = JsonDocument.Parse(monitored);
                 AssertSuccessPayload(monitoredDocument.RootElement);
                 Assert.That(GetRequiredProperty(monitoredDocument.RootElement, "results")[0]
                     .GetProperty("statusCode").GetString(), Is.EqualTo("Good"));
@@ -135,7 +135,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                         McpTestEnvironment.SessionManager,
                         sessionName: McpTestEnvironment.SessionName,
                         ct: timeout.Token).ConfigureAwait(false);
-                    using JsonDocument publishedDocument = JsonDocument.Parse(published);
+                    using var publishedDocument = JsonDocument.Parse(published);
                     AssertSuccessPayload(publishedDocument.RootElement);
                     JsonElement notification = GetRequiredProperty(
                         publishedDocument.RootElement, "notificationMessage");
@@ -152,7 +152,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     [sequenceNumber],
                     McpTestEnvironment.SessionName,
                     timeout.Token).ConfigureAwait(false);
-                using JsonDocument acknowledgedDocument = JsonDocument.Parse(acknowledged);
+                using var acknowledgedDocument = JsonDocument.Parse(acknowledged);
                 AssertSuccessPayload(acknowledgedDocument.RootElement);
                 JsonElement results = GetRequiredProperty(acknowledgedDocument.RootElement, "results");
                 Assert.That(results.GetArrayLength(), Is.EqualTo(1));
@@ -164,7 +164,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     sequenceNumber,
                     McpTestEnvironment.SessionName,
                     timeout.Token).ConfigureAwait(false);
-                using JsonDocument republishedDocument = JsonDocument.Parse(republished);
+                using var republishedDocument = JsonDocument.Parse(republished);
                 AssertErrorPayload(republishedDocument.RootElement, "BadMessageNotAvailable");
             }
             finally
@@ -191,7 +191,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     priority: 1,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument createDocument = JsonDocument.Parse(createJson);
+                using var createDocument = JsonDocument.Parse(createJson);
                 JsonElement createRoot = createDocument.RootElement;
 
                 AssertSuccessPayload(createRoot);
@@ -215,7 +215,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     priority: 2,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument modifyDocument = JsonDocument.Parse(modifyJson);
+                using var modifyDocument = JsonDocument.Parse(modifyJson);
                 JsonElement modifyRoot = modifyDocument.RootElement;
 
                 AssertSuccessPayload(modifyRoot);
@@ -234,7 +234,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     publishingEnabled: true,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument setPublishingDocument = JsonDocument.Parse(setPublishingJson);
+                using var setPublishingDocument = JsonDocument.Parse(setPublishingJson);
                 JsonElement setPublishingRoot = setPublishingDocument.RootElement;
                 JsonElement setPublishingResults = GetRequiredProperty(setPublishingRoot, "results");
 
@@ -247,7 +247,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     McpTestEnvironment.SessionManager,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument publishDocument = JsonDocument.Parse(publishJson);
+                using var publishDocument = JsonDocument.Parse(publishJson);
                 JsonElement publishRoot = publishDocument.RootElement;
                 JsonElement notificationMessage = GetRequiredProperty(publishRoot, "notificationMessage");
                 string publishTime = GetRequiredProperty(notificationMessage, "publishTime").GetString()!;
@@ -264,7 +264,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     subscriptionIds,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument deleteDocument = JsonDocument.Parse(deleteJson);
+                using var deleteDocument = JsonDocument.Parse(deleteJson);
                 JsonElement deleteRoot = deleteDocument.RootElement;
                 JsonElement deleteResults = GetRequiredProperty(deleteRoot, "results");
 
@@ -298,7 +298,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     retransmitSequenceNumber: 1,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument republishDocument = JsonDocument.Parse(republishJson);
+                using var republishDocument = JsonDocument.Parse(republishJson);
                 JsonElement republishRoot = republishDocument.RootElement;
 
                 AssertErrorPayload(republishRoot, "BadMessageNotAvailable");
@@ -328,7 +328,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                     sendInitialValues: true,
                     sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-                using JsonDocument transferDocument = JsonDocument.Parse(transferJson);
+                using var transferDocument = JsonDocument.Parse(transferJson);
                 JsonElement transferRoot = transferDocument.RootElement;
 
                 AssertSuccessPayload(transferRoot);
@@ -366,7 +366,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 priority: 1,
                 sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             AssertSuccessPayload(root);

@@ -945,16 +945,46 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The response byte budget of Browse, BrowseNext, Call, Read and HistoryRead: the
-        /// message size limit
-        /// for a binary encoded request, whose results it bounds from below. Other encodings
-        /// can be smaller than that bound (JSON numbers), so they have no budget.
+        /// The response byte budget of Browse, BrowseNext, Call, Read, HistoryRead and binary
+        /// Publish: the smaller of the server and negotiated channel message size limits, which
+        /// applies to every encoding. The results are charged with a lower bound of their size
+        /// in the encoding of the request (<see cref="OperationContext.ResponseEncoding"/>). An
+        /// in-process call without a channel sends no response, so it has no budget.
         /// </summary>
         private int GetResponseByteBudget(SecureChannelContext secureChannelContext)
         {
-            return secureChannelContext?.MessageEncoding == RequestEncoding.Binary
-                ? MessageContext.MaxMessageSize
-                : 0;
+            if (secureChannelContext == null)
+            {
+                return 0;
+            }
+            int serverLimit = MessageContext.MaxMessageSize;
+            int channelLimit = secureChannelContext.MaxResponseMessageSize;
+            if (channelLimit <= 0)
+            {
+                return serverLimit;
+            }
+            return serverLimit > 0 ? Math.Min(serverLimit, channelLimit) : channelLimit;
+        }
+
+        /// <summary>
+        /// Enables final header measurement only for servers that override the response hook.
+        /// </summary>
+        internal void StartResponseBudget(OperationContext context, RequestHeader header, int limit)
+        {
+            context.Execution.StartResponseBudget(limit);
+            if (limit <= 0)
+            {
+                return;
+            }
+            if (m_responseHeaderHook == 0)
+            {
+                Func<RequestHeader, StringTable, ResponseHeader> create = CreateResponse;
+                m_responseHeaderHook = create.Method.DeclaringType == typeof(ServerBase) ? 1 : 2;
+            }
+            if (m_responseHeaderHook == 2)
+            {
+                context.Execution.SetResponseHeaderFactory(this, header);
+            }
         }
 
         /// <inheritdoc/>
@@ -1375,8 +1405,8 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.nodesToRead,
                         server.OperationLimits.MaxNodesPerRead);
-                    context.Execution.StartResponseBudget(
-                        server.GetResponseByteBudget(request.secureChannelContext));
+                    server.StartResponseBudget(
+                        context, header, server.GetResponseByteBudget(request.secureChannelContext));
 
                     if (server.ServerInternal.TryGetPooledReadHost() is { } pooledRead &&
                         pooledRead.PoolsReadResults)
@@ -1384,7 +1414,7 @@ namespace Opc.Ua.Server
                         // the results are a pooled buffer that the response returns once the
                         // transport has encoded it (see PooledReadResponse).
                         // ValidateOperationLimits rejected an empty request.
-                        ReadResultBuffer buffer = ReadResultBuffer.Rent(request.nodesToRead.Count);
+                        var buffer = ReadResultBuffer.Rent(request.nodesToRead.Count);
                         (_, ArrayOf<DiagnosticInfo> pooledDiagnostics) = await pooledRead.ReadPooledAsync(
                             context,
                             request.maxAge,
@@ -1398,7 +1428,8 @@ namespace Opc.Ua.Server
                         {
                             // the response and its header are pooled with the buffer.
                             pooled = buffer.RentResponse(pooledDiagnostics);
-                            pooled.ResponseHeader = server.CreateResponse(header, context, pooled.ResponseHeader);
+                            pooled.ResponseHeader = context.Execution.GetResponseHeader(context) ??
+                                server.CreateResponse(header, context, pooled.ResponseHeader);
                         }
                         catch
                         {
@@ -1421,7 +1452,8 @@ namespace Opc.Ua.Server
                         Results = results,
                         DiagnosticInfos = diagnosticInfos
                     };
-                    response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
+                    response.ResponseHeader = context.Execution.GetResponseHeader(context) ??
+                        server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
                 },
                 readiness: readiness);
@@ -1458,7 +1490,8 @@ namespace Opc.Ua.Server
                             server.OperationLimits.MaxNodesPerHistoryReadData);
 
                         // every node is answered with one value per requested time, whatever is stored
-                        if (request.historyReadDetails.TryGetValue(out ReadAtTimeDetails? atTime) && atTime != null &&
+                        if (request.historyReadDetails.TryGetValue(out ReadAtTimeDetails? atTime) &&
+                            atTime != null &&
                             (long)atTime.ReqTimes.Count * request.nodesToRead.Count >
                                 HistorianDispatcher.kMaxAtTimeRequestedValues)
                         {
@@ -1475,7 +1508,8 @@ namespace Opc.Ua.Server
                         request.nodesToRead.Count,
                         (context.DiagnosticsMask & DiagnosticsMasks.OperationAll) != 0,
                         request.historyReadDetails.TryGetValue(out ReadRawModifiedDetails? rawModified) &&
-                            rawModified is { IsReadModified: true });
+                        rawModified is { IsReadModified: true },
+                        context.ResponseEncoding);
                     if (responseBudget < 0)
                     {
                         context.Execution.StartExhaustedResponseBudget();
@@ -1730,9 +1764,15 @@ namespace Opc.Ua.Server
                 requestHeader,
                 RequestType.Publish,
                 requestLifetime,
-                subscriptionAcknowledgements,
-                static async (server, context, header, lifetime, subscriptionAcknowledgements) =>
+                (secureChannelContext, subscriptionAcknowledgements),
+                static async (server, context, header, lifetime, request) =>
                 {
+                    // the notifications are fitted to the budget with their binary size.
+                    if (context.ResponseEncoding == RequestEncoding.Binary)
+                    {
+                        server.StartResponseBudget(
+                            context, header, server.GetResponseByteBudget(request.secureChannelContext));
+                    }
                     server.m_logger.PUBLISHRequestHandleRECEIVEDTIMETimestampHhMm(
                         context.SessionId,
                         header.RequestHandle,
@@ -1741,7 +1781,7 @@ namespace Opc.Ua.Server
 #pragma warning disable CA2025 // awaited below, before the context is disposed
                     Task<PublishResponse> publish = server.SubscriptionServices.PublishAsync(
                         context,
-                        subscriptionAcknowledgements,
+                        request.subscriptionAcknowledgements,
                         lifetime.ParkSink,
                         lifetime.CancellationToken);
 #pragma warning restore CA2025
@@ -1749,10 +1789,11 @@ namespace Opc.Ua.Server
                     // The acknowledgements are applied before the request waits: neither
                     // this state machine nor the envelope keeps them for the whole wait
                     // of a held Publish.
-                    subscriptionAcknowledgements = default;
+                    request.subscriptionAcknowledgements = default;
                     PublishResponse response = await publish.ConfigureAwait(false);
 
-                    response.ResponseHeader = server.CreateResponse(header, context);
+                    response.ResponseHeader = context.Execution.GetResponseHeader(context) ??
+                        server.CreateResponse(header, context);
                     return response;
                 });
         }
@@ -2089,8 +2130,8 @@ namespace Opc.Ua.Server
                     server.ValidateOperationLimits(
                         request.methodsToCall,
                         server.OperationLimits.MaxNodesPerMethodCall);
-                    context.Execution.StartResponseBudget(
-                        server.GetResponseByteBudget(request.secureChannelContext));
+                    server.StartResponseBudget(
+                        context, header, server.GetResponseByteBudget(request.secureChannelContext));
 
                     (ArrayOf<CallMethodResult> results, ArrayOf<DiagnosticInfo> diagnosticInfos) =
                         await server.ServerInternal.NodeManager.CallAsync(
@@ -2104,7 +2145,8 @@ namespace Opc.Ua.Server
                         Results = results,
                         DiagnosticInfos = diagnosticInfos
                     };
-                    response.ResponseHeader = server.CreateResponse(header, context, response.ResponseHeader);
+                    response.ResponseHeader = context.Execution.GetResponseHeader(context) ??
+                        server.CreateResponse(header, context, response.ResponseHeader);
                     return response;
                 });
         }
@@ -2509,7 +2551,8 @@ namespace Opc.Ua.Server
             if (requestType == RequestType.ActivateSession && context.Session == null)
             {
                 context.Execution.ActivationTargetSessionId = serverInternal.SessionManager
-                    .GetSession(requestHeader.AuthenticationToken)?.Id ?? default;
+                    .GetSession(requestHeader.AuthenticationToken)?.Id ??
+                    default;
             }
 
             // Hand the validated request over to its execution scope. The context owns the scope
@@ -3071,6 +3114,9 @@ namespace Opc.Ua.Server
         /// Registers a user-token authenticator immediately or retains it until server startup.
         /// </summary>
         /// <param name="authenticator">The provider that authenticates user tokens.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="authenticator"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void RegisterIdentityAuthenticator(IUserTokenAuthenticator authenticator)
         {
             if (authenticator == null)
@@ -3091,6 +3137,9 @@ namespace Opc.Ua.Server
         /// Registers an identity augmenter immediately or retains it until server startup.
         /// </summary>
         /// <param name="augmenter">The provider that augments authenticated identities.</param>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="augmenter"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void RegisterIdentityAugmenter(IIdentityAugmenter augmenter)
         {
             if (augmenter == null)
@@ -3415,6 +3464,7 @@ namespace Opc.Ua.Server
             "CA2213:Disposable fields should be disposed",
             Justification = "Disposed by OnServerStoppingAsync while the server is stopped.")]
         private ServerInternalData? m_serverInternal;
+        private int m_responseHeaderHook;
 
         /// <summary>
         /// The dynamic host bound with the master NodeManager of <see cref="m_serverInternal"/>,

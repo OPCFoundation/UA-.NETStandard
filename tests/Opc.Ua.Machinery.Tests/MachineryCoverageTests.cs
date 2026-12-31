@@ -902,7 +902,7 @@ namespace Opc.Ua.Machinery.Tests
             Assert.Throws<ServiceResultException>(
                 () => MachineryStateMachineTables.ToStateId((MachineryItemStateValue)999));
 
-            MachineryBuildCoordinator coordinator =
+            var coordinator =
                 MachineryBuildCoordinator.Get(m_fixture.Manager);
             Assert.That(coordinator.GetReservedNodeIdCount(9999), Is.Zero);
             Assert.Throws<ArgumentNullException>(
@@ -1124,11 +1124,20 @@ namespace Opc.Ua.Machinery.Tests
 
         private sealed class ManualTimeProvider : TimeProvider
         {
-            public ManualTimeProvider(DateTimeOffset now) => m_now = now;
+            public ManualTimeProvider(DateTimeOffset now)
+            {
+                m_now = now;
+            }
 
-            public void Advance(TimeSpan delta) => m_now += delta;
+            public void Advance(TimeSpan delta)
+            {
+                m_now += delta;
+            }
 
-            public override DateTimeOffset GetUtcNow() => m_now;
+            public override DateTimeOffset GetUtcNow()
+            {
+                return m_now;
+            }
 
             private DateTimeOffset m_now;
         }

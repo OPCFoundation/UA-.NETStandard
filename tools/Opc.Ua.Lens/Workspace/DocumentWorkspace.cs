@@ -20,6 +20,7 @@ namespace UaLens.Workspace;
 /// Every accepted operation is tracked; closing removes a document immediately,
 /// cancels its work, then awaits that work before disposing it exactly once.
 /// </summary>
+/// <typeparam name="TDocument">The document type owned by the workspace.</typeparam>
 internal sealed class DocumentWorkspace<TDocument> : ObservableObject, IAsyncDisposable
     where TDocument : class, IWorkspaceDocument
 {
@@ -153,8 +154,8 @@ internal sealed class DocumentWorkspace<TDocument> : ObservableObject, IAsyncDis
         lock (m_sync)
         {
             ObjectDisposedException.ThrowIf(m_isClosing, this);
-            if (document is not null
-                && (!m_entries.TryGetValue(document, out Entry? entry) || entry.IsClosing || !entry.IsVisible))
+            if (document is not null &&
+                (!m_entries.TryGetValue(document, out Entry? entry) || entry.IsClosing || !entry.IsVisible))
             {
                 throw new ArgumentException("The document is not open in this workspace.", nameof(document));
             }
@@ -214,7 +215,9 @@ internal sealed class DocumentWorkspace<TDocument> : ObservableObject, IAsyncDis
     /// Callers can await this to observe completed document delivery.
     /// </summary>
     public Task SynchronizeConnectionAsync(CancellationToken cancellationToken = default)
-        => QueueConnectionDeliveryAsync(m_synchronizeConnection, includeClosing: false, cancellationToken);
+    {
+        return QueueConnectionDeliveryAsync(m_synchronizeConnection, includeClosing: false, cancellationToken);
+    }
 
     /// <summary>
     /// Cancels pending binding work and releases session-dependent resources before
@@ -342,8 +345,10 @@ internal sealed class DocumentWorkspace<TDocument> : ObservableObject, IAsyncDis
                 token => ApplyConnectionAsync(entry, version, m_synchronizeConnection, token),
                 linked.Token).ConfigureAwait(true);
         }
-        catch (OperationCanceledException) when (stateToken.IsCancellationRequested
-            && !cancellationToken.IsCancellationRequested && !entry.IsClosing && !m_isClosing)
+        catch (OperationCanceledException) when (stateToken.IsCancellationRequested &&
+            !cancellationToken.IsCancellationRequested &&
+            !entry.IsClosing &&
+            !m_isClosing)
         {
             // A connection transition interrupts binding, not the user's saved
             // configuration. The newer delivery is queued behind the cancelled work.
@@ -529,8 +534,8 @@ internal sealed class DocumentWorkspace<TDocument> : ObservableObject, IAsyncDis
                             token).ConfigureAwait(true);
                     }
                 }
-                catch (OperationCanceledException) when (entry.Lifetime.IsCancellationRequested
-                    && !token.IsCancellationRequested)
+                catch (OperationCanceledException) when (entry.Lifetime.IsCancellationRequested &&
+                    !token.IsCancellationRequested)
                 {
                     // The close below owns cleanup after cancellation of this document's work.
                 }
@@ -763,6 +768,7 @@ internal sealed class DocumentWorkspace<TDocument> : ObservableObject, IAsyncDis
         public bool IsClosing { get; set; }
         public long ConnectionVersion { get; set; } = -1;
         public Task Pending { get; set; } = Task.CompletedTask;
+
         public Task? Closing
         {
             get => m_ownership.Closing;
@@ -776,8 +782,10 @@ internal sealed class DocumentWorkspace<TDocument> : ObservableObject, IAsyncDis
     private readonly IWorkspaceDispatcher m_dispatcher;
     private readonly Func<TDocument, CancellationToken, Task> m_synchronizeConnection;
     private readonly ObservableCollection<TDocument> m_documents = new();
+
     private readonly Dictionary<TDocument, Entry> m_entries =
         new(System.Collections.Generic.ReferenceEqualityComparer.Instance);
+
     private readonly ConditionalWeakTable<TDocument, Ownership> m_ownership = new();
     private readonly System.Threading.Lock m_sync = new();
     private readonly CancellationTokenSource m_lifetime = new();
@@ -795,6 +803,7 @@ internal sealed class DocumentWorkspace<TDocument> : ObservableObject, IAsyncDis
 /// Read-only live document collection with public change notifications for existing
 /// desktop bindings. Only the workspace can add or remove documents.
 /// </summary>
+/// <typeparam name="TDocument">The document type exposed by the live collection.</typeparam>
 internal sealed class DocumentCollection<TDocument> : ReadOnlyObservableCollection<TDocument>
 {
     public DocumentCollection(ObservableCollection<TDocument> documents)

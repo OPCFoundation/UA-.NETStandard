@@ -140,7 +140,7 @@ namespace Opc.Ua.PADIM.Client
         public ValueTask<ArrayOf<PadimEntry>> DiscoverDevicesAsync(
             CancellationToken cancellationToken = default)
         {
-            NodeId root = NodeId.Create(Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, Session.NamespaceUris);
+            var root = NodeId.Create(Di.Objects.DeviceSet, Di.Namespaces.OpcUaDi, Session.NamespaceUris);
             return DiscoverAsync(root, ObjectTypeIds.PADIMType, cancellationToken);
         }
 
@@ -232,7 +232,7 @@ namespace Opc.Ua.PADIM.Client
             CancellationToken cancellationToken)
         {
             RequireNode(root);
-            NodeId typeId = ExpandedNodeId.ToNodeId(requiredType, Session.NamespaceUris);
+            var typeId = ExpandedNodeId.ToNodeId(requiredType, Session.NamespaceUris);
             RequireNode(typeId);
             var pending = new Queue<NodeId>();
             var visited = new HashSet<NodeId> { root };
@@ -312,7 +312,7 @@ namespace Opc.Ua.PADIM.Client
                 throw new ServiceResultException(
                     StatusCodes.BadNotSupported, "Cross-server PA-DIM references require another session.");
             }
-            NodeId local = ExpandedNodeId.ToNodeId(nodeId, Session.NamespaceUris);
+            var local = ExpandedNodeId.ToNodeId(nodeId, Session.NamespaceUris);
             RequireNode(local);
             return local;
         }
@@ -365,7 +365,8 @@ namespace Opc.Ua.PADIM.Client
                     factory.TryGetEncodeableType(id, out IEncodeableType? actualStructure) &&
                     actualStructure.Type == structure.Type &&
                     factory.TryGetType(structure.XmlName, out IType? xmlStructure) &&
-                    xmlStructure is IEncodeableType && xmlStructure.Type == structure.Type)
+                    xmlStructure is IEncodeableType &&
+                    xmlStructure.Type == structure.Type)
                 {
                     continue;
                 }
@@ -373,7 +374,8 @@ namespace Opc.Ua.PADIM.Client
                     factory.TryGetEnumeratedType(id, out IEnumeratedType? actualEnumeration) &&
                     actualEnumeration.Type == enumeration.Type &&
                     factory.TryGetType(enumeration.XmlName, out IType? xmlEnumeration) &&
-                    xmlEnumeration is IEnumeratedType && xmlEnumeration.Type == enumeration.Type)
+                    xmlEnumeration is IEnumeratedType &&
+                    xmlEnumeration.Type == enumeration.Type)
                 {
                     continue;
                 }
@@ -392,12 +394,13 @@ namespace Opc.Ua.PADIM.Client
         /// </summary>
         private static bool IsCompatibleType(IType expected, IType actual)
         {
-            return actual.Type == expected.Type && (expected switch
-            {
-                IEncodeableType => actual is IEncodeableType,
-                IEnumeratedType => actual is IEnumeratedType,
-                _ => false
-            });
+            return actual.Type == expected.Type &&
+                (expected switch
+                {
+                    IEncodeableType => actual is IEncodeableType,
+                    IEnumeratedType => actual is IEnumeratedType,
+                    _ => false
+                });
         }
 
         /// <summary>The per-discovery and per-browse node bound.</summary>

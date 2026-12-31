@@ -21,7 +21,6 @@ namespace UaLens.Tests.NodeSets
     [TestFixture]
     public sealed partial class NodeSetAddressSpaceTests
     {
-
         [Test]
         public async Task ImportsNamespacesAndSynthesizesInverseCrossFileReferences()
         {

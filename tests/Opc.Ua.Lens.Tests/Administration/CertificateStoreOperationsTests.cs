@@ -180,7 +180,7 @@ public sealed class CertificateStoreOperationsTests
 
     private static X509Certificate2 CreateCertificate(string name, bool expired)
     {
-        using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256);
         return request.CreateSelfSigned(
             new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero),
@@ -188,5 +188,7 @@ public sealed class CertificateStoreOperationsTests
     }
 
     private static X509Certificate2 Copy(X509Certificate2 certificate)
-        => X509CertificateLoader.LoadCertificate(certificate.RawData);
+    {
+        return X509CertificateLoader.LoadCertificate(certificate.RawData);
+    }
 }

@@ -1422,6 +1422,7 @@ namespace Opc.Ua.Client.Tests.Stack.Client
         /// Awaits <paramref name="task"/> and returns the exception it faulted
         /// with, failing the test if it succeeded or threw something else.
         /// </summary>
+        /// <typeparam name="TException">The exception type expected from the task.</typeparam>
         /// <remarks>
         /// Deliberately not <c>Assert.ThrowsAsync</c>. That blocks the calling
         /// thread until the task completes - sync over async - so on a

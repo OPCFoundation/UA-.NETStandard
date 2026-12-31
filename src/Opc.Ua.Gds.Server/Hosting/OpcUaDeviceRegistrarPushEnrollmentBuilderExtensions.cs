@@ -18,6 +18,9 @@ namespace Microsoft.Extensions.DependencyInjection
         /// Secret storage, lifecycle and the shared issuance receipt store must be configured explicitly.
         /// No automatic software approval or new authority is registered.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="builder"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static IGdsServerBuilder AddDeviceRegistrarPushEnrollments(
             this IGdsServerBuilder builder,
             string scope,
@@ -32,7 +35,7 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 if (!descriptor.IsKeyedService &&
                     (descriptor.ServiceType == typeof(IDeviceRegistrarPushEnrollmentProvider) ||
-                    descriptor.ServiceType == typeof(SecretStoreDeviceRegistrarPushEnrollmentProvider)))
+                        descriptor.ServiceType == typeof(SecretStoreDeviceRegistrarPushEnrollmentProvider)))
                 {
                     throw new InvalidOperationException("Select only one registrar push enrollment provider.");
                 }

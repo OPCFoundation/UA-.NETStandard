@@ -202,7 +202,7 @@ namespace Opc.Ua.GMS.Client
             }
             ThrowIfBad(path.StatusCode);
             RequireCount(path.Targets.Count, 1);
-            NodeId node = ExpandedNodeId.ToNodeId(path.Targets[0].TargetId, Session.NamespaceUris);
+            var node = ExpandedNodeId.ToNodeId(path.Targets[0].TargetId, Session.NamespaceUris);
             if (node.IsNull || path.Targets[0].RemainingPathIndex != uint.MaxValue)
             {
                 throw ServiceResultException.Create(StatusCodes.BadNotSupported, "Remote GMS field targets are not followed.");
@@ -251,7 +251,7 @@ namespace Opc.Ua.GMS.Client
                     }
                     foreach (ReferenceDescription reference in page.References)
                     {
-                        NodeId node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
+                        var node = ExpandedNodeId.ToNodeId(reference.NodeId, Session.NamespaceUris);
                         if (node.IsNull)
                         {
                             throw ServiceResultException.Create(

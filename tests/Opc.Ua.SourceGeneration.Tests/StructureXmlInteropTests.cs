@@ -185,7 +185,7 @@ namespace Opc.Ua.SourceGeneration
 
         private ServiceMessageContext CreateContext()
         {
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(new TestTelemetry());
+            var context = ServiceMessageContext.CreateEmpty(new TestTelemetry());
             context.NamespaceUris = m_namespaceUris;
             return context;
         }

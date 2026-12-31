@@ -36,7 +36,7 @@ internal sealed class NodeInteractionController
 
     public void Attach()
     {
-        var tree = m_window.RequiredControl<AddressSpaceView>("LiveTree");
+        AddressSpaceView tree = m_window.RequiredControl<AddressSpaceView>("LiveTree");
         tree.NodeSelected += OnNodeSelected;
         tree.ContextMenuPolicy = new ContextMenuPolicy(m_vm);
         tree.AddItemRequested += async _ => await MonitorSelectedAsync().ConfigureAwait(true);
@@ -57,7 +57,7 @@ internal sealed class NodeInteractionController
         tree.ExportValueRequested += async n => await ExportValueAsync(n).ConfigureAwait(true);
         tree.FindByPathRequested += OnFindByPath;
         tree.ViewNodeStateRequested += OnViewNodeState;
-        var references = m_window.RequiredControl<ReferencesView>("NodeReferences");
+        ReferencesView references = m_window.RequiredControl<ReferencesView>("NodeReferences");
         references.NavigateTargetRequested += async row =>
             await NavigateReferenceAsync(
                 tree,
@@ -110,7 +110,7 @@ internal sealed class NodeInteractionController
         NodeViewModel? node = m_vm.SelectedNode;
         bool isVariable = node is { NodeClass: NodeClass.Variable };
 
-        var history = m_window.RequiredControl<Button>("NodeHistoryBtn");
+        Button history = m_window.RequiredControl<Button>("NodeHistoryBtn");
         history.IsEnabled = connected && isVariable;
 
         ToolTip.SetTip(m_window.RequiredControl<Button>("NodeMonitorBtn"), m_vm.CanAddSelectedItem
@@ -152,7 +152,7 @@ internal sealed class NodeInteractionController
             m_vm.ConnectionStatus = $"{description} is not available: {expandedNodeId}";
             return;
         }
-        NodeId nodeId = ExpandedNodeId.ToNodeId(expanded, namespaceUris);
+        var nodeId = ExpandedNodeId.ToNodeId(expanded, namespaceUris);
         if (nodeId.IsNull || !await tree.RevealNodeAsync(nodeId, nodeClass).ConfigureAwait(true))
         {
             m_vm.ConnectionStatus = $"{description} could not be revealed in the address space: {expandedNodeId}";
@@ -618,7 +618,7 @@ internal sealed class NodeInteractionController
                 {
                     break;
                 }
-                NodeId localId = ExpandedNodeId.ToNodeId(n.NodeId, session.NamespaceUris);
+                var localId = ExpandedNodeId.ToNodeId(n.NodeId, session.NamespaceUris);
                 string name = !n.DisplayName.IsNull && !string.IsNullOrEmpty(n.DisplayName.Text)
                     ? n.DisplayName.Text!
                     : (n.BrowseName.Name ?? localId.ToString() ?? string.Empty);

@@ -11,8 +11,8 @@ using Moq;
 using NUnit.Framework;
 using Opc.Ua.Identity;
 using Opc.Ua.Security.Certificates;
-using Opc.Ua.Tests;
 using Opc.Ua.Server.TestFramework;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -571,7 +571,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(originalChannel.ClientChannelCertificate.IsEmpty, Is.True);
                 harness.Node.DataType = DataTypeIds.ByteString;
                 harness.Node.AccessRestrictions = AccessRestrictionType.EncryptionRequired;
-                ByteString first = ByteString.From("protected-before-rebind"u8);
+                var first = ByteString.From("protected-before-rebind"u8);
                 harness.Node.Value = first;
                 using var originalOperation = new OperationContext(
                     new RequestHeader(), originalChannel, RequestType.CreateMonitoredItems,
@@ -603,7 +603,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                             new RequestHeader { AuthenticationToken = created.AuthenticationToken },
                             reboundChannel, RequestType.Publish, RequestLifetime.None).ConfigureAwait(false);
                         _ = Publish(item, denied);
-                    }) ?? throw new AssertionException("Expected a service failure.");
+
+                    }) ??
+                        throw new AssertionException("Expected a service failure.");
                     Assert.That(rejectedPublish.StatusCode, Is.EqualTo(StatusCodes.BadSecureChannelIdInvalid));
                     ServiceResultException rejectedAdmission = await Assert.ThrowsAsync<ServiceResultException>(
                         async () =>
@@ -611,7 +613,9 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         using OperationContext denied = await sessions.ValidateRequestAsync(
                             new RequestHeader { AuthenticationToken = created.AuthenticationToken },
                             reboundChannel, RequestType.CreateMonitoredItems, RequestLifetime.None).ConfigureAwait(false);
-                    }) ?? throw new AssertionException("Expected a service failure.");
+
+                    }) ??
+                        throw new AssertionException("Expected a service failure.");
                     Assert.That(rejectedAdmission.StatusCode, Is.EqualTo(StatusCodes.BadSecureChannelIdInvalid));
                 }
                 else
@@ -626,7 +630,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     plaintext ? originalChannel : reboundChannel, RequestType.Publish, RequestLifetime.None)
                     .ConfigureAwait(false);
                 AssertPayload(Publish(item, publication), first);
-                ByteString next = ByteString.From("protected-after-rebind"u8);
+                var next = ByteString.From("protected-after-rebind"u8);
                 harness.Node.Value = next;
                 await harness.Node.ClearChangeMasksAsync(harness.Owner.SystemContext, false).ConfigureAwait(false);
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));

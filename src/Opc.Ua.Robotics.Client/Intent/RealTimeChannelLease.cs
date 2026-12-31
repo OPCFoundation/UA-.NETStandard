@@ -180,7 +180,7 @@ namespace Opc.Ua.Robotics.Client.Intent
             TimeSpan remaining = expiry - DateTime.UtcNow;
             if (remaining <= TimeSpan.Zero)
             {
-                TimeSpan fallback = TimeSpan.FromTicks(m_requestedLease.Ticks / 2);
+                var fallback = TimeSpan.FromTicks(m_requestedLease.Ticks / 2);
                 return fallback < s_minimumRenewDelay ? s_minimumRenewDelay : fallback;
             }
             var half = TimeSpan.FromTicks(remaining.Ticks / 2);

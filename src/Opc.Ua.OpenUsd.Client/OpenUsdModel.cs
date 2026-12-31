@@ -14,8 +14,16 @@ namespace Opc.Ua.OpenUsd.Client
     {
         public const string NamespaceUri = "http://opcfoundation.org/UA/OpenUSD/";
         public const uint RepresentationTypeId = 1003;
-        public const uint LiveBindingTypeId = 1004;       // abstract base
-        public const uint ValueChangeBindingTypeId = 1007;  // : OpenUsdLiveBindingType
+
+        /// <summary>
+        /// abstract base
+        /// </summary>
+        public const uint LiveBindingTypeId = 1004;
+
+        /// <summary>
+        /// : OpenUsdLiveBindingType
+        /// </summary>
+        public const uint ValueChangeBindingTypeId = 1007;
         public const uint AlarmBindingTypeId = 1008;
         public const uint HistoryBindingTypeId = 1009;
         public const uint CommandBindingTypeId = 1011;

@@ -319,10 +319,12 @@ namespace Opc.Ua.Wot
                 engineeringRange.ValueKind == JsonValueKind.Object)
             {
                 double low = engineeringRange.TryGetProperty(MinimumMember, out JsonElement lowEndpoint) &&
-                    lowEndpoint.ValueKind == JsonValueKind.Number && lowEndpoint.TryGetDouble(out double lowValue)
+                    lowEndpoint.ValueKind == JsonValueKind.Number &&
+                    lowEndpoint.TryGetDouble(out double lowValue)
                     ? lowValue : double.NaN;
                 double high = engineeringRange.TryGetProperty(MaximumMember, out JsonElement highEndpoint) &&
-                    highEndpoint.ValueKind == JsonValueKind.Number && highEndpoint.TryGetDouble(out double highValue)
+                    highEndpoint.ValueKind == JsonValueKind.Number &&
+                    highEndpoint.TryGetDouble(out double highValue)
                     ? highValue : double.NaN;
                 if (low > high)
                 {

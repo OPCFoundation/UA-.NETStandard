@@ -296,13 +296,16 @@ namespace Opc.Ua.GranulateDrying.Server
                 type == ExpandedNodeId.ToNodeId(DataTypeIds.AirSourceEnumeration, Context.NamespaceUris) ||
                 type == ExpandedNodeId.ToNodeId(DataTypeIds.MainFailureBehaviourEnumeration, Context.NamespaceUris)
                     ? 1 : -1;
-            if (maximum >= 0 && (!TryEnumeration(value, out int enumeration) || enumeration < 0
-                || enumeration > maximum))
+            if (maximum >= 0 &&
+                (!TryEnumeration(value, out int enumeration) ||
+                enumeration < 0 ||
+                    enumeration > maximum))
             {
                 throw Error(StatusCodes.BadOutOfRange, "The enumeration value is not defined by the companion model.");
             }
             if (binding.Node.BrowseName.Name == "AirFlowMode" &&
-                TryEnumeration(value, out int selected) && selected == 1 &&
+                TryEnumeration(value, out int selected) &&
+                selected == 1 &&
                 (!m_values.ContainsKey((binding.Target, "IntervalTimeOn")) ||
                     !m_values.ContainsKey((binding.Target, "IntervalTimeOff"))))
             {
@@ -323,9 +326,10 @@ namespace Opc.Ua.GranulateDrying.Server
             ValidateParameterValues(values);
             for (int ii = 1; ii <= Options.Bins.Count; ii++)
             {
-                GranulateDryingTarget target = GranulateDryingTarget.Bin(ii);
+                var target = GranulateDryingTarget.Bin(ii);
                 if (TryValue(values, target, "AirFlowMode", out DataValue mode) &&
-                    TryEnumeration(mode.WrappedValue, out int selected) && selected == 1 &&
+                    TryEnumeration(mode.WrappedValue, out int selected) &&
+                    selected == 1 &&
                     (!m_values.ContainsKey((target, "IntervalTimeOn")) ||
                         !m_values.ContainsKey((target, "IntervalTimeOff"))))
                 {
@@ -342,9 +346,9 @@ namespace Opc.Ua.GranulateDrying.Server
             return binding.Target.Kind == GranulateDryingTargetKind.Device &&
                 (binding.Member is "Operation/RemoteControlOpcUa" or "Operation/ActiveErrors" or
                     "Operation/HighestActiveAlarmSeverity" ||
-                binding.Member.StartsWith("UserLogin/", StringComparison.Ordinal) ||
-                binding.Member.StartsWith("MachineryBuildingBlocks/MachineryItemState/", StringComparison.Ordinal) ||
-                binding.Member.StartsWith("MachineryBuildingBlocks/MachineryOperationMode/", StringComparison.Ordinal));
+                    binding.Member.StartsWith("UserLogin/", StringComparison.Ordinal) ||
+                    binding.Member.StartsWith("MachineryBuildingBlocks/MachineryItemState/", StringComparison.Ordinal) ||
+                    binding.Member.StartsWith("MachineryBuildingBlocks/MachineryOperationMode/", StringComparison.Ordinal));
         }
 
         /// <summary>
@@ -359,8 +363,12 @@ namespace Opc.Ua.GranulateDrying.Server
             var identifiers = new HashSet<string>(StringComparer.Ordinal);
             foreach (GranulateDryingError error in errors)
             {
-                if (error == null || string.IsNullOrWhiteSpace(error.Id) || !identifiers.Add(error.Id) ||
-                    error.Severity is < 1 or > 1000 || error.Sources.IsNull || error.Sources.Count == 0)
+                if (error == null ||
+                    string.IsNullOrWhiteSpace(error.Id) ||
+                    !identifiers.Add(error.Id) ||
+                    error.Severity is < 1 or > 1000 ||
+                    error.Sources.IsNull ||
+                    error.Sources.Count == 0)
                 {
                     throw Error(StatusCodes.BadInvalidArgument,
                         "Errors need unique IDs, severity 1–1000, and at least one configured source.");
@@ -547,7 +555,8 @@ namespace Opc.Ua.GranulateDrying.Server
         private static bool SameValues(CommitState left, CommitState right)
         {
             if (left.RemoteControlEnabled != right.RemoteControlEnabled ||
-                left.Errors.Count != right.Errors.Count || left.Values.Count != right.Values.Count)
+                left.Errors.Count != right.Errors.Count ||
+                left.Values.Count != right.Values.Count)
             {
                 return false;
             }
@@ -555,9 +564,12 @@ namespace Opc.Ua.GranulateDrying.Server
             {
                 GranulateDryingError first = left.Errors[index];
                 GranulateDryingError second = right.Errors[index];
-                if (first.Id != second.Id || first.Severity != second.Severity ||
-                    first.Classification != second.Classification || first.Message != second.Message ||
-                    first.HelpText != second.HelpText || first.Sources != second.Sources)
+                if (first.Id != second.Id ||
+                    first.Severity != second.Severity ||
+                    first.Classification != second.Classification ||
+                    first.Message != second.Message ||
+                    first.HelpText != second.HelpText ||
+                    first.Sources != second.Sources)
                 {
                     return false;
                 }

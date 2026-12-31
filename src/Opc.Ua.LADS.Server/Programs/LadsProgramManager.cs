@@ -255,10 +255,10 @@ namespace Opc.Ua.LADS.Server
                     }
                 }
                 LadsStoredFunctionalUnitData stored = CaptureStoredData();
-                List<LadsStoredTemplateData> templates = stored.Templates.ToList();
+                var templates = stored.Templates.ToList();
                 templates.Add(CaptureTemplate(template, node));
                 stored.Templates = templates.ToArray();
-                List<string> removed = stored.RemovedTemplateIds.ToList();
+                var removed = stored.RemovedTemplateIds.ToList();
                 removed.Remove(template.Id);
                 stored.RemovedTemplateIds = removed.ToArray();
                 await m_unit.Device.CommitProgramDataAsync(stored, false, TimeSpan.Zero, () =>
@@ -305,10 +305,10 @@ namespace Opc.Ua.LADS.Server
                     }
                 }
                 LadsStoredFunctionalUnitData stored = CaptureStoredData();
-                List<LadsStoredTemplateData> templates = stored.Templates.ToList();
+                var templates = stored.Templates.ToList();
                 templates.RemoveAll(template => template.Id == templateId);
                 stored.Templates = templates.ToArray();
-                List<string> removed = stored.RemovedTemplateIds.ToList();
+                var removed = stored.RemovedTemplateIds.ToList();
                 removed.Add(templateId);
                 stored.RemovedTemplateIds = removed.ToArray();
                 await m_unit.Device.CommitProgramDataAsync(stored, false, TimeSpan.Zero, () =>
@@ -545,7 +545,7 @@ namespace Opc.Ua.LADS.Server
                     }
                 }
                 LadsStoredFunctionalUnitData stored = CaptureStoredData();
-                List<LadsStoredResultData> results = stored.Results.ToList();
+                var results = stored.Results.ToList();
                 results.RemoveAll(candidate => candidate.RunId == runId);
                 stored.Results = results.ToArray();
                 await m_unit.Device.CommitProgramDataAsync(stored, false, TimeSpan.Zero, () =>
@@ -570,6 +570,9 @@ namespace Opc.Ua.LADS.Server
         /// <summary>
         /// Adds a template while the device is built.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="template"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void AddTemplateNode(LadsProgramTemplate template)
         {
             if (template == null)
@@ -764,7 +767,7 @@ namespace Opc.Ua.LADS.Server
         /// </summary>
         private static LadsProgramTemplate RestoreTemplate(LadsStoredTemplateData stored)
         {
-            LadsProgramTemplate template = LadsProgramTemplate.Parse(stored.Id, stored.Content);
+            var template = LadsProgramTemplate.Parse(stored.Id, stored.Content);
             template.Author = stored.Author;
             template.Version = stored.Version;
             template.Description = stored.Description;
@@ -1292,7 +1295,7 @@ namespace Opc.Ua.LADS.Server
                 {
                     continue;
                 }
-                BaseDataVariableState<string> state = BaseDataVariableState<string>.With<VariantBuilder>(variables);
+                var state = BaseDataVariableState<string>.With<VariantBuilder>(variables);
                 state.SymbolicName = variable.Key;
                 state.BrowseName = Runtime.InstanceName(variable.Key!);
                 state.DisplayName = new LocalizedText(variable.Key);
@@ -1924,8 +1927,10 @@ namespace Opc.Ua.LADS.Server
             }
 
             private readonly Lock m_lock = new();
+
             private readonly TaskCompletionSource<bool> m_completion =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
+
             private LadsProgramOutcome? m_requested;
             private bool m_finalizing;
             private bool m_executionFailed;
@@ -1935,8 +1940,10 @@ namespace Opc.Ua.LADS.Server
         private readonly LadsFunctionalUnit m_unit;
         private readonly Dictionary<string, TemplateEntry> m_templates = new(StringComparer.Ordinal);
         private readonly List<LadsResult> m_results = [];
+
         private readonly Dictionary<string, TaskCompletionSource<ILadsResult>> m_waiters =
             new(StringComparer.Ordinal);
+
         private ILadsProgramExecutor? m_executor;
         private ActiveRunEntry? m_active;
         private bool m_disposed;

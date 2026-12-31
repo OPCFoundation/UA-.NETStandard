@@ -585,5 +585,4 @@ namespace Opc.Ua
             int length,
             int blockSize);
     }
-
 }

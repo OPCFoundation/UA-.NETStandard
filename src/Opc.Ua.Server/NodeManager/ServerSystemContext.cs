@@ -138,7 +138,7 @@ namespace Opc.Ua.Server
         /// </returns>
         public ServerSystemContext Copy(OperationContext context)
         {
-            var copy = Clone();
+            ServerSystemContext copy = Clone();
 
             if (context != null)
             {
@@ -157,7 +157,7 @@ namespace Opc.Ua.Server
         /// </returns>
         public ServerSystemContext Copy(ISession session)
         {
-            var copy = Clone();
+            ServerSystemContext copy = Clone();
 
             copy.OperationContext = null!;
 
@@ -186,7 +186,7 @@ namespace Opc.Ua.Server
         /// </returns>
         public ServerSystemContext Copy(ServerSystemContext context)
         {
-            var copy = Clone();
+            ServerSystemContext copy = Clone();
 
             if (context != null)
             {

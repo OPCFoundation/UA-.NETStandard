@@ -124,7 +124,7 @@ namespace Opc.Ua.Server.Tests.Historian
             provider.Register(nodeId);
 
             using var stop = new CancellationTokenSource();
-            Task forgetter = Task.Run(() =>
+            var forgetter = Task.Run(() =>
             {
                 while (!stop.IsCancellationRequested)
                 {

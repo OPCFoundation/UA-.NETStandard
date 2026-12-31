@@ -48,6 +48,7 @@ namespace Opc.Ua.SourceGeneration
                     m_telemetry,
                     new GeneratorOptions
                     {
+                        NodeStateFormat = m_options.NodeStateFormat,
                         Cancellation = cancellationToken,
                         Exclusions = m_options.Exclude,
                         OptimizeForCompileSpeed =
@@ -124,8 +125,7 @@ namespace Opc.Ua.SourceGeneration
                 return false;
             }
 
-            if (!Enum.TryParse(m_options.Mode, ignoreCase: true, out type) ||
-                type == StackGenerationType.None)
+            if (!Enum.TryParse(m_options.Mode, ignoreCase: true, out type) || !Generators.IsStackGenerationMode(type))
             {
                 type = StackGenerationType.None;
                 m_context.ReportDiagnostic(
@@ -133,8 +133,9 @@ namespace Opc.Ua.SourceGeneration
                         SourceGenerator.GenericError,
                         Location.None,
                         $"'{m_options.Mode}' is not a valid {SourceGenerator.Name}Mode. " +
-                            $"Use one of {StackGenerationType.Stack}, " +
-                            $"{StackGenerationType.Models} or {StackGenerationType.All}."));
+                        $"Use one of {StackGenerationType.Stack}, " +
+                        $"{StackGenerationType.Models}, {StackGenerationType.All} or " +
+                        $"{StackGenerationType.Client}."));
                 return false;
             }
             return true;

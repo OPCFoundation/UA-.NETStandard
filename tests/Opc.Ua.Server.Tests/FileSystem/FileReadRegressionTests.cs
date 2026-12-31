@@ -266,7 +266,7 @@ namespace Opc.Ua.Server.Tests.FileSystem
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             Mock<IServerInternal> server = DeterministicServerMock.Create(out _);
             server.SetupGet(s => s.Telemetry).Returns(telemetry);
-            ServiceMessageContext messageContext = ServiceMessageContext.Create(telemetry);
+            var messageContext = ServiceMessageContext.Create(telemetry);
             messageContext.MaxByteStringLength = byteLimit;
             messageContext.MaxMessageSize = messageLimit;
             server.SetupGet(s => s.MessageContext).Returns(messageContext);

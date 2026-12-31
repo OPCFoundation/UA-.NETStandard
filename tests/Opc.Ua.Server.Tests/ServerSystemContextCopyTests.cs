@@ -27,7 +27,7 @@ namespace Opc.Ua.Server.Tests
         {
             ServerSystemContext template = CreatePopulatedContext();
             Mock<IServerInternal> server = DeterministicServerMock.Create(out MonitoredItemQueueFactory queues);
-            using var ownedQueues = queues;
+            using MonitoredItemQueueFactory ownedQueues = queues;
             var source = new Mock<IAsyncNodeManager>();
             using MasterNodeManager master = DeterministicServerMock.CreateMasterNodeManager(server, [source.Object]);
             Assert.That(NodeManagerEventSources.TryCaptureItemEmission(
@@ -140,7 +140,7 @@ namespace Opc.Ua.Server.Tests
         {
             Mock<IServerInternal> server = CreateServer();
             var template = new ServerSystemContext(server.Object) { SessionId = new NodeId(7) };
-            var identity = new Mock<IUserIdentity>().Object;
+            IUserIdentity identity = new Mock<IUserIdentity>().Object;
             var session = new Mock<ISession>();
             session.SetupGet(s => s.Id).Returns(new NodeId(99));
             session.SetupGet(s => s.Identity).Returns(identity);
@@ -272,7 +272,6 @@ namespace Opc.Ua.Server.Tests
             foreach (FieldInfo field in values.GetType().GetFields(
                 BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
             {
-
                 Assert.That(
                     field.GetValue(values),
                     Is.Not.Null.And.Not.EqualTo(DefaultOf(field.FieldType)),

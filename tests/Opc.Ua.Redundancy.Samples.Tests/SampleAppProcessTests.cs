@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
@@ -33,7 +34,7 @@ namespace Opc.Ua.Redundancy.Samples.Tests
                         throw new TimeoutException("The buffered output callback was not released.");
                     }
                 });
-            await using var lifetime = process.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = process.ConfigureAwait(false);
             try
             {
                 await outputEntered.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -67,7 +68,7 @@ namespace Opc.Ua.Redundancy.Samples.Tests
                 "RedundantClient",
                 ["--help"],
                 writeOutput: _ => { });
-            await using var lifetime = process.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = process.ConfigureAwait(false);
 
             string? line = await process.WaitForLineOrDefaultAsync(
                 "IDENTITY HA OK:", TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -112,7 +113,7 @@ namespace Opc.Ua.Redundancy.Samples.Tests
                 "RedundantClient",
                 ["--help"],
                 writeOutput: _ => { });
-            await using var lifetime = process.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable lifetime = process.ConfigureAwait(false);
             using var cancellation = new CancellationTokenSource();
             cancellation.Cancel();
 

@@ -33,6 +33,7 @@ namespace Opc.Ua.LADS.Tests.Server
         /// <summary>
         /// Asserts that an asynchronous command returning a value fails with a status code.
         /// </summary>
+        /// <typeparam name="T">The command's successful result type.</typeparam>
         public static Task ThrowsStatusAsync<T>(StatusCode expected, Func<ValueTask<T>> command)
         {
             return ThrowsStatusAsync(expected, () => new ValueTask(command().AsTask()));

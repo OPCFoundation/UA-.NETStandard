@@ -53,14 +53,19 @@ namespace Opc.Ua.Extrusion.Server
         /// <summary>
         /// Applies a completed physical cut once, preserving all externally committed absolute counts.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="commit"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask ApplyAsync(ExtrusionCutCommit commit, CancellationToken cancellationToken = default)
         {
             if (commit == null)
             {
                 throw new ArgumentNullException(nameof(commit));
             }
-            if (string.IsNullOrWhiteSpace(commit.ProductId) || string.IsNullOrWhiteSpace(commit.ActiveProductId) ||
-                commit.SourceTimestamp == DateTimeUtc.MinValue || commit.ActualOutput > commit.TotalOutput)
+            if (string.IsNullOrWhiteSpace(commit.ProductId) ||
+                string.IsNullOrWhiteSpace(commit.ActiveProductId) ||
+                commit.SourceTimestamp == DateTimeUtc.MinValue ||
+                commit.ActualOutput > commit.TotalOutput)
             {
                 throw ServiceResultException.Create(StatusCodes.BadInvalidArgument, "Invalid committed cutting state.");
             }

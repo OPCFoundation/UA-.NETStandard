@@ -159,7 +159,7 @@ namespace Opc.Ua.Machinery.Tests
             Assert.That(m_client!.MachinesFolderId.IsNull, Is.False);
             Assert.That(
                 m_client.MachinesFolderId.TryGetValue(out uint identifier) &&
-                    identifier == Objects.Machines,
+                identifier == Objects.Machines,
                 Is.True);
         }
 

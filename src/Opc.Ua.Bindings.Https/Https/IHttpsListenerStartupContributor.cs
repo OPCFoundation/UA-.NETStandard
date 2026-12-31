@@ -57,6 +57,9 @@ namespace Opc.Ua.Bindings
         /// <summary>
         /// Finalizes the assembled listener service collection.
         /// </summary>
-        internal void Configure(IServiceCollection services) => configure(services);
+        internal void Configure(IServiceCollection services)
+        {
+            configure(services);
+        }
     }
 }

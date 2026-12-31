@@ -135,7 +135,7 @@ namespace Opc.Ua.Server
                 : request.KeySizeInBits;
 
             RSAParameters parameters = GenerateRsaParameters(keySize, drbg, cancellationToken);
-            using RSA rsa = RSA.Create();
+            using var rsa = RSA.Create();
             try
             {
                 rsa.ImportParameters(parameters);
@@ -243,7 +243,7 @@ namespace Opc.Ua.Server
 
             try
             {
-                using ECDsa probe = ECDsa.Create(curve);
+                using var probe = ECDsa.Create(curve);
                 return probe.ExportExplicitParameters(false).Curve.Order!;
             }
             catch (PlatformNotSupportedException exception)
@@ -476,7 +476,7 @@ namespace Opc.Ua.Server
                 cancellationToken.ThrowIfCancellationRequested();
 
                 BigInteger a = RandomInRange(2, nMinus1 - BigInteger.One, drbg);
-                BigInteger x = BigInteger.ModPow(a, d, n);
+                var x = BigInteger.ModPow(a, d, n);
                 if (x == BigInteger.One || x == nMinus1)
                 {
                     continue;
@@ -513,9 +513,9 @@ namespace Opc.Ua.Server
             // size; forcing the low bit makes the candidate odd.
             BigInteger mask = (BigInteger.One << bits) - BigInteger.One;
             value &= mask;
-            value |= (BigInteger.One << (bits - 1))
-                | (BigInteger.One << (bits - 2))
-                | BigInteger.One;
+            value |= (BigInteger.One << (bits - 1)) |
+                (BigInteger.One << (bits - 2)) |
+                BigInteger.One;
             return value;
         }
 
@@ -526,8 +526,8 @@ namespace Opc.Ua.Server
             int byteLength = (bits + 7) / 8;
             while (true)
             {
-                BigInteger candidate = FromBigEndianUnsigned(drbg.Generate(byteLength))
-                    & ((BigInteger.One << bits) - BigInteger.One);
+                BigInteger candidate = FromBigEndianUnsigned(drbg.Generate(byteLength)) &
+                    ((BigInteger.One << bits) - BigInteger.One);
                 if (candidate <= range)
                 {
                     return minInclusive + candidate;
@@ -561,7 +561,7 @@ namespace Opc.Ua.Server
             BigInteger t = BigInteger.One;
             while (r != BigInteger.Zero)
             {
-                BigInteger quotient = BigInteger.DivRem(oldR, r, out BigInteger remainder);
+                var quotient = BigInteger.DivRem(oldR, r, out BigInteger remainder);
                 oldR = r;
                 r = remainder;
                 (oldS, s) = (s, oldS - (quotient * s));

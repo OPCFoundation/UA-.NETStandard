@@ -26,7 +26,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 nodeId,
                 sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
             JsonElement references = GetRequiredProperty(root, "references");
 
@@ -52,7 +52,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 releaseContinuationPoint,
                 McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             if (root.TryGetProperty("error", out JsonElement error))
@@ -80,7 +80,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 browsePath,
                 McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
             JsonElement targets = GetRequiredProperty(root, "targets");
 
@@ -106,7 +106,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 nodeIds,
                 McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument registerDocument = JsonDocument.Parse(registerJson);
+            using var registerDocument = JsonDocument.Parse(registerJson);
             JsonElement registerRoot = registerDocument.RootElement;
             JsonElement registeredNodeIdsElement = GetRequiredProperty(registerRoot, "registeredNodeIds");
             string[] registeredNodeIds = [.. registeredNodeIdsElement.EnumerateArray().Select(element => element.GetString()!)];
@@ -121,7 +121,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 registeredNodeIds,
                 McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument unregisterDocument = JsonDocument.Parse(unregisterJson);
+            using var unregisterDocument = JsonDocument.Parse(unregisterJson);
             JsonElement unregisterRoot = unregisterDocument.RootElement;
 
             Assert.That(unregisterRoot.TryGetProperty("error", out _), Is.False);
@@ -138,7 +138,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 typeDefinitionId,
                 sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             if (root.TryGetProperty("error", out JsonElement error))
@@ -160,7 +160,7 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 string.Empty,
                 sessionName: McpTestEnvironment.SessionName).ConfigureAwait(false);
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             if (root.TryGetProperty("error", out JsonElement error))

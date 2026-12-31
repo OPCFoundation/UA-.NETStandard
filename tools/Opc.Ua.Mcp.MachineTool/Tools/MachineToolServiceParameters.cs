@@ -83,8 +83,10 @@ namespace Opc.Ua.Mcp.Tools
             bool download = operation is "Store" or "StoreAndStart" or "Update";
             if (download)
             {
-                if (jobOrderId != null || jobOrder.ValueKind != JsonValueKind.Object ||
-                    !jobOrder.TryGetProperty("JobOrderID", out JsonElement id) || id.ValueKind != JsonValueKind.String)
+                if (jobOrderId != null ||
+                    jobOrder.ValueKind != JsonValueKind.Object ||
+                    !jobOrder.TryGetProperty("JobOrderID", out JsonElement id) ||
+                    id.ValueKind != JsonValueKind.String)
                 {
                     throw new ArgumentException(
                         "Store, StoreAndStart and Update require native jobOrder with JobOrderID, not jobOrderId.");
@@ -168,8 +170,11 @@ namespace Opc.Ua.Mcp.Tools
             foreach (QualifiedName segment in segments)
             {
                 string name = segment.Name ?? string.Empty;
-                if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name is "." or ".." ||
-                    name.EndsWith(' ', StringComparison.Ordinal) || name.EndsWith('.', StringComparison.Ordinal) ||
+                if (string.IsNullOrWhiteSpace(name) ||
+                    name.Length > 255 ||
+                    name is "." or ".." ||
+                    name.EndsWith(' ', StringComparison.Ordinal) ||
+                    name.EndsWith('.', StringComparison.Ordinal) ||
                     name.IndexOfAny(['/', '\\', ':', '\0']) >= 0)
                 {
                     throw new ArgumentException("Unsafe or oversized remote path segment.", nameof(value));
@@ -300,7 +305,8 @@ namespace Opc.Ua.Mcp.Tools
         private static void NativeArray(JsonElement value, int minimum, int maximum)
         {
             if (value.ValueKind != JsonValueKind.Array ||
-                value.GetArrayLength() < minimum || value.GetArrayLength() > maximum)
+                value.GetArrayLength() < minimum ||
+                value.GetArrayLength() > maximum)
             {
                 throw new ArgumentException($"A native JSON array with {minimum}-{maximum} entries is required.");
             }

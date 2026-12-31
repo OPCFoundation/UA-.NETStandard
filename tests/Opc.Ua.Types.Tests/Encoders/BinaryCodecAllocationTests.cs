@@ -205,7 +205,7 @@ namespace Opc.Ua.Types.Tests.Encoders
         public void EnumerationConversionsDoNotAllocate()
         {
             var dataValue = new DataValue(Variant.From(NodeClass.Method));
-            Variant variant = Variant.From((int)NodeClass.Object);
+            var variant = Variant.From((int)NodeClass.Object);
 
             long allocated = MeasureAllocatedBytes(() =>
             {

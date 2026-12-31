@@ -334,7 +334,7 @@ namespace Opc.Ua.Encoders
                     }
                     if (variant.IsNull &&
                         (encoder.EncodingType == EncodingType.Binary ||
-                        (encoder.EncodingType == EncodingType.Xml && !property.TypeInfo.IsMatrix)))
+                            (encoder.EncodingType == EncodingType.Xml && !property.TypeInfo.IsMatrix)))
                     {
                         variant = Variant.CreateDefault(property.TypeInfo);
                     }
@@ -471,7 +471,7 @@ namespace Opc.Ua.Encoders
         /// <inheritdoc/>
         public virtual IEncodeable CreateInstance()
         {
-            return new Structure(this, default(TypeInstance));
+            return new Structure(this, default);
         }
 
         /// <inheritdoc/>
@@ -610,8 +610,10 @@ namespace Opc.Ua.Encoders
         private List<Field>? m_propertyList;
         private Dictionary<string, Field>? m_propertyDict;
 
-        // The only field in use while m_propertyList is not created. It is
-        // kept afterwards and is then the field of the list at its position.
+        /// <summary>
+        /// The only field in use while m_propertyList is not created. It is
+        /// kept afterwards and is then the field of the list at its position.
+        /// </summary>
         private Field? m_single;
 
         /// <summary>

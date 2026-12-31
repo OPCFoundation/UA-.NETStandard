@@ -16,12 +16,12 @@ using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.Subscriptions.Streaming;
 using Opc.Ua.Configuration;
-using Opc.Ua.RobotIntent;
 using Opc.Ua.Robotics;
 using Opc.Ua.Robotics.Client.Intent;
 using Opc.Ua.Robotics.Intent;
 using Opc.Ua.Robotics.Server;
 using Opc.Ua.Robotics.Server.Builders;
+using Opc.Ua.RobotIntent;
 using Opc.Ua.Server.Hosting;
 using RiRobotIntent = Opc.Ua.RobotIntent;
 using RiServer = Opc.Ua.RobotIntent.Server;
@@ -1548,7 +1548,7 @@ namespace Opc.Ua.Robotics.Intent.Tests
             {
                 return NodeId.Null;
             }
-            ReferenceTypeNode referenceTypeNode = (ReferenceTypeNode)await session
+            var referenceTypeNode = (ReferenceTypeNode)await session
                 .ReadNodeAsync(referenceType, NodeClass.ReferenceType)
                 .ConfigureAwait(false);
             if (inverse)
@@ -2429,8 +2429,12 @@ namespace Opc.Ua.Robotics.Intent.Tests
             private readonly List<string> m_completedIntentIds = [];
             private readonly Dictionary<string, TaskCompletionSource<bool>> m_completionGates = [];
             private readonly Dictionary<string, TaskCompletionSource<bool>> m_cancellationGates = [];
+
+
             private TaskCompletionSource<bool> m_completionChanged = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+
+
             private int m_completionVersion;
         }
 

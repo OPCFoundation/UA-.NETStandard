@@ -62,6 +62,8 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             Session.SetupGet(value => value.Connected).Returns(true);
             Session.SetupGet(value => value.SessionName).Returns("remote-model-test");
             Session.SetupGet(value => value.SessionId).Returns(Id("session"));
+            Session.SetupGet(value => value.TransportChannel)
+                .Returns(new Mock<ITransportChannel>(MockBehavior.Strict).Object);
             Session.SetupGet(value => value.ConfiguredEndpoint).Returns(new ConfiguredEndpoint(
                 null, new EndpointDescription
                 {
@@ -111,6 +113,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
         public Queue<BrowseResult> NextPages { get; } = new();
         public Dictionary<(NodeId Parent, QualifiedName Name), BrowsePathResult> Translations { get; } = [];
         public Dictionary<(NodeId Node, uint Attribute), DataValue> Values { get; } = [];
+
         public Dictionary<(NodeId Node, NodeId Reference, BrowseDirection Direction), BrowseResult> BrowseResults
         { get; } = [];
 

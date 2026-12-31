@@ -116,7 +116,8 @@ namespace Opc.Ua.Scales.Server.Runtime
         /// <param name="unit">The unit.</param>
         public static bool IsSiMass(EUInformation? unit)
         {
-            return unit != null && s_siMass.Contains(unit.UnitId) &&
+            return unit != null &&
+                s_siMass.Contains(unit.UnitId) &&
                 string.Equals(unit.NamespaceUri, UneceNamespaceUri, StringComparison.Ordinal);
         }
 
@@ -142,7 +143,8 @@ namespace Opc.Ua.Scales.Server.Runtime
                 converted = value;
                 return true;
             }
-            if (from != null && to != null &&
+            if (from != null &&
+                to != null &&
                 string.Equals(from.NamespaceUri, UneceNamespaceUri, StringComparison.Ordinal) &&
                 string.Equals(to.NamespaceUri, UneceNamespaceUri, StringComparison.Ordinal) &&
                 s_kilogramsPer.TryGetValue(from.UnitId, out double fromFactor) &&

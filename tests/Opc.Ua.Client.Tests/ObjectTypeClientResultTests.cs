@@ -102,11 +102,20 @@ namespace Opc.Ua.Client.Tests
             }
             SetupResponse(response);
 
-            ServiceResultException exception = (await Assert.ThrowsAsync<ServiceResultException>(
+            ServiceResultException exception = (await Assert.CatchAsync<ServiceResultException>(
                 async () => await m_client.CallWithResultAsync(
                     new ExpandedNodeId(91u, kNamespace), []).ConfigureAwait(false)))!;
 
             Assert.That(exception.StatusCode, Is.EqualTo(StatusCodes.BadUnexpectedError));
+            if (shape is "extra-diagnostic" or "extra-result")
+            {
+                Assert.That(exception, Is.TypeOf<MethodOutputException>());
+                Assert.That(((MethodOutputException)exception).Response, Is.SameAs(response));
+            }
+            else
+            {
+                Assert.That(exception, Is.TypeOf<ServiceResultException>());
+            }
             VerifyOneCallAndNoFallback();
         }
 
@@ -200,11 +209,13 @@ namespace Opc.Ua.Client.Tests
         }
 
         private const string kNamespace = "urn:test:result-method";
+
         private static readonly StatusCode[] s_methodStatuses =
         [
             StatusCodes.Good, StatusCodes.GoodResultsMayBeIncomplete, StatusCodes.Uncertain,
             StatusCodes.BadMethodInvalid, StatusCodes.BadInvalidArgument
         ];
+
         private ServiceMessageContext m_context = null!;
         private Mock<ISessionClient> m_session = null!;
         private ResultProxy m_client = null!;

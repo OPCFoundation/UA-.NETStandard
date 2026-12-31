@@ -26,7 +26,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task ExternalCertificateRequiresConfiguredProductAndApplicationUris(bool approved)
         {
             var policy = new PullRegistrarPolicy(kProduct, kApplication);
-            ByteString certificate = ByteString.From(new byte[] { 1 });
+            var certificate = ByteString.From(new byte[] { 1 });
             if (approved)
             {
                 DeviceRegistrarExternalAuthenticationResult result = await policy.EvaluateAsync(

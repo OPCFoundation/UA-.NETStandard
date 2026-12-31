@@ -292,6 +292,37 @@ namespace Opc.Ua.Server
     }
 
     /// <summary>
+    /// Optional Publish contract for custom sampled items that record omission eligibility
+    /// when queueing each Value notification.
+    /// </summary>
+    public interface IOptionalDataChangeMonitoredItem : ISampledDataChangeMonitoredItem
+    {
+        /// <summary>
+        /// Publishes data changes and reports which newly appended payloads may be omitted.
+        /// </summary>
+        /// <remarks>
+        /// Called instead of the ordinary Publish method. Supply one flag per appended
+        /// notification in queue order. Set a flag only for an opted-in source at sampling
+        /// time, never for a required final observation. Unknown provenance, an absent
+        /// result or a length mismatch makes the corresponding batch required.
+        /// </remarks>
+        /// <param name="context">The Publish request.</param>
+        /// <param name="notifications">The notifications to append to.</param>
+        /// <param name="diagnostics">The matching diagnostics to append.</param>
+        /// <param name="maxNotificationsPerPublish">Maximum number of notifications to append.</param>
+        /// <param name="logger">The subscription logger.</param>
+        /// <param name="optionalValues">One eligibility flag per notification added by this call.</param>
+        /// <returns>True if notifications remain queued.</returns>
+        bool PublishWithOmissionPolicy(
+            OperationContext context,
+            Queue<MonitoredItemNotification> notifications,
+            Queue<DiagnosticInfo> diagnostics,
+            uint maxNotificationsPerPublish,
+            ILogger logger,
+            out ArrayOf<bool> optionalValues);
+    }
+
+    /// <summary>
     /// Manages a data change monitored item created by a client.
     /// </summary>
     /// <remarks>

@@ -1,17 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+using System.Text;
+
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// Computes cheap lower bounds of the binary encoded size of service results, which
-    /// the response byte budget of a service call is charged with
-    /// (<see cref="RequestExecutionState.TryChargeResponse(long)"/>).
+    /// Estimates service results for early budget checks and measures binary responses
+    /// when optional payloads or diagnostics require exact sizing.
     /// </summary>
     /// <remarks>
     /// Every estimate is at most the encoded size, so a budget equal to the message size
     /// limit only refuses responses that the encoder would refuse as well. A string counts
-    /// one byte per UTF-16 code unit, which UTF-8 never encodes in fewer bytes.
+    /// one byte per UTF-16 code unit, which UTF-8 never encodes in fewer bytes. The
+    /// estimates without an encoding are those of the binary encoding. The other
+    /// encodings can be smaller than these (numbers, fields left out), and use
+    /// <see cref="JsonResponseSizeEstimator"/>.
     /// </remarks>
     internal static class ResponseSizeEstimator
     {
@@ -34,12 +39,168 @@ namespace Opc.Ua.Server
         public const int MinCallMethodResultSize = 4 + 4 + 4 + 4;
 
         /// <summary>
+        /// The response type id, empty response header and the lengths of two result arrays.
+        /// </summary>
+        public const int ResponseFramingSize = 4 + EmptyHeaderSize + 4 + 4;
+
+        /// <summary>
+        /// Timestamp, handle, status, empty diagnostic and string table, null additional header.
+        /// </summary>
+        public const int EmptyHeaderSize = 8 + 4 + 4 + 1 + 4 + 3;
+
+        /// <summary>
+        /// Omits only the value of an optional inline result and retains its timestamps.
+        /// </summary>
+        public static DataValue OmitInlineValue(in DataValue value)
+        {
+            return value.WithWrappedValue(Variant.Null)
+                .WithStatus(value.StatusCode.WithCodeBits(StatusCodes.BadEncodingLimitsExceeded));
+        }
+
+        /// <summary>
+        /// Restricts temporary UTF-8 buffers without changing the shared encoder quotas or mappings.
+        /// </summary>
+        internal static IServiceMessageContext BoundStrings(IServiceMessageContext context, long limit)
+        {
+            int cap = (int)Math.Max(1, Math.Min(int.MaxValue, limit));
+            if (context.MaxStringLength > 0 && context.MaxStringLength <= cap)
+            {
+                return context;
+            }
+            return new ServiceMessageContext(context.Telemetry, context.Factory)
+            {
+                NamespaceUris = context.NamespaceUris,
+                ServerUris = context.ServerUris,
+                MaxStringLength = cap,
+                MaxByteStringLength = context.MaxByteStringLength,
+                MaxArrayLength = context.MaxArrayLength,
+                MaxMessageSize = context.MaxMessageSize,
+                MaxEncodingNestingLevels = context.MaxEncodingNestingLevels
+            };
+        }
+
+        /// <summary>
+        /// Extra bytes needed for the full payload instead of its omission status. Both forms
+        /// carry the same mask byte and timestamps. An unchanged Good status saves four bytes.
+        /// </summary>
+        internal static long InlineCost(in DataValue value, IServiceMessageContext context, long limit)
+        {
+            Variant payload = value.WrappedValue;
+            long size;
+            if (payload.TryGetValue(out ByteString bytes))
+            {
+                if (context.MaxByteStringLength > 0 && bytes.Length > context.MaxByteStringLength)
+                {
+                    return limit + 1;
+                }
+                size = 5L + bytes.Length;
+            }
+            else if (payload.TryGetValue(out string text))
+            {
+                int length = text == null ? 0 : Encoding.UTF8.GetByteCount(text);
+                if (context.MaxStringLength > 0 && length > context.MaxStringLength)
+                {
+                    return limit + 1;
+                }
+                size = 5L + length;
+            }
+            else
+            {
+                using var stream = new ResponseByteCountingStream { Limit = limit };
+                using var encoder = new BinaryEncoder(stream, BoundStrings(context, limit), leaveOpen: true);
+                try
+                {
+                    encoder.WriteVariant(null, payload);
+                    size = stream.Length;
+                }
+                catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+                {
+                    return limit + 1;
+                }
+            }
+            return size - (value.StatusCodeValue == 0 ? 4 : 0);
+        }
+
+        /// <summary>
+        /// Counts a response or one of its parts, including any entries added to the response
+        /// string table. The table length is already included in the response header.
+        /// </summary>
+        public static long Measure(
+            IEncodeable value,
+            IServiceMessageContext messageContext,
+            long limit,
+            StringTable? strings = null)
+        {
+            using var stream = new ResponseByteCountingStream { Limit = limit };
+            using var encoder = new BinaryEncoder(stream, BoundStrings(messageContext, limit), leaveOpen: true);
+            try
+            {
+                if (strings != null)
+                {
+                    int count = strings.Count;
+                    for (uint i = 0; i < count; i++)
+                    {
+                        encoder.WriteString(null, strings.GetString(i));
+                    }
+                }
+                if (value is IServiceResponse response)
+                {
+                    encoder.EncodeMessage(response, response.BinaryEncodingId);
+                }
+                else
+                {
+                    value.Encode(encoder);
+                }
+                return stream.Length;
+            }
+            catch (ServiceResultException ex) when (ex.StatusCode == StatusCodes.BadEncodingLimitsExceeded)
+            {
+                // A bounded sentinel lets callers add result sizes without overflowing Int64.
+                return limit + 1;
+            }
+        }
+
+        /// <summary>
+        /// Reserves the smaller representation first. Keeping the smallest positive
+        /// deltas maximizes the payload count; equal costs favor earlier positions.
+        /// </summary>
+        internal readonly record struct InlineValue(int Index, DataValue Original, long Cost)
+        {
+            /// <summary>
+            /// The smallest allowed representation, including the original information bits.
+            /// </summary>
+            internal DataValue Minimum => Cost > 0 ? OmitInlineValue(Original) : Original;
+
+            /// <summary>
+            /// Orders the values to restore without changing their position on the wire.
+            /// </summary>
+            internal static int Compare(InlineValue left, InlineValue right)
+            {
+                int byCost = left.Cost.CompareTo(right.Cost);
+                return byCost != 0 ? byCost : left.Index.CompareTo(right.Index);
+            }
+
+            /// <summary>
+            /// Charges only the payloads that fit in addition to the reserved minimum.
+            /// </summary>
+            internal bool TryKeep(ref long remaining)
+            {
+                if (Cost > remaining)
+                {
+                    return false;
+                }
+                remaining -= Math.Max(0, Cost);
+                return true;
+            }
+        }
+
+        /// <summary>
         /// The encoded size of a HistoryRead response without its results: the four-byte
         /// type id, the ResponseHeader (timestamp, handle, result, empty diagnostic info,
         /// empty string table, null additional header) and the lengths of the results and
         /// diagnostic infos arrays.
         /// </summary>
-        public const int HistoryReadResponseFramingSize = 4 + (8 + 4 + 4 + 1 + 4 + 3) + 4 + 4;
+        public const int HistoryReadResponseFramingSize = 4 + 8 + 4 + 4 + 1 + 4 + 3 + 4 + 4;
 
         /// <summary>
         /// The bytes a history continuation point (a Guid) adds to a result over the null
@@ -55,7 +216,7 @@ namespace Opc.Ua.Server
         /// values.
         /// </summary>
         public const int HistoryReadResultFramingSize =
-            4 + (4 + HistoryContinuationPointSize) + (4 + 1 + 4) + 4;
+            4 + 4 + HistoryContinuationPointSize + 4 + 1 + 4 + 4;
 
         /// <summary>
         /// The bytes a modified history page adds to the framing of its result: the length
@@ -78,20 +239,103 @@ namespace Opc.Ua.Server
             int maxMessageSize,
             int resultCount,
             bool returnsOperationDiagnostics = false,
-            bool returnsModifiedValues = false)
+            bool returnsModifiedValues = false,
+            RequestEncoding encoding = RequestEncoding.Binary)
         {
             if (maxMessageSize <= 0)
             {
                 return 0;
             }
-            int resultFraming = HistoryReadResultFramingSize +
-                (returnsOperationDiagnostics ? 1 : 0) +
-                (returnsModifiedValues ? HistoryModifiedDataFramingSize : 0);
-            long budget = maxMessageSize - HistoryReadResponseFramingSize -
+            bool isBinary = encoding == RequestEncoding.Binary;
+            int responseFraming = isBinary
+                ? HistoryReadResponseFramingSize
+                : JsonResponseSizeEstimator.HistoryReadResponseFramingSize;
+            int resultFraming = isBinary
+                ? HistoryReadResultFramingSize +
+                    (returnsOperationDiagnostics ? 1 : 0) +
+                    (returnsModifiedValues ? HistoryModifiedDataFramingSize : 0)
+                : JsonResponseSizeEstimator.HistoryReadResultFramingSize +
+                    (returnsOperationDiagnostics ? JsonResponseSizeEstimator.EmptyDiagnosticInfoSize : 0) +
+                    (returnsModifiedValues ? JsonResponseSizeEstimator.HistoryModifiedDataFramingSize : 0);
+            long budget = maxMessageSize -
+                responseFraming -
                 ((long)resultCount * resultFraming);
             // the deficit is not clamped away: the continuation point bytes that complete
             // results return to the budget would otherwise cover it.
             return budget < 1 ? -1 : (int)budget;
+        }
+
+        /// <summary>
+        /// The bytes a history continuation point adds to a result in the encoding
+        /// (<see cref="HistoryContinuationPointSize"/>).
+        /// </summary>
+        public static int GetHistoryContinuationPointSize(RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? HistoryContinuationPointSize
+                : JsonResponseSizeEstimator.HistoryContinuationPointSize;
+        }
+
+        /// <summary>
+        /// The size of a response without results in the encoding
+        /// (<see cref="ResponseFramingSize"/>).
+        /// </summary>
+        public static int GetResponseFramingSize(RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? ResponseFramingSize
+                : JsonResponseSizeEstimator.ResponseFramingSize;
+        }
+
+        /// <summary>
+        /// The smallest size of a method call result in the encoding.
+        /// </summary>
+        public static int GetMinCallMethodResultSize(RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? MinCallMethodResultSize
+                : JsonResponseSizeEstimator.MinCallMethodResultSize;
+        }
+
+        /// <summary>
+        /// The smallest size of a reference description in the encoding.
+        /// </summary>
+        public static int GetMinReferenceDescriptionSize(RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? MinReferenceDescriptionSize
+                : JsonResponseSizeEstimator.MinReferenceDescriptionSize;
+        }
+
+        /// <summary>
+        /// A lower bound of the size of a browse result with the references in the encoding.
+        /// </summary>
+        public static long Estimate(ArrayOf<ReferenceDescription> references, RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? Estimate(references)
+                : JsonResponseSizeEstimator.Estimate(references);
+        }
+
+        /// <summary>
+        /// A lower bound of the size of a method call result with the outputs in the encoding.
+        /// </summary>
+        public static long Estimate(ArrayOf<Variant> outputs, RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? Estimate(outputs)
+                : JsonResponseSizeEstimator.Estimate(outputs);
+        }
+
+        /// <summary>
+        /// A lower bound of the size of a data value in the encoding that counts its value
+        /// only (<see cref="EstimateValue(in DataValue)"/>).
+        /// </summary>
+        public static long EstimateValue(in DataValue value, RequestEncoding encoding)
+        {
+            return encoding == RequestEncoding.Binary
+                ? EstimateValue(value)
+                : JsonResponseSizeEstimator.EstimateValue(value);
         }
 
         /// <summary>

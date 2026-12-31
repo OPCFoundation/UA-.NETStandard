@@ -121,7 +121,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:browseName\":\"nsu=http://example.com/x;PumpType\"" +
                 "}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             var resolver = new WotDocumentNodeResolver([document]);
 
             Assert.That(
@@ -154,7 +154,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:browseName\":\"nsu=http://example.com/a%3Bb;PumpType\"" +
                 "}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             var resolver = new WotDocumentNodeResolver([document]);
 
             Assert.That(
@@ -189,7 +189,7 @@ namespace Opc.Ua.Types.Tests.Wot
             };
             var diagnostics = new List<WotDiagnostic>();
 
-            using (WotDocument authoredDocument = WotDocument.Parse(
+            using (var authoredDocument = WotDocument.Parse(
                 Encoding.UTF8.GetBytes(authored), options))
             {
                 WotJsonResidue.Replace(nodeSet, authoredDocument, options, diagnostics);
@@ -198,7 +198,7 @@ namespace Opc.Ua.Types.Tests.Wot
             byte[] merged = WotJsonResidue.Apply(
                 Encoding.UTF8.GetBytes(generated), nodeSet, options, diagnostics);
 
-            using JsonDocument parsed = JsonDocument.Parse(merged);
+            using var parsed = JsonDocument.Parse(merged);
             JsonElement rootElement = parsed.RootElement;
 
             Assert.Multiple(() =>
@@ -236,7 +236,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "\"uav:browseName\":\"ns1:ThingType\"" +
                 "}";
 
-            using WotDocument document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             using var documents = new WotDocumentSet(
                 "root",
                 new[] { new WotDocumentSetEntry("root", document) }.ToArrayOf());

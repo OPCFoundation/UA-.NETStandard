@@ -812,6 +812,9 @@ namespace Opc.Ua.Server.StateMachines
         /// Binds an already modelled child machine to a state of a generated or standard parent machine.
         /// </summary>
         /// <typeparam name="TChild">The generated or declarative child state-machine type.</typeparam>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="child"/> is <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// The information model must declare HasSubStateMachine on the parent state.
         /// This method attaches execution behavior without modifying shared type definitions.
@@ -893,10 +896,11 @@ namespace Opc.Ua.Server.StateMachines
                 bool childHasState =
                     !(materializedChild.CurrentState?.Value.IsNullOrEmpty ?? true);
                 if (Interlocked.Exchange(ref resetOnNextActivation, 0) != 0 ||
-                    !preserveOnReentry || !childHasState)
+                    !preserveOnReentry ||
+                    !childHasState)
                 {
                     materializedChild.SetState(ctx, initialChildStateId);
-                    materializedChild.ClearChangeMasks(ctx, true);
+                    materializedChild.PublishChanges(ctx, materializedChild);
                 }
                 childBuilder.m_dispatcher.SynchronizeInitialState(
                     ctx,
@@ -924,7 +928,8 @@ namespace Opc.Ua.Server.StateMachines
                 {
                     bool childHasState = !(materializedChild.CurrentState?.Value.IsNullOrEmpty ?? true);
                     if (Interlocked.Exchange(ref resetOnNextActivation, 0) != 0 ||
-                        !preserveOnReentry || !childHasState)
+                        !preserveOnReentry ||
+                        !childHasState)
                     {
                         selectedState = initialChildStateId;
                     }
@@ -2316,8 +2321,9 @@ namespace Opc.Ua.Server.StateMachines
                     InvokeObserved(() => handler(context, m_stateMachine), failures);
                 }
             }
-            if (from != 0 && m_exitHandlersAsync.TryGetValue(
-                from, out List<Func<ISystemContext, TState, CancellationToken, ValueTask>>? asyncExits))
+            if (from != 0 &&
+                m_exitHandlersAsync.TryGetValue(
+                    from, out List<Func<ISystemContext, TState, CancellationToken, ValueTask>>? asyncExits))
             {
                 foreach (Func<ISystemContext, TState, CancellationToken, ValueTask> handler in asyncExits)
                 {
@@ -2343,8 +2349,9 @@ namespace Opc.Ua.Server.StateMachines
                     InvokeObserved(() => handler(context, m_stateMachine), failures);
                 }
             }
-            if (to != 0 && m_enterHandlersAsync.TryGetValue(
-                to, out List<Func<ISystemContext, TState, CancellationToken, ValueTask>>? asyncEntries))
+            if (to != 0 &&
+                m_enterHandlersAsync.TryGetValue(
+                    to, out List<Func<ISystemContext, TState, CancellationToken, ValueTask>>? asyncEntries))
             {
                 foreach (Func<ISystemContext, TState, CancellationToken, ValueTask> handler in asyncEntries)
                 {

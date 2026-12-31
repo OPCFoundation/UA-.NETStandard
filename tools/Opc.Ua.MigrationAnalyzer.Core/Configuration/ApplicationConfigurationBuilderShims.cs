@@ -61,7 +61,9 @@ namespace Opc.Ua.Configuration
             }
         }
 
-        // Mirrors ApplicationConfigurationBuilder.DefaultPKIRoot.
+        /// <summary>
+        /// Mirrors ApplicationConfigurationBuilder.DefaultPKIRoot.
+        /// </summary>
         private static string DefaultPKIRoot(string? root)
         {
             if (root == null ||
@@ -76,8 +78,10 @@ namespace Opc.Ua.Configuration
             return root;
         }
 
-        // Mirrors ApplicationConfigurationBuilder.DefaultCertificateStorePath
-        // for the application certificate store.
+        /// <summary>
+        /// Mirrors ApplicationConfigurationBuilder.DefaultCertificateStorePath
+        /// for the application certificate store.
+        /// </summary>
         private static string DefaultApplicationStorePath(string pkiRoot)
         {
             string pkiRootType = CertificateStoreIdentifier.DetermineStoreType(pkiRoot);

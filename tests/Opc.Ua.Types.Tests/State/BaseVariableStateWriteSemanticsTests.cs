@@ -257,7 +257,8 @@ namespace Opc.Ua.Types.Tests.State
                 called = true;
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,
@@ -349,7 +350,8 @@ namespace Opc.Ua.Types.Tests.State
                 called = true;
                 return new ValueTask<AttributeWriteResult>(
                     new AttributeWriteResult(ServiceResult.Good));
-            }) { SupportsIndexRangeWrites = true };
+            })
+            { SupportsIndexRangeWrites = true };
 
             ServiceResult result = await variable.WriteAttributeAsync(
                 context,

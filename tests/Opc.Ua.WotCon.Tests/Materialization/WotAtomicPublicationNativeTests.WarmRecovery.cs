@@ -120,9 +120,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             m_events.Clear();
             await m_session.FetchNamespaceTablesAsync().ConfigureAwait(false);
             NamespaceTable namespaces = m_server.CurrentInstance.NamespaceUris;
-            NodeId registryId = ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, namespaces);
+            var registryId = ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, namespaces);
             Assert.That(registryId.IsNull, Is.False);
-            NodeId refreshId = ExpandedNodeId.ToNodeId((await BrowseStockAsync(
+            var refreshId = ExpandedNodeId.ToNodeId((await BrowseStockAsync(
                 registryId, Ua.ReferenceTypeIds.HasComponent).ConfigureAwait(false))
                 .Single(reference => reference.BrowseName.Name == "Refresh").NodeId, namespaces);
 

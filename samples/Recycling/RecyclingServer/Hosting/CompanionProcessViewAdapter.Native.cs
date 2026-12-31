@@ -152,11 +152,15 @@ namespace Opc.Ua.Recycling
                     new GranulateDryingBinOptions
                     {
                         Features = GranulateDryingBinFeatures.MaterialIdentification |
-                            GranulateDryingBinFeatures.BatchNumber | GranulateDryingBinFeatures.MaterialDryingTime |
+                            GranulateDryingBinFeatures.BatchNumber |
+                            GranulateDryingBinFeatures.MaterialDryingTime |
                             GranulateDryingBinFeatures.RemainingMaterialDryingTime |
-                            GranulateDryingBinFeatures.ExpiredDryingTime | GranulateDryingBinFeatures.AirFlow |
-                            GranulateDryingBinFeatures.DewPoint | GranulateDryingBinFeatures.DryAirTemperature |
-                            GranulateDryingBinFeatures.AirSource | GranulateDryingBinFeatures.TemperatureController
+                            GranulateDryingBinFeatures.ExpiredDryingTime |
+                            GranulateDryingBinFeatures.AirFlow |
+                            GranulateDryingBinFeatures.DewPoint |
+                            GranulateDryingBinFeatures.DryAirTemperature |
+                            GranulateDryingBinFeatures.AirSource |
+                            GranulateDryingBinFeatures.TemperatureController
                     }
                 ],
                 DesiccantBeds =
@@ -165,7 +169,8 @@ namespace Opc.Ua.Recycling
                     {
                         Features = GranulateDryingBedFeatures.AirFlow |
                             GranulateDryingBedFeatures.TemperatureOfDesiccantBed |
-                            GranulateDryingBedFeatures.DewPoint | GranulateDryingBedFeatures.Controller
+                            GranulateDryingBedFeatures.DewPoint |
+                            GranulateDryingBedFeatures.Controller
                     }
                 ],
                 AnalogMetadata =
@@ -333,8 +338,8 @@ namespace Opc.Ua.Recycling
             double dewpoint = powered ? m_nativeOptions.DryDewPointC : m_nativeOptions.AmbientDewPointC;
             FunctionStatusEnumeration function = powered ? FunctionStatusEnumeration.ON : FunctionStatusEnumeration.OFF;
             var values = new List<GranulateDryingValue>();
-            GranulateDryingTarget bin = GranulateDryingTarget.Bin(1);
-            GranulateDryingTarget bed = GranulateDryingTarget.Bed(1);
+            var bin = GranulateDryingTarget.Bin(1);
+            var bed = GranulateDryingTarget.Bed(1);
             AddDryingValue(dryer, values, bin, "Temperature/ActualValue", Variant.From(temperature), snapshot);
             AddDryingValue(dryer, values, bin, "DryAirTemperature/ActualValue", Variant.From(temperature), snapshot);
             AddDryingValue(dryer, values, bin, "AirFlow/ActualValue", Variant.From(air), snapshot);
@@ -355,7 +360,8 @@ namespace Opc.Ua.Recycling
                 oldest == null ? Variant.Null : Variant.From(oldest.Form.ToString()), snapshot,
                 oldest == null ? StatusCodes.BadNoData : StatusCodes.Good);
             AddDryingValue(dryer, values, bin, "BatchNumber",
-                oldest == null ? Variant.Null : Variant.From(snapshot.RunId + ":parcel-" +
+                oldest == null ? Variant.Null : Variant.From(snapshot.RunId +
+                    ":parcel-" +
                     oldest.Id.ToString(CultureInfo.InvariantCulture)), snapshot,
                 oldest == null ? StatusCodes.BadNoData : StatusCodes.Good);
             AddDryingValue(dryer, values, bed, "TemperatureOfDesiccantBed/ActualValue",
@@ -431,7 +437,10 @@ namespace Opc.Ua.Recycling
             }
         }
 
-        private static ulong NativeRevision(CommittedSnapshot snapshot) => checked((ulong)snapshot.Revision + 1);
+        private static ulong NativeRevision(CommittedSnapshot snapshot)
+        {
+            return checked((ulong)snapshot.Revision + 1);
+        }
 
         private static MachineryItemStateValue NativeItemState(StageSnapshot stage)
         {
@@ -480,8 +489,10 @@ namespace Opc.Ua.Recycling
 
         /// <summary>The existing owner's shared extrusion runtime.</summary>
         private ExtrusionRuntime? m_extrusionRuntime;
+
         /// <summary>The existing owner's shared GDD runtime.</summary>
         private GranulateDryingRuntime? m_dryingRuntime;
+
         /// <summary>Native binders own these committed source timestamps.</summary>
         private readonly HashSet<NodeId> m_nativeTimestampNodes = [];
     }

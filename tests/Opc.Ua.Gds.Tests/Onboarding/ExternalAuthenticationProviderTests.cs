@@ -29,9 +29,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using Certificate authority = CertificateBuilder.Create("CN=External Authority")
                 .SetCAConstraint(-1).SetRSAKeySize(2048).CreateForRSA();
             using Certificate identity = Identity();
-            ByteString encoded = ByteString.From(identity.RawData.AsSpan());
-            var policy = Policy();
-            var manager = Manager(authority, valid: true);
+            var encoded = ByteString.From(identity.RawData.AsSpan());
+            Mock<IDeviceRegistrarExternalAuthenticationPolicy> policy = Policy();
+            Mock<ICertificateManager> manager = Manager(authority, valid: true);
             ValidationOptions? captured = null;
             manager.Setup(value => value.ValidateAsync(
                 It.IsAny<CertificateCollection>(), ExternalAuthenticationProvider.AuthenticationAuthorities,
@@ -75,7 +75,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using Certificate authority = CertificateBuilder.Create("CN=External Authority")
                 .SetCAConstraint(-1).SetRSAKeySize(2048).CreateForRSA();
             using Certificate identity = Identity();
-            var manager = Manager(authority, valid: false);
+            Mock<ICertificateManager> manager = Manager(authority, valid: false);
             var policy = new Mock<IDeviceRegistrarExternalAuthenticationPolicy>(MockBehavior.Strict);
             if (unavailable)
             {
@@ -118,7 +118,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 "unknown" => StatusCodes.BadCertificateRevocationUnknown,
                 _ => StatusCodes.BadCertificateTimeInvalid
             };
-            var manager = Manager(authority, valid: false);
+            Mock<ICertificateManager> manager = Manager(authority, valid: false);
             manager.Setup(value => value.ValidateAsync(
                 It.IsAny<CertificateCollection>(), ExternalAuthenticationProvider.AuthenticationAuthorities,
                 It.IsAny<ValidationOptions>(), It.IsAny<CancellationToken>()))
@@ -143,7 +143,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task MissingCaOrLeafAnchorRejectsConfiguration(bool leafAnchor)
         {
             using Certificate identity = Identity();
-            var manager = Manager(leafAnchor ? identity : null, valid: true);
+            Mock<ICertificateManager> manager = Manager(leafAnchor ? identity : null, valid: true);
             var policy = new Mock<IDeviceRegistrarExternalAuthenticationPolicy>(MockBehavior.Strict);
             var provider = new ExternalAuthenticationProvider(manager.Object, policy.Object);
 
@@ -169,7 +169,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             using Certificate authority = CertificateBuilder.Create("CN=External Authority")
                 .SetCAConstraint(-1).SetRSAKeySize(2048).CreateForRSA();
             using Certificate identity = Identity(failure != "missingUri");
-            var policy = Policy();
+            Mock<IDeviceRegistrarExternalAuthenticationPolicy> policy = Policy();
             if (failure == "approval")
             {
                 policy.Setup(value => value.EvaluateAsync(
@@ -211,7 +211,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public void ExternalEvidenceHasNoTicketOrTicketEnvelope()
         {
             byte[] source = [1, 2, 3];
-            OnboardingIdentitySelection identity =
+            var identity =
                 OnboardingIdentitySelection.FromExternalAuthentication(ByteString.From(source), Product);
             source[0] = 9;
 
@@ -305,7 +305,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         /// </summary>
         private static Certificate Identity(bool withUri = true)
         {
-            var builder = CertificateBuilder.Create("CN=External DCA");
+            ICertificateBuilder builder = CertificateBuilder.Create("CN=External DCA");
             if (withUri)
             {
                 builder.AddExtension(new X509SubjectAltNameExtension(Product, ["localhost"]));

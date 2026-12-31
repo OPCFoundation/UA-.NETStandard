@@ -197,5 +197,4 @@ namespace Opc.Ua.PubSub.Scheduling
             Message = "Scheduled callback threw.")]
         public static partial void ScheduledCallbackThrew(this ILogger logger, Exception exception);
     }
-
 }

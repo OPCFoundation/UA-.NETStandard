@@ -148,10 +148,10 @@ namespace Opc.Ua.Machinery.Server.Results
             {
                 FilterOperator.Equals => Equal(operands),
                 FilterOperator.IsNull => Variant.From(Value(operands, 0).IsNull),
-                FilterOperator.GreaterThan => Ordered(operands,static c => c > 0),
-                FilterOperator.LessThan => Ordered(operands,static c => c < 0),
-                FilterOperator.GreaterThanOrEqual => Ordered(operands,static c => c >= 0),
-                FilterOperator.LessThanOrEqual => Ordered(operands,static c => c <= 0),
+                FilterOperator.GreaterThan => Ordered(operands, static c => c > 0),
+                FilterOperator.LessThan => Ordered(operands, static c => c < 0),
+                FilterOperator.GreaterThanOrEqual => Ordered(operands, static c => c >= 0),
+                FilterOperator.LessThanOrEqual => Ordered(operands, static c => c <= 0),
                 FilterOperator.Like => Like(operands),
                 FilterOperator.Not => Not(operands),
                 FilterOperator.Between => Between(operands),
@@ -159,8 +159,8 @@ namespace Opc.Ua.Machinery.Server.Results
                 FilterOperator.And => And(operands),
                 FilterOperator.Or => Or(operands),
                 FilterOperator.OfType => OfType(operands),
-                FilterOperator.BitwiseAnd => Bitwise(operands,and: true),
-                FilterOperator.BitwiseOr => Bitwise(operands,and: false),
+                FilterOperator.BitwiseAnd => Bitwise(operands, and: true),
+                FilterOperator.BitwiseOr => Bitwise(operands, and: false),
                 FilterOperator.InView or FilterOperator.RelatedTo => Variant.From(false),
                 _ => Variant.Null
             };
@@ -184,7 +184,7 @@ namespace Opc.Ua.Machinery.Server.Results
             return Variant.From(left.ValueEquals(right));
         }
 
-        private Variant Ordered(FilterOperand[] operands,Func<int, bool> accept)
+        private Variant Ordered(FilterOperand[] operands, Func<int, bool> accept)
         {
             Variant left = Value(operands, 0);
             Variant right = Value(operands, 1);
@@ -208,8 +208,11 @@ namespace Opc.Ua.Machinery.Server.Results
                 return Variant.Null;
             }
             return Variant.From(
-                TryCompare(value, low, out int aboveLow) && aboveLow >= 0 &&
-                TryCompare(value, high, out int belowHigh) && belowHigh <= 0);
+
+                TryCompare(value, low, out int aboveLow) &&
+                aboveLow >= 0 &&
+                TryCompare(value, high, out int belowHigh) &&
+                belowHigh <= 0);
         }
 
         private Variant InList(FilterOperand[] operands)
@@ -287,8 +290,10 @@ namespace Opc.Ua.Machinery.Server.Results
                 : Variant.Null;
         }
 
-        // Tables 123 and 124: FALSE dominates AND, TRUE dominates OR, and
-        // anything else involving NULL stays NULL.
+        /// <summary>
+        /// Tables 123 and 124: FALSE dominates AND, TRUE dominates OR, and
+        /// anything else involving NULL stays NULL.
+        /// </summary>
         private Variant And(FilterOperand[] operands)
         {
             bool? left = AsBoolean(Value(operands, 0));
@@ -326,7 +331,7 @@ namespace Opc.Ua.Machinery.Server.Results
                 m_target.IsTypeOf(m_context, typeDefinitionId));
         }
 
-        private Variant Bitwise(FilterOperand[] operands,bool and)
+        private Variant Bitwise(FilterOperand[] operands, bool and)
         {
             Variant left = Value(operands, 0);
             Variant right = Value(operands, 1);

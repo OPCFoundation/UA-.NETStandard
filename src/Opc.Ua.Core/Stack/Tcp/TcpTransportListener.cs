@@ -656,7 +656,7 @@ namespace Opc.Ua.Bindings
                     this,
                     m_bufferManager,
                     m_quotas,
-                    m_serverCertificates,
+                    CurrentCertificateRegistry.Create(() => m_serverCertificates),
                     m_descriptions,
                     m_telemetry);
 
@@ -1121,7 +1121,8 @@ namespace Opc.Ua.Bindings
             {
                 try
                 {
-                    if (channel.TryCloseForCertificateRotation(oldThumbprint, out string? globalChannelId) &&
+                    if (channel.TryCloseForCertificateRotation(
+                            oldThumbprint, out string? globalChannelId) &&
                         !string.IsNullOrEmpty(globalChannelId))
                     {
                         closed.Add(globalChannelId!);
@@ -1385,7 +1386,8 @@ namespace Opc.Ua.Bindings
                     ? new TcpReverseConnectChannel(
                         ListenerId, this, m_bufferManager, m_quotas, m_descriptions, m_telemetry, m_timeProvider)
                     : new TcpServerChannel(
-                        ListenerId, this, m_bufferManager, m_quotas, m_serverCertificates,
+                        ListenerId, this, m_bufferManager, m_quotas,
+                        CurrentCertificateRegistry.Create(() => m_serverCertificates),
                         m_descriptions, m_telemetry, m_timeProvider);
                 if (m_callback != null)
                 {
@@ -1602,7 +1604,8 @@ namespace Opc.Ua.Bindings
                         return null;
                     }
                     // connections waiting for their delayed close still hold a socket.
-                    channelCount = channels.Count + m_pendingAccepts +
+                    channelCount = channels.Count +
+                        m_pendingAccepts +
                         (m_quotas.TransportErrorDelay?.PendingCloses ?? 0);
                     if (MaxChannelCount <= 0 || channelCount < MaxChannelCount)
                     {
@@ -1666,7 +1669,8 @@ namespace Opc.Ua.Bindings
                 .OrderBy(channel => channel.HoldsPartialMessage)
                 .ThenByDescending(channel => channel.ElapsedSinceLastActiveTime))
             {
-                if (attempted.Contains(candidate) || candidate.UsedBySession ||
+                if (attempted.Contains(candidate) ||
+                    candidate.UsedBySession ||
                     (sharedCapacityOnly && !UaScConnectionAdmission.Lease.CanRelieveSharedCapacity(candidate.Transport)))
                 {
                     continue;
@@ -2217,6 +2221,7 @@ namespace Opc.Ua.Bindings
         /// </summary>
         private static readonly ObjectPool<PendingRequest> s_pendingRequests =
             new(static () => new PendingRequest(), int.MaxValue);
+
         private readonly ITelemetryContext m_telemetry;
         private readonly ILogger m_logger;
         private readonly TimeProvider m_timeProvider;
@@ -2230,7 +2235,7 @@ namespace Opc.Ua.Bindings
         private List<EndpointDescription> m_descriptions = null!;
         private BufferManager m_bufferManager = null!;
         private ChannelQuotas m_quotas = null!;
-        private ICertificateRegistry m_serverCertificates = null!;
+        private volatile ICertificateRegistry m_serverCertificates = null!;
         private int m_lastChannelId;
         private bool m_deferAccept;
         private bool m_accepting;

@@ -67,7 +67,7 @@ namespace Opc.Ua.AMB.Tests
         {
             Mock<ISession> session = CreateSession();
             using var cancellation = new CancellationTokenSource();
-            ByteString point = ByteString.From(71);
+            var point = ByteString.From(71);
             SetupBrowse(session, _ => new BrowseResult { ContinuationPoint = point });
             session.Setup(s => s.BrowseNextAsync(
                 It.IsAny<RequestHeader?>(), false, It.IsAny<ArrayOf<ByteString>>(), It.IsAny<CancellationToken>()))
@@ -92,7 +92,7 @@ namespace Opc.Ua.AMB.Tests
         public async Task FailedBrowseServiceReleasesReturnedContinuationAsync(StatusCode status)
         {
             Mock<ISession> session = CreateSession();
-            ByteString point = ByteString.From(72);
+            var point = ByteString.From(72);
             session.Setup(s => s.BrowseAsync(
                 It.IsAny<RequestHeader?>(), It.IsAny<ViewDescription?>(), It.IsAny<uint>(),
                 It.IsAny<ArrayOf<BrowseDescription>>(), It.IsAny<CancellationToken>()))

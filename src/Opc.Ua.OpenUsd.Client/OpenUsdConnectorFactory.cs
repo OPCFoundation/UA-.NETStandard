@@ -52,7 +52,9 @@ namespace Opc.Ua.OpenUsd.Client
         /// <paramref name="session"/> or <paramref name="sink"/> is <c>null</c>.
         /// </exception>
         public OpenUsdConnector Create(ISession session, IUsdSink sink)
-            => Create(session, sink, null);
+        {
+            return Create(session, sink, null);
+        }
 
         /// <summary>
         /// Creates a connector bound to <paramref name="session"/> and
@@ -63,6 +65,8 @@ namespace Opc.Ua.OpenUsd.Client
         /// <paramref name="session"/> or <paramref name="sink"/> is <c>null</c>.
         /// </exception>
         public OpenUsdConnector Create(ISession session, IUsdSink sink, OpenUsdConnectorOptions? options)
-            => new OpenUsdConnector(session, sink, options ?? m_defaultOptions, Telemetry);
+        {
+            return new OpenUsdConnector(session, sink, options ?? m_defaultOptions, Telemetry);
+        }
     }
 }

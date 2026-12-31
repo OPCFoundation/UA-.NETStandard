@@ -17,7 +17,7 @@ namespace Opc.Ua.SourceGeneration
     /// <summary>
     /// Generates data types and node state classes.
     /// </summary>
-    internal sealed class NodeStateGenerator : IGenerator
+    internal sealed partial class NodeStateGenerator : IGenerator
     {
         /// <summary>
         /// Create node state generator
@@ -592,9 +592,12 @@ namespace Opc.Ua.SourceGeneration
                 nsPrefix));
             using TextWriter writer = m_context.FileSystem.CreateTextWriter(fileName);
             using var templateWriter = new TemplateWriter(writer);
+            bool useTable = m_context.Options.NodeStateFormat == NodeStateFormat.Table;
             var template = new Template(
                 templateWriter,
-                NodeStateTemplates.Extensions_File);
+                useTable
+                    ? NodeStateTemplates.Extensions_File_Table
+                    : NodeStateTemplates.Extensions_File);
 
             template.AddReplacement(Tokens.NamespacePrefix, nsPrefix);
             template.AddReplacement(
@@ -605,22 +608,29 @@ namespace Opc.Ua.SourceGeneration
                 m_context.ModelDesign.Namespaces.GetConstantSymbolForNamespace(
                     m_context.ModelDesign.TargetNamespace.Value));
 
-            template.AddReplacement(
-                Tokens.ListOfNodeStateInitializers,
-                m_nodes.Values,
-                LoadTemplate_ListOfNodeStateInitializers,
-                WriteTemplate_ListOfNodeStateInitializers);
-            template.AddReplacement(
-                Tokens.ListOfNodeStateTypeFactories,
-                m_nodes.Values,
-                LoadTemplate_ListOfNodeStateFactories,
-                WriteTemplate_ListOfNodeStateFactories);
+            if (useTable)
+            {
+                AddTableReplacements(template);
+            }
+            else
+            {
+                template.AddReplacement(
+                    Tokens.ListOfNodeStateInitializers,
+                    m_nodes.Values,
+                    LoadTemplate_ListOfNodeStateInitializers,
+                    WriteTemplate_ListOfNodeStateInitializers);
+                template.AddReplacement(
+                    Tokens.ListOfNodeStateTypeFactories,
+                    m_nodes.Values,
+                    LoadTemplate_ListOfNodeStateFactories,
+                    WriteTemplate_ListOfNodeStateFactories);
 
-            template.AddReplacement(
-                Tokens.ListOfNodeStateInstanceFactories,
-                m_instances.Values,
-                LoadTemplate_ListOfNodeStateFactories,
-                WriteTemplate_ListOfNodeStateFactories);
+                template.AddReplacement(
+                    Tokens.ListOfNodeStateInstanceFactories,
+                    m_instances.Values,
+                    LoadTemplate_ListOfNodeStateFactories,
+                    WriteTemplate_ListOfNodeStateFactories);
+            }
 
             // TODO: Adopt to "instance" list and get "type" from entry.IsInstanceOfType
             template.AddReplacement(
@@ -876,6 +886,7 @@ namespace Opc.Ua.SourceGeneration
                 m_context.ModelDesign.Namespaces));
             context.Template.AddReplacement(Tokens.ChildName, instance.SymbolicName.Name);
             context.Template.AddReplacement(Tokens.SymbolicId, instance.SymbolicId.Name);
+            m_calledFactories.Add(instance.SymbolicId.Name);
             context.Template.AddReplacement(
                 Tokens.NodeIdConstant,
                 instance.GetNodeIdAsCode(
@@ -1347,6 +1358,7 @@ namespace Opc.Ua.SourceGeneration
 
             context.Template.AddReplacement(Tokens.ChildName, instance.SymbolicName.Name);
             context.Template.AddReplacement(Tokens.SymbolicId, instance.SymbolicId.Name);
+            m_calledFactories.Add(instance.SymbolicId.Name);
             context.Template.AddReplacement(Tokens.FieldName, instance.GetChildFieldName());
             if (instance.Parent is MethodDesign method)
             {
@@ -1616,10 +1628,17 @@ namespace Opc.Ua.SourceGeneration
 
         private TemplateString? LoadTemplate_ListOfNodeStateInitializers(ILoadContext context)
         {
-            if (context.Target is not NodeToGenerate node)
-            {
-                return null;
-            }
+            return context.Target is NodeToGenerate node
+                ? GetInitializerTemplate(node)
+                : null;
+        }
+
+        /// <summary>
+        /// Gets the template that adds a node to the predefined nodes, or null
+        /// if the node is not one of them.
+        /// </summary>
+        private static TemplateString? GetInitializerTemplate(NodeToGenerate node)
+        {
             if (node.Design.IsMethodTypeDesign() ||
                 node.InstanceOf != null ||
                 !IsInAddressSpace(node) ||
@@ -1654,11 +1673,18 @@ namespace Opc.Ua.SourceGeneration
 
         private TemplateString? LoadTemplate_ListOfNodeStateFactories(ILoadContext context)
         {
-            if (context.Target is not NodeToGenerate node)
-            {
-                return null;
-            }
-            if (context.Token == Tokens.ListOfNodeStateInstanceFactories)
+            return context.Target is NodeToGenerate node
+                ? GetFactoryTemplate(node, context.Token == Tokens.ListOfNodeStateInstanceFactories)
+                : null;
+        }
+
+        /// <summary>
+        /// Gets the template of the factory of a node, or null if the node has
+        /// no factory.
+        /// </summary>
+        private TemplateString? GetFactoryTemplate(NodeToGenerate node, bool isTypeInstance)
+        {
+            if (isTypeInstance)
             {
                 if (node.Parent != null)
                 {
@@ -1877,10 +1903,7 @@ namespace Opc.Ua.SourceGeneration
             {
                 return null;
             }
-            bool placeholder = reference.TargetNode is InstanceDesign
-            {
-                ModellingRule: ModellingRule.MandatoryPlaceholder or ModellingRule.OptionalPlaceholder
-            };
+            bool placeholder = TargetsPlaceholder(reference);
             if (placeholder)
             {
                 context.Out.WriteLine("if (!forInstance)");
@@ -1902,6 +1925,17 @@ namespace Opc.Ua.SourceGeneration
                 context.Out.WriteLine("}");
             }
             return null;
+        }
+
+        /// <summary>
+        /// A reference to a placeholder exists in the type only.
+        /// </summary>
+        private static bool TargetsPlaceholder(ReferenceToGenerate reference)
+        {
+            return reference.TargetNode is InstanceDesign
+            {
+                ModellingRule: ModellingRule.MandatoryPlaceholder or ModellingRule.OptionalPlaceholder
+            };
         }
 
         /// <summary>
@@ -2008,7 +2042,45 @@ namespace Opc.Ua.SourceGeneration
         private TemplateString? LoadTemplate_ReplaceChild(ILoadContext context)
         {
             if (context.Target is not NodeToGenerate node ||
-                node.Design is not InstanceDesign instance ||
+                GetChildCreation(
+                    node,
+                    context.Token == Tokens.ListOfOptionalChildNodeStates) is not ChildCreation child)
+            {
+                return null;
+            }
+
+            string forInstanceVariableValue = child.ForInstance ? "true" : "forInstance";
+            if (!child.InstanceOnly)
+            {
+                EmitChildFactoryCall(context.Out, node, child, forInstanceVariableValue);
+                return null;
+            }
+
+            // An omitted child of a type is created for an instance only.
+            context.Out.WriteLine("if (forInstance)");
+            context.Out.WriteLine("{");
+            EmitChildFactoryCall(
+                new IndentedTemplateWriter(context.Out),
+                node,
+                child,
+                forInstanceVariableValue);
+            context.Out.WriteLine("}");
+            return null;
+        }
+
+        /// <summary>
+        /// Decides whether and how the factory of its parent creates a child.
+        /// </summary>
+        /// <param name="node">The child.</param>
+        /// <param name="declarationOnly">
+        /// <c>true</c> for the children the factory creates in the type only,
+        /// <c>false</c> for those it always creates. A child is in one of the
+        /// two lists at most.
+        /// </param>
+        /// <returns>Null if the child is not in the list.</returns>
+        private ChildCreation? GetChildCreation(NodeToGenerate node, bool declarationOnly)
+        {
+            if (node.Design is not InstanceDesign instance ||
                 node.Design is ViewDesign)
             {
                 return null;
@@ -2019,8 +2091,7 @@ namespace Opc.Ua.SourceGeneration
             // node (forInstance: false), so neither creates the omitted child.
             bool omittedFromNodeSet = IsOmittedFromNodeSetAddressSpace(node);
             if (omittedFromNodeSet &&
-                (!node.RootIsTypeDefinition ||
-                    context.Token == Tokens.ListOfOptionalChildNodeStates))
+                (!node.RootIsTypeDefinition || declarationOnly))
             {
                 return null;
             }
@@ -2128,7 +2199,7 @@ namespace Opc.Ua.SourceGeneration
             bool alwaysEmitInstanceChild =
                 topLevelInstanceException || concreteInstanceDescendant;
 
-            if (context.Token == Tokens.ListOfOptionalChildNodeStates)
+            if (declarationOnly)
             {
                 if (effectiveRule == ModellingRule.Mandatory)
                 {
@@ -2153,31 +2224,40 @@ namespace Opc.Ua.SourceGeneration
                 }
             }
 
-            string forInstanceVariableValue =
-                node.RootIsTypeDefinition ? "forInstance" :
-                node.Parent?.InstanceOf != null || node.Parent?.Parent == null ? "true" : "forInstance";
-            if (!omittedFromNodeSet)
-            {
-                EmitChildFactoryCall(
-                    context.Out,
-                    node,
-                    instance,
-                    effectiveRule,
-                    forInstanceVariableValue);
-                return null;
-            }
-
-            // An omitted child of a type is created for an instance only.
-            context.Out.WriteLine("if (forInstance)");
-            context.Out.WriteLine("{");
-            EmitChildFactoryCall(
-                new IndentedTemplateWriter(context.Out),
-                node,
+            bool forInstance =
+                !node.RootIsTypeDefinition &&
+                (node.Parent?.InstanceOf != null || node.Parent?.Parent == null);
+            return new ChildCreation(
                 instance,
-                effectiveRule,
-                forInstanceVariableValue);
-            context.Out.WriteLine("}");
-            return null;
+                forInstance,
+                InstanceOnly: omittedFromNodeSet,
+                UsesSlot: UsesChildSlot(node, instance, effectiveRule));
+        }
+
+        /// <summary>
+        /// Whether the child fills a typed property of its parent instead of
+        /// being added to the list of children.
+        /// </summary>
+        private static bool UsesChildSlot(
+            NodeToGenerate node,
+            InstanceDesign instance,
+            ModellingRule effectiveRule)
+        {
+            if (node.Parent == null ||
+                !IsInAddressSpace(node.Parent) ||
+                node.Parent.Design is not InstanceDesign parentInstance)
+            {
+                return false;
+            }
+            // Children whose SymbolicName ends in "_Placeholder" come from
+            // OptionalPlaceholder/MandatoryPlaceholder slots on the type, which
+            // emit Add*_Placeholder methods (cardinality 0..N) instead of
+            // CreateOrReplace*_Placeholder methods (which only exist for fixed
+            // Mandatory/Optional slots).
+            return effectiveRule is ModellingRule.Mandatory or ModellingRule.Optional &&
+                !instance.SymbolicName.Name.EndsWith("_Placeholder", StringComparison.Ordinal) &&
+                (HasFixedChildSlot(parentInstance.TypeDefinitionNode, instance.SymbolicName.Name) ||
+                    IsBuiltInProperty(node));
         }
 
         /// <summary>
@@ -2187,64 +2267,21 @@ namespace Opc.Ua.SourceGeneration
         private void EmitChildFactoryCall(
             ITemplateWriter output,
             NodeToGenerate node,
-            InstanceDesign instance,
-            ModellingRule effectiveRule,
+            ChildCreation child,
             string forInstanceVariableValue)
         {
-            if (node.Parent != null && IsInAddressSpace(node.Parent))
+            if (child.UsesSlot)
             {
-                switch (node.Parent.Design)
-                {
-                    case TypeDesign:
-                        output.WriteLine(
-                            "state.AddChild(Create{0}(context, state, forInstance: {1}));",
-                            instance.SymbolicId.Name,
-                            forInstanceVariableValue);
-                        return;
-                    case InstanceDesign parentInstance:
-                        if (HasFixedChildSlot(parentInstance.TypeDefinitionNode, instance.SymbolicName.Name) ||
-                            IsBuiltInProperty(node))
-                        {
-                            // Children whose SymbolicName ends in "_Placeholder"
-                            // come from OptionalPlaceholder/MandatoryPlaceholder
-                            // slots on the type, which emit Add*_Placeholder
-                            // methods (cardinality 0..N) instead of
-                            // CreateOrReplace*_Placeholder methods (which only
-                            // exist for fixed Mandatory/Optional slots).
-                            // Fall through to AddChild for these.
-                            bool isPlaceholderSlot = instance.SymbolicName.Name
-                                .EndsWith("_Placeholder", StringComparison.Ordinal);
-                            if (!isPlaceholderSlot)
-                            {
-                                switch (effectiveRule)
-                                {
-                                    case ModellingRule.Mandatory:
-                                    case ModellingRule.Optional:
-                                        EmitCreateOrReplaceChild(
-                                            output,
-                                            node,
-                                            instance,
-                                            forInstanceVariableValue);
-                                        return;
-                                    case ModellingRule.OptionalPlaceholder:
-                                    case ModellingRule.MandatoryPlaceholder:
-                                        // TODO
-                                        break;
-                                    case ModellingRule.ExposesItsArray:
-                                    case ModellingRule.None:
-                                    case ModellingRule.CardinalityRestriction:
-                                    case ModellingRule.MandatoryShared:
-                                        break;
-                                }
-                            }
-                        }
-                        break;
-                }
+                EmitCreateOrReplaceChild(
+                    output,
+                    node,
+                    child.Design,
+                    forInstanceVariableValue);
+                return;
             }
-
             output.WriteLine(
                 "state.AddChild(Create{0}(context, state, forInstance: {1}));",
-                instance.SymbolicId.Name,
+                child.Design.SymbolicId.Name,
                 forInstanceVariableValue);
         }
 
@@ -2277,7 +2314,7 @@ namespace Opc.Ua.SourceGeneration
             {
                 output.WriteLine(
                     "state.CreateOrReplace{0}(context, Create{1}(context, state, " +
-                        "forInstance: {2}), assignInstanceNodeIds: false);",
+                    "forInstance: {2}), assignInstanceNodeIds: false);",
                     instance.SymbolicName.Name,
                     instance.SymbolicId.Name,
                     forInstanceVariableValue);
@@ -2305,7 +2342,7 @@ namespace Opc.Ua.SourceGeneration
                 output.WriteLine("    {");
                 output.WriteLine(
                     "        state.CreateOrReplace{0}(context, Create{1}(context, state, " +
-                        "forInstance: true), assignInstanceNodeIds: false);",
+                    "forInstance: true), assignInstanceNodeIds: false);",
                     instance.SymbolicName.Name,
                     singletonChildSymbolicId);
                 output.WriteLine("    }");
@@ -2314,7 +2351,7 @@ namespace Opc.Ua.SourceGeneration
             output.WriteLine("    {");
             output.WriteLine(
                 "        state.CreateOrReplace{0}(context, Create{1}(context, state, " +
-                    "forInstance: true), assignInstanceNodeIds: false);",
+                "forInstance: true), assignInstanceNodeIds: false);",
                 instance.SymbolicName.Name,
                 instance.SymbolicId.Name);
             output.WriteLine("    }");
@@ -2323,7 +2360,7 @@ namespace Opc.Ua.SourceGeneration
             output.WriteLine("{");
             output.WriteLine(
                 "    state.CreateOrReplace{0}(context, Create{1}(context, state, " +
-                    "forInstance: {2}), assignInstanceNodeIds: false);",
+                "forInstance: {2}), assignInstanceNodeIds: false);",
                 instance.SymbolicName.Name,
                 instance.SymbolicId.Name,
                 forInstanceVariableValue);
@@ -2916,29 +2953,9 @@ namespace Opc.Ua.SourceGeneration
                 Tokens.StateClassFactory,
                 "new global::Opc.Ua.BaseDataVariableTypeState");
 
-            if (IsNodeSetValueNull(node.NodeSetValueIsNull, node.DefaultValue, node.DecodedValue))
-            {
-                context.Template.AddReplacement(Tokens.ValueCode, kNullValueCode);
-            }
-            else
-            {
-                context.Template.AddReplacement(Tokens.ValueCode, CoreUtils.Format(
-                    "baseState.WrappedValue = {0};",
-                    node.DataTypeNode!.GetValueAsCode(
-                        node.ValueRank,
-                        node.DefaultValue,
-                        node.DecodedValue,
-                        true,
-                        m_context.ModelDesign.TargetNamespace.Value,
-                        m_context.ModelDesign.Namespaces,
-                        m_messageContext,
-                        () => AddXmlInitializerForComplexValue(
-                            node,
-                            node.DataTypeNode!,
-                            node.DefaultValue)!,
-                        node.DecodedValueNamespaceUris,
-                        kNamespaceTableContextVariable)));
-            }
+            context.Template.AddReplacement(
+                Tokens.ValueCode,
+                CoreUtils.Format("baseState.WrappedValue = {0};", GetValueAsCode(node)));
             string dataTypeId =
                 GetNodeIdConstantForDataType(node, m_context.ModelDesign.Namespaces);
             context.Template.AddReplacement(
@@ -3015,81 +3032,119 @@ namespace Opc.Ua.SourceGeneration
                 Tokens.HistorizingValue,
                 node.Historizing);
 
-            // set dictionary to point to embedded schemas
-            if (node.TypeDefinitionNode!.SymbolicId ==
-                    new XmlQualifiedName("DataTypeDictionaryType", Namespaces.OpcUa))
-            {
-                NodeDesign? typeSystemReference = references.FirstOrDefault()?.TargetNode;
-                switch (typeSystemReference?.SymbolicId.Name)
-                {
-                    case "XmlSchema_TypeSystem":
-                        context.Template.AddReplacement(
-                            Tokens.ValueCode,
-                            "baseState.WrappedValue = global::Opc.Ua.Variant.From(" +
-                            "global::Opc.Ua.ByteString.From(XmlSchemas.TypesXsd.ToArray()));");
-                        return;
-                    case "OPCBinarySchema_TypeSystem":
-                        context.Template.AddReplacement(
-                            Tokens.ValueCode,
-                            "baseState.WrappedValue = global::Opc.Ua.Variant.From(" +
-                            "global::Opc.Ua.ByteString.From(XmlSchemas.TypesBsd.ToArray()));");
-                        return;
-                }
-                // unknown type system
-                context.Template.AddReplacement(
-                    Tokens.ValueCode,
-                    "baseState.WrappedValue = global::Opc.Ua.Variant.Null;");
-                return;
-            }
-
-            Parameter[]? methodArguments = GetMethodArgumentParameters(nodeToGenerate);
-            if (methodArguments != null)
+            object? arguments = GetArgumentValue(nodeToGenerate, node);
+            if (arguments != null)
             {
                 context.Template.AddReplacement(
                     Tokens.ValueCode,
                     NodeStateTemplates.VariantArrayOfValue,
-                    [methodArguments],
+                    [arguments],
                     WriteTemplate_ArgumentCollection);
-            }
-            else if (node.DecodedValue is IList<Argument> args)
-            {
-                context.Template.AddReplacement(
-                    Tokens.ValueCode,
-                    NodeStateTemplates.VariantArrayOfValue,
-                    [args],
-                    WriteTemplate_ArgumentCollection);
-            }
-            else if (node.DecodedValue is ArrayOf<Argument> arguments)
-            {
-                context.Template.AddReplacement(
-                    Tokens.ValueCode,
-                    NodeStateTemplates.VariantArrayOfValue,
-                    [arguments.ToList()],
-                    WriteTemplate_ArgumentCollection);
-            }
-            else if (IsNodeSetValueNull(node.NodeSetValueIsNull, node.DefaultValue, node.DecodedValue))
-            {
-                context.Template.AddReplacement(Tokens.ValueCode, kNullValueCode);
             }
             else
             {
-                context.Template.AddReplacement(Tokens.ValueCode, CoreUtils.Format(
-                    "baseState.WrappedValue = {0};",
-                    node.DataTypeNode!.GetValueAsCode(
-                        node.ValueRank,
-                        node.DefaultValue,
-                        node.DecodedValue,
-                        true,
-                        m_context.ModelDesign.TargetNamespace.Value,
-                        m_context.ModelDesign.Namespaces,
-                        m_messageContext,
-                        () => AddXmlInitializerForComplexValue(
-                            node,
-                            node.DataTypeNode!,
-                            node.DefaultValue)!,
-                        node.DecodedValueNamespaceUris,
-                        kNamespaceTableContextVariable)));
+                context.Template.AddReplacement(
+                    Tokens.ValueCode,
+                    CoreUtils.Format("baseState.WrappedValue = {0};", GetValueAsCode(node, references)));
             }
+        }
+
+        /// <summary>
+        /// Gets the value of a variable that holds method arguments: a
+        /// <see cref="Parameter"/> array or a list of <see cref="Argument"/>.
+        /// Null if the variable has another value.
+        /// </summary>
+        private static object? GetArgumentValue(NodeToGenerate nodeToGenerate, VariableDesign node)
+        {
+            if (IsDataTypeDictionary(node))
+            {
+                return null;
+            }
+            return (object?)GetMethodArgumentParameters(nodeToGenerate) ??
+                node.DecodedValue switch
+                {
+                    IList<Argument> list => list,
+                    ArrayOf<Argument> array => array.ToList(),
+                    _ => null
+                };
+        }
+
+        private static bool IsDataTypeDictionary(VariableDesign node)
+        {
+            return node.TypeDefinitionNode!.SymbolicId ==
+                new XmlQualifiedName("DataTypeDictionaryType", Namespaces.OpcUa);
+        }
+
+        /// <summary>
+        /// Gets the expression that creates the value of a variable.
+        /// </summary>
+        private string GetValueAsCode(
+            VariableDesign node,
+            HashSet<ReferenceToGenerate> references,
+            Func<System.Xml.XmlElement, string?>? onComplexValue = null)
+        {
+            // set dictionary to point to embedded schemas
+            if (IsDataTypeDictionary(node))
+            {
+                return references.FirstOrDefault()?.TargetNode.SymbolicId.Name switch
+                {
+                    "XmlSchema_TypeSystem" =>
+                        "global::Opc.Ua.Variant.From(" +
+                        "global::Opc.Ua.ByteString.From(XmlSchemas.TypesXsd.ToArray()))",
+                    "OPCBinarySchema_TypeSystem" =>
+                        "global::Opc.Ua.Variant.From(" +
+                        "global::Opc.Ua.ByteString.From(XmlSchemas.TypesBsd.ToArray()))",
+                    // unknown type system
+                    _ => kNullValue
+                };
+            }
+            if (IsNodeSetValueNull(node.NodeSetValueIsNull, node.DefaultValue, node.DecodedValue))
+            {
+                return kNullValue;
+            }
+            return node.DataTypeNode!.GetValueAsCode(
+                node.ValueRank,
+                node.DefaultValue,
+                node.DecodedValue,
+                true,
+                m_context.ModelDesign.TargetNamespace.Value,
+                m_context.ModelDesign.Namespaces,
+                m_messageContext,
+                () => onComplexValue?.Invoke(node.DefaultValue) ??
+                    AddXmlInitializerForComplexValue(
+                        node,
+                        node.DataTypeNode!,
+                        node.DefaultValue)!,
+                node.DecodedValueNamespaceUris,
+                kNamespaceTableContextVariable);
+        }
+
+        /// <summary>
+        /// Gets the expression that creates the value of a variable type.
+        /// </summary>
+        private string GetValueAsCode(
+            VariableTypeDesign node,
+            Func<System.Xml.XmlElement, string?>? onComplexValue = null)
+        {
+            if (IsNodeSetValueNull(node.NodeSetValueIsNull, node.DefaultValue, node.DecodedValue))
+            {
+                return kNullValue;
+            }
+            return node.DataTypeNode!.GetValueAsCode(
+                node.ValueRank,
+                node.DefaultValue,
+                node.DecodedValue,
+                true,
+                m_context.ModelDesign.TargetNamespace.Value,
+                m_context.ModelDesign.Namespaces,
+                m_messageContext,
+                () => onComplexValue?.Invoke(node.DefaultValue) ??
+                    AddXmlInitializerForComplexValue(
+                        node,
+                        node.DataTypeNode!,
+                        node.DefaultValue)!,
+                node.DecodedValueNamespaceUris,
+                kNamespaceTableContextVariable);
         }
 
         /// <summary>
@@ -3104,7 +3159,7 @@ namespace Opc.Ua.SourceGeneration
             return nodeSetValueIsNull && defaultValue == null && decodedValue == null;
         }
 
-        private const string kNullValueCode = "baseState.WrappedValue = global::Opc.Ua.Variant.Null;";
+        private const string kNullValue = "global::Opc.Ua.Variant.Null";
 
         private static Parameter[]? GetMethodArgumentParameters(NodeToGenerate node)
         {
@@ -3247,10 +3302,7 @@ namespace Opc.Ua.SourceGeneration
                 node.MethodDeclarationNode != null
                     ? CoreUtils.Format(
                         "baseState.MethodDeclarationId = {0};",
-                        (HasResolvableNodeId(node.MethodDeclarationNode) ||
-                            !node.NumericIdSpecified
-                                ? node.MethodDeclarationNode
-                                : node).GetNodeIdAsCode(
+                        GetMethodDeclaration(node)!.GetNodeIdAsCode(
                             m_context.ModelDesign.Namespaces,
                             kNamespaceTableContextVariable))
                     : null);
@@ -3290,12 +3342,7 @@ namespace Opc.Ua.SourceGeneration
             string propertyName,
             Parameter[] arguments)
         {
-            if (arguments == null || arguments.Length == 0)
-            {
-                return;
-            }
-            bool hasChild = HasArgumentChild(nodeToGenerate, browseName);
-            if (hasChild && !RequiresArgumentValueOverride(arguments))
+            if (!CreatesMethodArguments(nodeToGenerate, browseName, arguments, out bool hasChild))
             {
                 return;
             }
@@ -3308,6 +3355,25 @@ namespace Opc.Ua.SourceGeneration
                     new MethodArgumentsToGenerate(propertyName, browseName, arguments)
                 ],
                 WriteTemplate_MethodArguments);
+        }
+
+        /// <summary>
+        /// Whether the factory of the method creates the property itself, or
+        /// just assigns its value if there is a child for the property.
+        /// </summary>
+        private static bool CreatesMethodArguments(
+            NodeToGenerate node,
+            string browseName,
+            Parameter[] arguments,
+            out bool hasChild)
+        {
+            hasChild = false;
+            if (arguments == null || arguments.Length == 0)
+            {
+                return false;
+            }
+            hasChild = HasArgumentChild(node, browseName);
+            return !hasChild || RequiresArgumentValueOverride(arguments);
         }
 
         /// <summary>
@@ -3329,6 +3395,18 @@ namespace Opc.Ua.SourceGeneration
                         argument.DataTypeNode.SymbolicId.Namespace,
                         Namespaces.OpcUa,
                         StringComparison.Ordinal));
+        }
+
+        /// <summary>
+        /// Gets the node whose NodeId is the MethodDeclarationId.
+        /// </summary>
+        private static MethodDesign? GetMethodDeclaration(MethodDesign node)
+        {
+            return node.MethodDeclarationNode == null ||
+                HasResolvableNodeId(node.MethodDeclarationNode) ||
+                !node.NumericIdSpecified
+                    ? node.MethodDeclarationNode
+                    : node;
         }
 
         /// <summary>
@@ -4552,49 +4630,62 @@ namespace Opc.Ua.SourceGeneration
 
         private static string? GetModellingRuleReplacement(ModellingRule modellingRule)
         {
-            string? constant = modellingRule switch
+            return GetModellingRuleId(modellingRule) != null
+                ? CoreUtils.Format(
+                    "baseState.ModellingRuleId = " +
+                    "new global::Opc.Ua.NodeId(global::Opc.Ua.Objects.ModellingRule_{0});",
+                    modellingRule)
+                : null;
+        }
+
+        /// <summary>
+        /// Gets the identifier of a modelling rule, or null if there is none.
+        /// </summary>
+        private static uint? GetModellingRuleId(ModellingRule modellingRule)
+        {
+            return modellingRule switch
             {
-                ModellingRule.Mandatory => "global::Opc.Ua.Objects.ModellingRule_Mandatory",
-                ModellingRule.Optional => "global::Opc.Ua.Objects.ModellingRule_Optional",
-                ModellingRule.MandatoryPlaceholder => "global::Opc.Ua.Objects.ModellingRule_MandatoryPlaceholder",
-                ModellingRule.OptionalPlaceholder => "global::Opc.Ua.Objects.ModellingRule_OptionalPlaceholder",
-                ModellingRule.ExposesItsArray => "global::Opc.Ua.Objects.ModellingRule_ExposesItsArray",
+                ModellingRule.Mandatory => Objects.ModellingRule_Mandatory,
+                ModellingRule.Optional => Objects.ModellingRule_Optional,
+                ModellingRule.MandatoryPlaceholder => Objects.ModellingRule_MandatoryPlaceholder,
+                ModellingRule.OptionalPlaceholder => Objects.ModellingRule_OptionalPlaceholder,
+                ModellingRule.ExposesItsArray => Objects.ModellingRule_ExposesItsArray,
                 _ => null
             };
-
-            return constant != null
-                ? CoreUtils.Format("baseState.ModellingRuleId = new global::Opc.Ua.NodeId({0});", constant)
-                : null;
         }
 
         private string GetNodeIdConstantForDataType(
             VariableTypeDesign type,
             Namespace[] namespaceUris)
         {
-            if (!m_context.ModelDesign.UseAllowSubtypes)
-            {
-                DataTypeDesign? dataType = m_context.ModelDesign.FindNode<DataTypeDesign>(
-                    type.DataType,
-                    type.SymbolicId.Name,
-                    "DataType");
-                return dataType.GetNodeIdAsCode(namespaceUris, kNamespaceTableContextVariable);
-            }
-            return type.DataTypeNode.GetNodeIdAsCode(namespaceUris, kNamespaceTableContextVariable);
+            return GetDataType(type).GetNodeIdAsCode(namespaceUris, kNamespaceTableContextVariable);
         }
 
         private string GetNodeIdConstantForDataType(
             VariableDesign instance,
             Namespace[] namespaceUris)
         {
-            if (!m_context.ModelDesign.UseAllowSubtypes)
-            {
-                DataTypeDesign? dataType = m_context.ModelDesign.FindNode<DataTypeDesign>(
+            return GetDataType(instance).GetNodeIdAsCode(namespaceUris, kNamespaceTableContextVariable);
+        }
+
+        private DataTypeDesign? GetDataType(VariableTypeDesign type)
+        {
+            return m_context.ModelDesign.UseAllowSubtypes
+                ? type.DataTypeNode
+                : m_context.ModelDesign.FindNode<DataTypeDesign>(
+                    type.DataType,
+                    type.SymbolicId.Name,
+                    "DataType");
+        }
+
+        private DataTypeDesign? GetDataType(VariableDesign instance)
+        {
+            return m_context.ModelDesign.UseAllowSubtypes
+                ? instance.DataTypeNode
+                : m_context.ModelDesign.FindNode<DataTypeDesign>(
                     instance.DataType,
                     instance.SymbolicId.Name,
                     "DataType");
-                return dataType.GetNodeIdAsCode(namespaceUris, kNamespaceTableContextVariable);
-            }
-            return instance.DataTypeNode.GetNodeIdAsCode(namespaceUris, kNamespaceTableContextVariable);
         }
 
         private string GetTemplateParameter(TypeDesign type, out string variantBuilder)
@@ -4727,17 +4818,11 @@ namespace Opc.Ua.SourceGeneration
             {
                 if (m_initializers.TryAdd(uniqueName, new TextResource(uniqueName, xml)))
                 {
-                    NamespaceTable? sourceNamespaces = node switch
-                    {
-                        VariableDesign variable => variable.DecodedValueNamespaceUris,
-                        VariableTypeDesign variableType => variableType.DecodedValueNamespaceUris,
-                        _ => null
-                    };
-                    sourceNamespaces ??= ModelDesignExtensions.CreateDesignNamespaceTable(
-                        m_context.ModelDesign.Namespaces);
                     string namespaceMapping = CoreUtils.Format(
                         ", new global::Opc.Ua.NamespaceTable(new string[] {{ {0} }})",
-                        string.Join(", ", sourceNamespaces.ToArray().Select(uri => uri.AsStringLiteral())));
+                        string.Join(
+                            ", ",
+                            GetValueNamespaces(node).ToArray().Select(uri => uri.AsStringLiteral())));
                     // Get code to create the variant from the XML resource reference
                     return CoreUtils.Format(
                         "global::Opc.Ua.Variant.FromXml({0}AsStream, context{1})",
@@ -4747,6 +4832,21 @@ namespace Opc.Ua.SourceGeneration
                 uniqueName = resourceName + i;
             }
             throw new InvalidOperationException("Unexpected duplicate resource names");
+        }
+
+        /// <summary>
+        /// Gets the namespace table that the XML of a value refers to.
+        /// </summary>
+        private NamespaceTable GetValueNamespaces(NodeDesign node)
+        {
+            NamespaceTable? namespaces = node switch
+            {
+                VariableDesign variable => variable.DecodedValueNamespaceUris,
+                VariableTypeDesign variableType => variableType.DecodedValueNamespaceUris,
+                _ => null
+            };
+            return namespaces ??
+                ModelDesignExtensions.CreateDesignNamespaceTable(m_context.ModelDesign.Namespaces);
         }
 
         private static void AddVariantAccessor(IWriteContext context, DataTypeDesign dataType)
@@ -4813,6 +4913,24 @@ namespace Opc.Ua.SourceGeneration
                 return CoreUtils.Format("{0} (Parent: {1})", Design, Parent);
             }
         }
+
+        /// <summary>
+        /// How the factory of a node creates one of its children.
+        /// </summary>
+        /// <param name="Design">The child.</param>
+        /// <param name="ForInstance">
+        /// The child is always created for an instance. Otherwise it is
+        /// created like its parent.
+        /// </param>
+        /// <param name="InstanceOnly">
+        /// The child is created if the parent is created for an instance.
+        /// </param>
+        /// <param name="UsesSlot">The child fills a typed property.</param>
+        private sealed record ChildCreation(
+            InstanceDesign Design,
+            bool ForInstance,
+            bool InstanceOnly,
+            bool UsesSlot);
 
         private record class ReferenceToGenerate(
             NodeDesign TargetNode,
@@ -4960,8 +5078,11 @@ namespace Opc.Ua.SourceGeneration
         /// </summary>
         private static HashSet<string> GetInheritedMemberNames(Type type)
         {
-            const BindingFlags kFlags = BindingFlags.Public | BindingFlags.NonPublic |
-                BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly;
+            const BindingFlags kFlags = BindingFlags.Public |
+                BindingFlags.NonPublic |
+                BindingFlags.Instance |
+                BindingFlags.Static |
+                BindingFlags.DeclaredOnly;
             var names = new HashSet<string>(StringComparer.Ordinal);
             for (Type? current = type; current != null; current = current.BaseType)
             {
@@ -4977,7 +5098,8 @@ namespace Opc.Ua.SourceGeneration
                         EventInfo @event => IsVisibleToDerived(@event.GetAddMethod(true)),
                         FieldInfo field => !field.IsSpecialName &&
                             (field.IsPublic || field.IsFamily || field.IsFamilyOrAssembly),
-                        Type nested => nested.IsNestedPublic || nested.IsNestedFamily ||
+                        Type nested => nested.IsNestedPublic ||
+                            nested.IsNestedFamily ||
                             nested.IsNestedFamORAssem,
                         _ => false
                     };

@@ -26,6 +26,59 @@ namespace Opc.Ua.Core.Tests.Stack.Client
     {
         private static readonly ICertificateFactory s_factory = DefaultCertificateFactory.Instance;
 
+        /// <summary>
+        /// A failed generation check at physical dispatch prevents a managed request from reaching the transport.
+        /// </summary>
+        [Test]
+        public async Task DispatchRejectsRetiredGenerationAtThePhysicalChannelAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var transport = new Mock<ITransportChannel>();
+            await using var manager = new ClientChannelManager(
+                new ApplicationConfiguration(telemetry), Mock.Of<ITransportChannelBindings>());
+            using var channel = new ClientChannel(manager, transport.Object);
+            int checks = 0;
+            var policy = new TestResponseContextFactory
+            {
+                OnDispatch = () =>
+                {
+                    if (++checks == 2)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadInvalidState);
+                    }
+                }
+            };
+            await Assert.ThatAsync(async () => await ResponsePolicyChannel.SendAsync(
+                channel, new WriteRequest(), policy, CancellationToken.None).ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadInvalidState));
+            transport.Verify(c => c.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
+        /// <summary>
+        /// A manager wrapper must not downgrade an opted-in send to an ordinary send.
+        /// </summary>
+        [Test]
+        public async Task WrappedCustomChannelRejectsResponsePolicyBeforeSendingAsync()
+        {
+            ITelemetryContext telemetry = NUnitTelemetryContext.Create();
+            var transport = new Mock<ITransportChannel>();
+            await using var manager = new ClientChannelManager(
+                new ApplicationConfiguration(telemetry), Mock.Of<ITransportChannelBindings>());
+            using var channel = new ClientChannel(manager, transport.Object);
+
+            await Assert.ThatAsync(
+                async () => await ResponsePolicyChannel.SendAsync(
+                    channel, new WriteRequest(), new TestResponseContextFactory(), CancellationToken.None)
+                    .ConfigureAwait(false),
+                Throws.TypeOf<ServiceResultException>()
+                    .With.Property(nameof(ServiceResultException.StatusCode)).EqualTo(StatusCodes.BadNotSupported));
+            transport.Verify(
+                value => value.SendRequestAsync(It.IsAny<IServiceRequest>(), It.IsAny<CancellationToken>()),
+                Times.Never);
+        }
+
         [Test]
         public async Task CreateChannelShouldCreateChannelWithConnectionAsync()
         {
@@ -765,13 +818,13 @@ namespace Opc.Ua.Core.Tests.Stack.Client
         [Test]
         public void ChannelKeyIsReportedForSignOnlyTokenWithoutEncryptingKey()
         {
-            ChannelKey? signOnly = ClientChannelManager.ToChannelKey([], [], new byte[32]);
+            var signOnly = ClientChannelManager.ToChannelKey([], [], new byte[32]);
             Assert.That(signOnly, Is.Not.Null);
             Assert.That(signOnly!.Iv, Is.Empty);
             Assert.That(signOnly.Key, Is.Empty);
             Assert.That(signOnly.SigLen, Is.EqualTo(32));
 
-            ChannelKey? full = ClientChannelManager.ToChannelKey([1, 2], [3, 4], new byte[16]);
+            var full = ClientChannelManager.ToChannelKey([1, 2], [3, 4], new byte[16]);
             Assert.That(full, Is.Not.Null);
             Assert.That(full!.Iv, Is.EqualTo(new byte[] { 1, 2 }));
             Assert.That(full.Key, Is.EqualTo(new byte[] { 3, 4 }));

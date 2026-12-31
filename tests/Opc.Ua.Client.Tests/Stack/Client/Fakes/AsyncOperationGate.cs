@@ -73,8 +73,10 @@ namespace Opc.Ua.Client.Tests.Stack.Client.Fakes
 
         private readonly TaskCompletionSource<bool> m_entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<bool> m_release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         private readonly TaskCompletionSource<bool> m_cancelled = new(
             TaskCreationOptions.RunContinuationsAsynchronously);
+
         private readonly TaskCompletionSource<bool> m_exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 }

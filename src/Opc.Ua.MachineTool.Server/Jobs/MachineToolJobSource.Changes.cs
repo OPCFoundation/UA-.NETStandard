@@ -14,26 +14,32 @@ namespace Opc.Ua.MachineTool.Server
     {
         /// <inheritdoc/>
         public IAsyncEnumerable<Isa95JobStatusNotificationV2> SubscribeAsync(
-            CancellationToken cancellationToken = default) =>
-            SubscribeCoreAsync(m_engine.SubscribeAsync, static notification => notification with
+            CancellationToken cancellationToken = default)
+        {
+            return SubscribeCoreAsync(m_engine.SubscribeAsync, static notification => notification with
             {
                 JobOrder = CoreUtils.Clone(notification.JobOrder)!,
                 JobResponse = CoreUtils.Clone(notification.JobResponse)!,
                 State = CoreUtils.Clone(notification.State)
             }, ChangeKind.Status, cancellationToken);
+        }
 
         /// <inheritdoc/>
         public IAsyncEnumerable<Isa95JobOrderCatalogChange> SubscribeCatalogChangesAsync(
-            CancellationToken cancellationToken = default) =>
-            SubscribeCoreAsync(m_engine.SubscribeCatalogChangesAsync,
+            CancellationToken cancellationToken = default)
+        {
+            return SubscribeCoreAsync(m_engine.SubscribeCatalogChangesAsync,
                 static change => change with { Order = CoreUtils.Clone(change.Order) },
                 ChangeKind.Catalog, cancellationToken);
+        }
 
         /// <inheritdoc/>
         public IAsyncEnumerable<Isa95JobResponseChange> SubscribeResponseChangesAsync(
-            CancellationToken cancellationToken = default) =>
-            SubscribeCoreAsync(m_engine.SubscribeResponseChangesAsync, static change => change,
+            CancellationToken cancellationToken = default)
+        {
+            return SubscribeCoreAsync(m_engine.SubscribeResponseChangesAsync, static change => change,
                 ChangeKind.Response, cancellationToken);
+        }
 
         /// <summary>
         /// Uses independent existing engine subscriptions and only adds bounded admission accounting.

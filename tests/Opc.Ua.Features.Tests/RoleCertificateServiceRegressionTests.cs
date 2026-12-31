@@ -94,7 +94,7 @@ namespace Opc.Ua.Features.Tests
             CertificateTrustList store = ServerFixture.Config?.SecurityConfiguration?.TrustedUserCertificates
                 ?? throw new ServiceResultException(StatusCodes.BadConfigurationError);
             using ICertificateStore certificateStore = store.OpenStore(Telemetry);
-            using Certificate trusted = Certificate.FromRawData(certificate.RawData);
+            using var trusted = Certificate.FromRawData(certificate.RawData);
             await certificateStore.AddAsync(trusted).ConfigureAwait(false);
         }
 

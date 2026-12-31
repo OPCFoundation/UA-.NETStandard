@@ -35,7 +35,9 @@ namespace Opc.Ua.GMS.Tests
         {
             var options = new GmsClientOptions
             {
-                MaximumElements = elements, MaximumReferences = references, MaximumPayloadBytes = payload
+                MaximumElements = elements,
+                MaximumReferences = references,
+                MaximumPayloadBytes = payload
             };
             Assert.Throws<ArgumentOutOfRangeException>(options.Validate);
         }
@@ -55,7 +57,9 @@ namespace Opc.Ua.GMS.Tests
             ServiceResultException error = Assert.Throws<ServiceResultException>(() =>
                 builder.WithOptions(new GmsSystemOptions
                 {
-                    MaximumSensors = sensors, MaximumEquipment = equipment, MaximumCalibrationHistory = history
+                    MaximumSensors = sensors,
+                    MaximumEquipment = equipment,
+                    MaximumCalibrationHistory = history
                 }))!;
             Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
         }

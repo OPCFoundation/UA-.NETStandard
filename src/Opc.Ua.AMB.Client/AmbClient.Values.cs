@@ -3,6 +3,7 @@
 
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client;
 
 namespace Opc.Ua.AMB.Client
 {
@@ -41,6 +42,10 @@ namespace Opc.Ua.AMB.Client
 
         private void RequireValueType(AssetReadValue field, bool valid)
         {
+            if (!valid && StatusCode.IsGood(field.Value.StatusCode))
+            {
+                ExtensionObjectResolution.RequireTypedValue(field.Value.WrappedValue);
+            }
             if (m_options is not null && !field.IsAbsent && !field.Value.WrappedValue.IsNull && !valid)
             {
                 throw new AmbValueReadException(StatusCodes.BadTypeMismatch, field);

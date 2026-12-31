@@ -104,6 +104,6 @@ public sealed partial class EventViewWorkflowTests
         "pending",
         "✓ created",
         "BAD: BadFilterNotAllowed [0x80450000]",
-        "FAILED: event subscription lost",
+        "FAILED: event subscription lost"
     ];
 }

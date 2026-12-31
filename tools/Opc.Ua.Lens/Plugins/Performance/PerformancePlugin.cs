@@ -396,7 +396,10 @@ internal sealed partial class PerformancePlugin : ObservableObject, IPlugin, IWo
         }
     }
 
-    private bool CanPickTarget() => ConfigurationEditable && m_host.Connection.CurrentSession is not null;
+    private bool CanPickTarget()
+    {
+        return ConfigurationEditable && m_host.Connection.CurrentSession is not null;
+    }
 
     [RelayCommand(CanExecute = nameof(CanPickTarget))]
     private async Task PickTargetAsync()
@@ -420,8 +423,8 @@ internal sealed partial class PerformancePlugin : ObservableObject, IPlugin, IWo
         // pick one without un-hiding the tree.
         NodeViewModel? hint = null;
         NodeViewModel? sel = m_host.Workspace.SelectedNode;
-        bool selValid = sel is not null
-            && (Mode == BenchmarkMode.Write
+        bool selValid = sel is not null &&
+            (Mode == BenchmarkMode.Write
                 ? sel.NodeClass == NodeClass.Variable
                 : sel.NodeClass == NodeClass.Method);
         if (!selValid)
@@ -467,10 +470,12 @@ internal sealed partial class PerformancePlugin : ObservableObject, IPlugin, IWo
         }
     }
 
-    private bool CanRun() =>
-        ConfigurationEditable
-        && Target is not null
-        && m_host.Connection.CurrentSession is not null;
+    private bool CanRun()
+    {
+        return ConfigurationEditable &&
+        Target is not null &&
+        m_host.Connection.CurrentSession is not null;
+    }
 
     [RelayCommand(CanExecute = nameof(CanRun))]
     private async Task RunAsync()
@@ -543,7 +548,10 @@ internal sealed partial class PerformancePlugin : ObservableObject, IPlugin, IWo
             configuration.DurationSeconds, runTarget.DisplayName);
     }
 
-    private bool CanStop() => IsRunning;
+    private bool CanStop()
+    {
+        return IsRunning;
+    }
 
     [RelayCommand(CanExecute = nameof(CanStop))]
     private async Task StopAsync()
@@ -556,7 +564,10 @@ internal sealed partial class PerformancePlugin : ObservableObject, IPlugin, IWo
         CompletePendingRun();
     }
 
-    private bool CanReset() => ConfigurationEditable;
+    private bool CanReset()
+    {
+        return ConfigurationEditable;
+    }
 
     [RelayCommand(CanExecute = nameof(CanReset))]
     private void Reset()
@@ -722,7 +733,10 @@ internal sealed partial class PerformancePlugin : ObservableObject, IPlugin, IWo
         }
     }
 
-    private bool CanLoadResults() => ConfigurationEditable;
+    private bool CanLoadResults()
+    {
+        return ConfigurationEditable;
+    }
 
     [RelayCommand(CanExecute = nameof(CanLoadResults))]
     private async Task LoadResultsAsync()
@@ -993,7 +1007,7 @@ internal sealed partial class PerformancePlugin : ObservableObject, IPlugin, IWo
     /// </summary>
     public bool TryDequeueThroughput(out double seconds, out double opsPerSec)
     {
-        if (m_throughputQueue.TryDequeue(out var p))
+        if (m_throughputQueue.TryDequeue(out (double seconds, double opsPerSec) p))
         {
             seconds = p.seconds;
             opsPerSec = p.opsPerSec;
@@ -1015,6 +1029,7 @@ internal sealed partial class PerformancePlugin : ObservableObject, IPlugin, IWo
 
     partial void OnUnboundedBurstChanged(bool value) => OnPropertyChanged(nameof(RateEditable));
     partial void OnIsRunningChanged(bool value) => OnPropertyChanged(nameof(RateEditable));
+
     partial void OnTargetChanged(BenchmarkTarget? value)
     {
         OnPropertyChanged(nameof(TargetDescription));

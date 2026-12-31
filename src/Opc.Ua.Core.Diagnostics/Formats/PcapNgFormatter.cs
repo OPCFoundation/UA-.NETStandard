@@ -91,7 +91,6 @@ namespace Opc.Ua.Pcap.Formats
                         FramesFormatted = frameCount
                     };
                 }
-
             }
 
             MemoryStream stream = new();
@@ -106,7 +105,6 @@ namespace Opc.Ua.Pcap.Formats
                     await writer.WriteAsync(frame.Timestamp, frame.Data, ct).ConfigureAwait(false);
                     count++;
                 }
-
             }
             finally
             {
@@ -182,5 +180,4 @@ namespace Opc.Ua.Pcap.Formats
             Message = "Formatting capture as pcapng.")]
         public static partial void FormattingCaptureAsPcapng(this ILogger logger);
     }
-
 }

@@ -6,7 +6,6 @@ using Microsoft.Extensions.Logging;
 
 namespace Opc.Ua
 {
-
     /// <summary>
     /// Source-generated log messages for shared client diagnostics
     /// </summary>

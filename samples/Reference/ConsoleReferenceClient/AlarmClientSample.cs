@@ -177,5 +177,4 @@ namespace Quickstarts
             Message = "Acknowledge failed")]
         public static partial void AcknowledgeFailed(this ILogger logger, Exception ex);
     }
-
 }

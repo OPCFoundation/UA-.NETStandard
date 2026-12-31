@@ -188,7 +188,7 @@ namespace Opc.Ua.Core.Tests.Stack.Types
             Assert.That(token.Password.ToArray(), Is.EqualTo(password));
 
             var decryptHandler = new UserNameIdentityTokenHandler(token);
-            using Nonce receiverNonce = Nonce.CreateNonce(SecurityPolicies.Basic256Sha256, serverNonce);
+            using var receiverNonce = Nonce.CreateNonce(SecurityPolicies.Basic256Sha256, serverNonce);
             await decryptHandler.DecryptAsync(
                 null!,
                 receiverNonce,

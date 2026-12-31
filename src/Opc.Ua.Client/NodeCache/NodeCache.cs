@@ -155,6 +155,11 @@ namespace Opc.Ua.Client
         public NamespaceTable NamespaceUris => m_context.NamespaceUris;
 
         /// <summary>
+        /// Gets the source for session-owned metadata when only this cache was supplied to a tracker.
+        /// </summary>
+        internal ISessionClient? Session => (m_context as NodeCacheContext)?.Session;
+
+        /// <summary>
         /// Allows tests to complete a competing fetch between a cache miss and the ownership claim.
         /// </summary>
         internal Func<NodeId, Task>? BeforeFetchClaimForTest { get; set; }
@@ -271,9 +276,10 @@ namespace Opc.Ua.Client
             {
                 ct.ThrowIfCancellationRequested();
                 INodeCacheContext context = m_context;
+                CancellationToken lifetime = ValueFetchLifetime;
                 return new ValueTask<DataValue>(m_values.GetOrAddAsync(
                     nodeId,
-                    async key => await context.FetchValueAsync(null, key, CancellationToken.None)
+                    async key => await context.FetchValueAsync(null, key, lifetime)
                         .ConfigureAwait(false)).AsTask().WaitAsync(ct));
             }
         }
@@ -682,6 +688,11 @@ namespace Opc.Ua.Client
         /// callers that expect <see cref="ITypeTable"/>.
         /// </summary>
         public ITypeTable TypeTree => this.AsTypeTable();
+
+        /// <summary>
+        /// Cancels the underlying shared value fetch when the cache owner stops, not when one waiter leaves.
+        /// </summary>
+        internal CancellationToken ValueFetchLifetime { get; init; }
 
         /// <inheritdoc/>
         public async ValueTask<bool> ExistsAsync(ExpandedNodeId nodeId, CancellationToken ct)
@@ -1196,6 +1207,47 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Selects reference targets and enforces the caller's limit before fetching target attributes.
+        /// </summary>
+        internal async ValueTask<ArrayOf<INode>> GetBoundedReferencesAsync(
+            ArrayOf<NodeId> sources, NodeId referenceType, bool isInverse, int maximum,
+            Func<ReferenceDescription, bool>? include, CancellationToken ct)
+        {
+            Dictionary<NodeId, ArrayOf<ReferenceDescription>> bySource = await GetReferenceSetsAsync(sources, ct)
+                .ConfigureAwait(false);
+            var targets = new List<NodeId>();
+            foreach (NodeId source in sources)
+            {
+                // GetReferenceSetsAsync omits sources whose namespace URI has no local mapping.
+                if (source.IsNull)
+                {
+                    continue;
+                }
+                foreach (ReferenceDescription reference in bySource[source])
+                {
+                    if (reference.IsForward == isInverse ||
+                        reference.ReferenceTypeId != referenceType ||
+                        (include != null && !include(reference)))
+                    {
+                        continue;
+                    }
+                    NodeId target = ToNodeId(reference.NodeId);
+                    if (target.IsNull)
+                    {
+                        continue;
+                    }
+                    if (targets.Count == maximum)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadEncodingLimitsExceeded,
+                            "Too many reference targets for the configured discovery limit.");
+                    }
+                    targets.Add(target);
+                }
+            }
+            return await GetNodesAsync(targets.ToArrayOf(), ct).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Searches the reference type hierarchy starting from
         /// <paramref name="startNodeId"/> depth first, in the order the
         /// subtypes are returned, for a node whose BrowseName matches
@@ -1373,8 +1425,10 @@ namespace Opc.Ua.Client
                 {
                     reference.NodeId = ToNodeId(reference.NodeId);
                 }
-                if (reference.IsForward && reference.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
-                    !reference.NodeId.IsNull && !string.IsNullOrEmpty(reference.BrowseName.Name))
+                if (reference.IsForward &&
+                    reference.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
+                    !reference.NodeId.IsNull &&
+                    !string.IsNullOrEmpty(reference.BrowseName.Name))
                 {
                     // Keep the target stamp alive only as long as the description. If the model
                     // changed in flight, we cannot prove the returned name is still current.
@@ -1470,7 +1524,7 @@ namespace Opc.Ua.Client
                 }
                 finally
                 {
-                    foreach (var entry in pending)
+                    foreach ((NodeId Id, PendingFetch<ArrayOf<ReferenceDescription>> Fetch) entry in pending)
                     {
                         ReleaseWaiter(entry.Fetch);
                     }
@@ -1667,7 +1721,7 @@ namespace Opc.Ua.Client
             // One level per pass, so a cached hierarchy deeper than the limit
             // is reported as not loaded and the loader applies the limit.
             // Cyclic HasSubtype answers end at the visited set.
-            List<NodeId> level = typeIds.Filter(nodeId => !nodeId.IsNull).ToList();
+            var level = typeIds.Filter(nodeId => !nodeId.IsNull).ToList();
             var visited = new HashSet<NodeId>();
             for (int depth = 0; level.Count > 0; depth++)
             {
@@ -1730,7 +1784,8 @@ namespace Opc.Ua.Client
                 node = entry.Value;
                 return true;
             }
-            if (!m_nodes.TryGet(id, out CacheValue<INode> cached) || cached.Generation != generation ||
+            if (!m_nodes.TryGet(id, out CacheValue<INode> cached) ||
+                cached.Generation != generation ||
                 !IsCurrent(generation))
             {
                 node = null;
@@ -1779,7 +1834,8 @@ namespace Opc.Ua.Client
                 // in this load. The encoding name can be used without reading its target.
                 foreach (ReferenceDescription reference in references.Value)
                 {
-                    if (reference.IsForward && reference.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
+                    if (reference.IsForward &&
+                        reference.ReferenceTypeId == ReferenceTypeIds.HasEncoding &&
                         !reference.NodeId.IsNull)
                     {
                         discovery.Track(reference.NodeId.InnerNodeId);
@@ -1879,7 +1935,10 @@ namespace Opc.Ua.Client
             }
         }
 
-        // Claim under m_cacheLock so a new waiter cannot join a batch after its last waiter leaves.
+        /// <summary>
+        /// Claim under m_cacheLock so a new waiter cannot join a batch after its last waiter leaves.
+        /// </summary>
+        /// <typeparam name="T">The value produced by the pending fetch.</typeparam>
         private static PendingFetch<T> ClaimFetch<T>(
             Dictionary<NodeId, PendingFetch<T>> pendingOperations,
             NodeId id,
@@ -1888,7 +1947,8 @@ namespace Opc.Ua.Client
             out bool isOwner)
         {
             if (pendingOperations.TryGetValue(id, out PendingFetch<T>? existing) &&
-                existing.Generation == generation && existing.Batch.Waiters > 0 &&
+                existing.Generation == generation &&
+                existing.Batch.Waiters > 0 &&
                 !existing.Completion.Task.IsFaulted)
             {
                 isOwner = false;
@@ -2060,13 +2120,18 @@ namespace Opc.Ua.Client
         private readonly HashSet<Discovery> m_activeDiscoveries = [];
         private readonly Lock m_cacheLock = new();
         private readonly int m_capacity;
+
         private readonly ConcurrentDictionary<NodeId, WeakReference<CacheStamp>> m_nodeGenerations =
             new(NodeIdComparer.Default);
+
         private readonly ConditionalWeakTable<ReferenceDescription, CacheStamp> m_encodingTargets = new();
+
         private readonly Dictionary<NodeId, PendingFetch<NodeFetchResult>> m_pendingNodes =
             new(NodeIdComparer.Default);
+
         private readonly Dictionary<NodeId, PendingFetch<ArrayOf<ReferenceDescription>>>
             m_pendingReferences = new(NodeIdComparer.Default);
+
         private long m_browseGeneration;
         private long m_clearGeneration;
         private int m_stampsUntilSweep;

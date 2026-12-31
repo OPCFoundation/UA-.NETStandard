@@ -24,6 +24,9 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// Binds ticket administration to a store and verifies every registered ticket
         /// against out-of-band authority trust before retaining it.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="validator"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void BindToTicketStore(
             this BaseObjectState registrar,
             ITicketStore store,
@@ -39,6 +42,11 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// <summary>
         /// Installs authorized handlers without accepting unverified registrations.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="registrar"/> compares equal to <see langword="null"/>;
+        /// <paramref name="store"/> compares equal to <see langword="null"/>.
+        /// </exception>
         private static void BindToTicketStoreCore(
             BaseObjectState registrar,
             ITicketStore store,
@@ -90,7 +98,7 @@ namespace Opc.Ua.Gds.Server.Onboarding
                 return false;
             }
 
-            NodeId roleId = ExpandedNodeId.ToNodeId(
+            var roleId = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Onboarding.ObjectIds.WellKnownRole_RegistrarAdmin,
                 context.NamespaceUris);
             return !roleId.IsNull && identity.GrantedRoleIds.Contains(roleId);

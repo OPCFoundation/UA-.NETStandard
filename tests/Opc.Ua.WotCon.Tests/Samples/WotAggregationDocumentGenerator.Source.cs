@@ -95,7 +95,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             }
 
             using var stream = new MemoryStream();
-            using (XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings
+            using (var writer = XmlWriter.Create(stream, new XmlWriterSettings
             {
                 Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
                 Indent = true,
@@ -319,6 +319,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
 
         private static readonly string[] s_sourceNames = ["SourceA", "SourceB"];
         private static readonly string[] s_controlOperations = ["Start", "Stop", "Reset"];
+
         private static readonly (string Alarm, string Source)[] s_alarmSources =
         [
             ("Cavitation", "SourceA"),

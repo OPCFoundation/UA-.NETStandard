@@ -39,14 +39,19 @@ internal static class PubSubActionInputs
         for (int i = 0; i < fields.Length; i++)
         {
             PubSubActionInputDraft input = inputs[i];
-            if (input is null || string.IsNullOrWhiteSpace(input.Name) || input.Name.Length > 64 ||
+            if (input is null ||
+                string.IsNullOrWhiteSpace(input.Name) ||
+                input.Name.Length > 64 ||
                 PubSubConfigurationValidation.HasControlCharacters(input.Name) ||
-                !names.Add(input.Name) || input.Text is null || input.Text.Length > 512)
+                !names.Add(input.Name) ||
+                input.Text is null ||
+                input.Text.Length > 512)
             {
                 throw new JsonException("Use unique names and bounded scalar input text.");
             }
             characters += input.Name.Length + input.Text.Length;
-            if (characters > MaxInputCharacters || !IsSupportedType(input.Type) ||
+            if (characters > MaxInputCharacters ||
+                !IsSupportedType(input.Type) ||
                 !StructuredScalarValue.TryParse(input.Type, input.Text, Variant.Null, out Variant value, out _) ||
                 !IsSupportedValue(value))
             {
@@ -71,9 +76,14 @@ internal static class PubSubActionInputs
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (DataSetField field in fields)
         {
-            if (field is null || string.IsNullOrWhiteSpace(field.Name) || field.Name.Length > 64 ||
-                PubSubConfigurationValidation.HasControlCharacters(field.Name) || !names.Add(field.Name) ||
-                field.FieldIndex != -1 || !Enum.IsDefined(field.Encoding) || !IsSupportedValue(field.Value) ||
+            if (field is null ||
+                string.IsNullOrWhiteSpace(field.Name) ||
+                field.Name.Length > 64 ||
+                PubSubConfigurationValidation.HasControlCharacters(field.Name) ||
+                !names.Add(field.Name) ||
+                field.FieldIndex != -1 ||
+                !Enum.IsDefined(field.Encoding) ||
+                !IsSupportedValue(field.Value) ||
                 PubSubValueDisplay.Create(field).Truncated)
             {
                 throw new ArgumentException("Action fields must have unique names and bounded scalar values.",
@@ -84,13 +94,15 @@ internal static class PubSubActionInputs
 
     public static bool IsSupportedType(BuiltInType type)
     {
-        return type is >= BuiltInType.Boolean and <= BuiltInType.ByteString or
+        return type is (>= BuiltInType.Boolean and <= BuiltInType.ByteString) or
             BuiltInType.NodeId or BuiltInType.QualifiedName or BuiltInType.LocalizedText;
     }
 
     public static bool IsSupportedValue(Variant value)
     {
-        return !value.IsNull && value.TypeInfo.IsScalar && IsSupportedType(value.TypeInfo.BuiltInType) &&
+        return !value.IsNull &&
+            value.TypeInfo.IsScalar &&
+            IsSupportedType(value.TypeInfo.BuiltInType) &&
             (!value.TryGetValue(out float single) || float.IsFinite(single)) &&
             (!value.TryGetValue(out double number) || double.IsFinite(number)) &&
             (!value.TryGetValue(out string text) || text.Length <= PubSubConfigurationValidation.MaxValueCharacters) &&

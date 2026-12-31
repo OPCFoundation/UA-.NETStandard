@@ -32,8 +32,8 @@ namespace Opc.Ua.PubSub.Redundancy
         /// </summary>
         public async ValueTask<long> GetActiveFenceAsync(string componentId, CancellationToken cancellationToken)
         {
-            if (await m_coordinator.GetRoleAsync(componentId, cancellationToken).ConfigureAwait(false)
-                != PubSubComponentRole.Active)
+            if (await m_coordinator.GetRoleAsync(componentId, cancellationToken).ConfigureAwait(false) !=
+                PubSubComponentRole.Active)
             {
                 return 0;
             }

@@ -61,7 +61,7 @@ namespace Opc.Ua.History.Tests
         public async Task ErrAcknowledgeConfirmAndAddCommentOnTheConditionTypeReportNodeIdInvalidAsync()
         {
             // Mantis 6944 / 5544: the ConditionType is no condition instance.
-            var arguments = new Variant[]
+            ArrayOf<Variant> arguments = new Variant[]
             {
                 new(new ByteString(new byte[] { 1, 2, 3, 4 })),
                 new(new LocalizedText("en", "comment"))

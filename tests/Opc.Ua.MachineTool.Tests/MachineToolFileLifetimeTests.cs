@@ -91,7 +91,7 @@ namespace Opc.Ua.MachineTool.Tests
                     }).ConfigureAwait(false);
                 var children = new List<BaseInstanceState>();
                 directory.GetChildren(context.Context, children);
-                FileState file = (FileState)children.Find(static child => child is FileState)!;
+                var file = (FileState)children.Find(static child => child is FileState)!;
                 Assert.That(file, Is.Not.Null);
 
                 var endpoint = new Uri($"opc.tcp://localhost:{serverFixture.Port}");

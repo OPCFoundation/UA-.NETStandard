@@ -25,6 +25,7 @@ namespace Opc.Ua.Server.Tests
     {
         private static readonly ITelemetryContext s_telemetry = NUnitTelemetryContext.Create();
         private static readonly DateTime s_now = new(2026, 1, 15, 12, 0, 0, DateTimeKind.Utc);
+
         private static readonly ServerSystemContext s_context =
             new(DeterministicServerMock.Create(out _).Object);
 

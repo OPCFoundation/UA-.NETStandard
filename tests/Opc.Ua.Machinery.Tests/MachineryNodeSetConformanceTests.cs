@@ -398,11 +398,13 @@ namespace Opc.Ua.Machinery.Tests
                 string index = value
                     .Elements()
                     .FirstOrDefault(element => element.Name.LocalName == "NamespaceIndex")?
-                    .Value ?? "0";
+                    .Value ??
+                    "0";
                 string name = value
                     .Elements()
                     .FirstOrDefault(element => element.Name.LocalName == "Name")?
-                    .Value ?? string.Empty;
+                    .Value ??
+                    string.Empty;
                 declared[owner.Attribute("BrowseName")!.Value] = $"{index}:{name}";
             }
             return declared;

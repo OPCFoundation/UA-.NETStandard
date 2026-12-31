@@ -44,6 +44,10 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The deferred apply chain, completed when the last scheduled apply has run.
         /// </summary>
+        /// <remarks>
+        /// It does not wait for cuts that were left to an apply still running, so that
+        /// shutdown never waits for a Method call. <see cref="DrainPendingApplyChangesAsync"/> does.
+        /// </remarks>
         internal Task PendingApplyChangesTask
         {
             get
@@ -59,6 +63,7 @@ namespace Opc.Ua.Server
                 lock (m_context.PendingApplyChangesLock)
                 {
                     m_pendingApplyChangesTask = value;
+                    m_pendingEffectsTask = value;
                 }
             }
         }
@@ -68,7 +73,28 @@ namespace Opc.Ua.Server
         /// </summary>
         public Task DrainPendingApplyChangesAsync(CancellationToken cancellationToken = default)
         {
-            return PendingApplyChangesTask.WaitAsync(cancellationToken);
+            Task pending;
+            lock (m_context.PendingApplyChangesLock)
+            {
+                pending = m_pendingEffectsTask;
+            }
+            return pending.WaitAsync(cancellationToken);
+        }
+
+        /// <summary>
+        /// Drops the cuts that were left to an apply still running, once the shutdown is
+        /// signalled. Shutdown does not wait for that apply, and no channel is cut anymore.
+        /// </summary>
+        internal void ReleaseDeferredWork()
+        {
+            var rotations = new List<PendingCertificateRotation>();
+            var owned = new List<PendingEffects>();
+            lock (m_context.PendingApplyChangesLock)
+            {
+                TakeDeferredRotations(rotations, owned);
+            }
+            DisposeRotations(rotations);
+            CompleteEffects(owned, null);
         }
 
         /// <summary>
@@ -330,6 +356,15 @@ namespace Opc.Ua.Server
             var committedEffects = new PushConfigurationApplyEffects();
             ServiceResult result;
             bool keepRotations = false;
+            bool scheduled = false;
+            BeginApply();
+            using var applyScope = new ApplyScope(() =>
+            {
+                if (!scheduled)
+                {
+                    EndApply();
+                }
+            });
             using var rotationScope = new NodeManagerAmbientScope<RotationCollector>(
                 m_activeRotationCollector, new RotationCollector(rotations));
             try
@@ -389,7 +424,8 @@ namespace Opc.Ua.Server
             List<TrustListChangeEffect> trustListEffects =
                 m_trustMaterial.BuildTrustListEffects(committedEffects.TrustLists);
 
-            if (rotations.Count > 0 || trustListEffects.Count > 0 ||
+            if (rotations.Count > 0 ||
+                trustListEffects.Count > 0 ||
                 (m_applications != null && committedEffects.CertificateGroups.Count > 0))
             {
                 // Schedule the deferred apply: wait a short grace period for
@@ -402,7 +438,9 @@ namespace Opc.Ua.Server
                 // completion handle is exposed via DrainPendingApplyChangesAsync
                 // so tests and hosts can deterministically await the effects
                 // rather than racing the delay.
-                ScheduleDeferredApplyChanges(rotations, trustListEffects, committedEffects.CertificateGroups);
+                scheduled = true;
+                ScheduleDeferredApplyChanges(
+                    rotations, trustListEffects, committedEffects.CertificateGroups);
             }
 
             // OPC 10000-12 §7.8.3: a committed TrustList change updates the
@@ -481,22 +519,31 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Schedules the post-response fan-out for both the server
         /// certificate rotation channel-cuts and the §7.10.9 TrustList
-        /// effects. Chains onto any already-running deferred apply so
-        /// concurrent calls to <see cref="ApplyChangesAsync"/> run
-        /// sequentially.
+        /// effects, and ends the ApplyChanges call. Chains onto any
+        /// already-running deferred apply so concurrent calls to
+        /// <see cref="ApplyChangesAsync"/> run sequentially.
         /// </summary>
         private void ScheduleDeferredApplyChanges(
             List<PendingCertificateRotation> rotations,
             List<TrustListChangeEffect> trustListEffects,
             ArrayOf<NodeId> certificateGroups)
         {
+            var effects = new PendingEffects();
+            // This apply and the earlier ones whose cuts it takes over.
+            var owned = new List<PendingEffects> { effects };
             if (!m_context.TryGetShutdownToken(out CancellationToken shutdownToken))
             {
+                lock (m_context.PendingApplyChangesLock)
+                {
+                    m_runningApplies--;
+                    TakeDeferredRotations(rotations, owned);
+                }
                 // Shutdown already signalled or the surface is being disposed:
                 // skip the post-response effects entirely (they would only run
                 // against listeners/managers being torn down) and release the
                 // captured rotations so nothing leaks.
                 DisposeRotations(rotations);
+                CompleteEffects(owned, null);
                 return;
             }
 
@@ -508,10 +555,17 @@ namespace Opc.Ua.Server
             {
                 previous = m_pendingApplyChangesTask;
                 m_pendingApplyChangesTask = completion.Task;
+                // The effects can complete first, when a shutdown drops the cuts
+                // this apply left to a later one while it still runs itself.
+                m_pendingEffectsTask = Task.WhenAll(completion.Task, effects.Completion.Task);
+                // In the same step, so that an earlier cut always sees this
+                // apply either as running or as scheduled.
+                m_runningApplies--;
             }
 
-            m_context.RunBackground("DeferredApplyChanges", async _ =>
+            bool accepted = m_context.RunBackground("DeferredApplyChanges", async _ =>
             {
+                Exception? failure = null;
                 try
                 {
                     // Wait for any earlier deferred apply to finish to
@@ -527,6 +581,11 @@ namespace Opc.Ua.Server
                             // Errors on the previous task are already
                             // logged; do not propagate to the new one.
                         }
+                    }
+
+                    lock (m_context.PendingApplyChangesLock)
+                    {
+                        TakeDeferredRotations(rotations, owned);
                     }
 
                     TimeSpan gracePeriod = GracePeriod;
@@ -559,13 +618,11 @@ namespace Opc.Ua.Server
                         // the post-response effects entirely so they never run
                         // against listeners/managers that are about to be
                         // disposed. The finally below releases the rotations.
-                        completion.TrySetResult(null);
                         return;
                     }
 
                     if (shutdownToken.IsCancellationRequested)
                     {
-                        completion.TrySetResult(null);
                         return;
                     }
 
@@ -576,70 +633,14 @@ namespace Opc.Ua.Server
                         await m_applications.ApplyChangesAsync(rotations, certificateGroups, trustListEffects)
                             .ConfigureAwait(false);
                         m_context.Logger.ApplyChangesCompleted(0);
-                        completion.TrySetResult(null);
                         return;
                     }
 
-                    ApplicationConfiguration configuration = m_context.Configuration;
-
-                    // Reload the certificate manager only when a server
-                    // application certificate actually rotated. A TrustList-
-                    // only change does not touch the server's own
-                    // certificates, and the validator's directory-backed
-                    // trust stores refresh themselves, so an app-cert reload
-                    // here would be needless work.
-                    if (rotations.Count > 0 &&
-                        configuration.CertificateManager != null)
-                    {
-                        // Deliberately not cancellable: a rotation that has begun
-                        // must finish updating the configuration, otherwise the
-                        // server is left advertising a certificate it no longer has.
-                        await configuration.CertificateManager.UpdateAsync(
-                                configuration.SecurityConfiguration,
-                                configuration.ApplicationUri,
-                                CancellationToken.None)
-                            .ConfigureAwait(false);
-                    }
-
-                    // Force-close affected SecureChannels on every
-                    // transport listener that opted into
-                    // ITransportListenerCertificateRotation.
                     IReadOnlyList<ITransportListener> listeners =
                         (m_context.Server as ITransportListenerRegistryProvider)?.TransportListeners ?? [];
 
-                    int totalCut = 0;
-                    foreach (PendingCertificateRotation rotation in rotations)
-                    {
-                        if (rotation.OldCertificate == null)
-                        {
-                            continue;
-                        }
-
-                        foreach (ITransportListener listener in listeners)
-                        {
-                            if (listener is not ITransportListenerCertificateRotation rotator)
-                            {
-                                continue;
-                            }
-
-                            try
-                            {
-                                IReadOnlyList<string> closed
-                                    = await rotator.CloseChannelsForCertificateAsync(
-                                            rotation.OldCertificate,
-                                            CancellationToken.None)
-                                        .ConfigureAwait(false);
-                                totalCut += closed.Count;
-                            }
-                            catch (Exception ex)
-                            {
-                                m_context.Logger.ListenerFailedToCloseChannels(
-                                    ex,
-                                    listener.ListenerId,
-                                    rotation.CertificateType);
-                            }
-                        }
-                    }
+                    int totalCut = await CutChannelsOfReplacedCertificatesAsync(
+                        rotations, owned, listeners, completion.Task).ConfigureAwait(false);
 
                     m_context.Logger.ApplyChangesCompleted(totalCut);
 
@@ -677,19 +678,62 @@ namespace Opc.Ua.Server
                     // TrustListOutOfDate alarms, so re-evaluate now that the new
                     // certificate has been reloaded from disk.
                     ReevaluateCertificateAlarms();
-
-                    completion.TrySetResult(null);
                 }
                 catch (Exception ex)
                 {
                     m_context.Logger.ApplyChangesUpdateFailed(ex);
-                    completion.TrySetException(ex);
+                    failure = ex;
                 }
                 finally
                 {
                     DisposeRotations(rotations);
+                    // Set before the chain continues: the apply that took over
+                    // the cuts reports it.
+                    effects.Failure = failure;
+                    if (failure == null)
+                    {
+                        completion.TrySetResult(null);
+                    }
+                    else
+                    {
+                        completion.TrySetException(failure);
+                    }
+                    CompleteEffects(owned, failure);
                 }
             });
+            if (!accepted)
+            {
+                // Disposed since the token was read.
+                _ = ReleaseRejectedApplyAsync(previous, completion, rotations, owned);
+            }
+        }
+
+        /// <summary>
+        /// Completes a scheduled apply that never runs because the push surface was disposed.
+        /// Like a worker it waits for the earlier applies, which can still leave cuts to it.
+        /// </summary>
+        private async Task ReleaseRejectedApplyAsync(
+            Task previous,
+            TaskCompletionSource<object?> completion,
+            List<PendingCertificateRotation> rotations,
+            List<PendingEffects> owned)
+        {
+            try
+            {
+                await previous.ConfigureAwait(false);
+            }
+            catch
+            {
+                // The earlier apply logged and reported its error.
+            }
+
+            lock (m_context.PendingApplyChangesLock)
+            {
+                TakeDeferredRotations(rotations, owned);
+            }
+            DisposeRotations(rotations);
+            completion.TrySetResult(null);
+            CompleteEffects(owned, null);
         }
 
         /// <summary>
@@ -709,6 +753,194 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Reloads the application certificates and closes the SecureChannels that were
+        /// negotiated against a replaced one. Returns the number of closed channels.
+        /// </summary>
+        /// <remarks>
+        /// While a later apply is running, the registry may show certificates that the apply
+        /// rolls back, and the client still needs its channel to receive the response. The
+        /// cut is therefore left to that apply, and is evaluated again when one started
+        /// in the meantime. It does not lock out an apply: the restart of an HTTPS host
+        /// waits for the requests in flight, which may include that ApplyChanges call.
+        /// </remarks>
+        private async Task<int> CutChannelsOfReplacedCertificatesAsync(
+            List<PendingCertificateRotation> rotations,
+            List<PendingEffects> owned,
+            IReadOnlyList<ITransportListener> listeners,
+            Task ownTask)
+        {
+            int totalCut = 0;
+            while (rotations.Count > 0 && !TryDeferToLaterApply(rotations, owned, ownTask, out long generation))
+            {
+                ApplicationConfiguration configuration = m_context.Configuration;
+                if (configuration.CertificateManager != null)
+                {
+                    // Deliberately not cancellable: a rotation that has begun
+                    // must finish updating the configuration, otherwise the
+                    // server is left advertising a certificate it no longer has.
+                    await configuration.CertificateManager.UpdateAsync(
+                            configuration.SecurityConfiguration,
+                            configuration.ApplicationUri,
+                            CancellationToken.None)
+                        .ConfigureAwait(false);
+                }
+
+                // The listeners select the channels by certificate and decide
+                // which of them are affected, so one call per certificate is enough.
+                var handled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (PendingCertificateRotation rotation in rotations)
+                {
+                    if (rotation.OldCertificate == null || !handled.Add(rotation.OldCertificate.Thumbprint))
+                    {
+                        continue;
+                    }
+
+                    foreach (ITransportListener listener in listeners)
+                    {
+                        if (listener is not ITransportListenerCertificateRotation rotator)
+                        {
+                            continue;
+                        }
+                        if (HasApplyStartedSince(generation))
+                        {
+                            break;
+                        }
+
+                        try
+                        {
+                            IReadOnlyList<string> closed = await rotator
+                                .CloseChannelsForCertificateAsync(rotation.OldCertificate, CancellationToken.None)
+                                .ConfigureAwait(false);
+                            totalCut += closed.Count;
+                        }
+                        catch (Exception ex)
+                        {
+                            m_context.Logger.ListenerFailedToCloseChannels(
+                                ex, listener.ListenerId, rotation.CertificateType);
+                        }
+                    }
+                }
+
+                if (!HasApplyStartedSince(generation))
+                {
+                    break;
+                }
+            }
+            return totalCut;
+        }
+
+        /// <summary>
+        /// Leaves the rotations to a later apply that is running or scheduled, if there is one.
+        /// Otherwise returns the generation to detect an apply that starts during the cut.
+        /// During a shutdown the caller keeps and releases them: no later apply cuts channels.
+        /// </summary>
+        private bool TryDeferToLaterApply(
+            List<PendingCertificateRotation> rotations,
+            List<PendingEffects> owned,
+            Task ownTask,
+            out long generation)
+        {
+            lock (m_context.PendingApplyChangesLock)
+            {
+                generation = m_applyGeneration;
+                if (m_runningApplies == 0 && ReferenceEquals(m_pendingApplyChangesTask, ownTask))
+                {
+                    return false;
+                }
+                // Checked under the lock: a shutdown signalled after this finds the
+                // rotations in the deferred list.
+                if (!m_context.TryGetShutdownToken(out _))
+                {
+                    return true;
+                }
+                m_deferredRotations.AddRange(rotations);
+                rotations.Clear();
+                m_deferredEffects.AddRange(owned);
+                owned.Clear();
+                return true;
+            }
+        }
+
+        private bool HasApplyStartedSince(long generation)
+        {
+            lock (m_context.PendingApplyChangesLock)
+            {
+                return m_applyGeneration != generation;
+            }
+        }
+
+        /// <summary>
+        /// Marks an ApplyChanges call as running, before it commits anything.
+        /// </summary>
+        private void BeginApply()
+        {
+            lock (m_context.PendingApplyChangesLock)
+            {
+                m_runningApplies++;
+                m_applyGeneration++;
+            }
+        }
+
+        /// <summary>
+        /// Ends an ApplyChanges call that scheduled no effects of its own.
+        /// </summary>
+        /// <remarks>
+        /// Its response needs a grace period too when an earlier apply can still close
+        /// channels. An empty apply is then scheduled, which the pending cuts are left to.
+        /// </remarks>
+        private void EndApply()
+        {
+            lock (m_context.PendingApplyChangesLock)
+            {
+                bool cutsPending = m_applications == null &&
+                    (m_deferredRotations.Count > 0 || !m_pendingApplyChangesTask.IsCompleted);
+                if (m_runningApplies > 1 || !cutsPending)
+                {
+                    m_runningApplies--;
+                    return;
+                }
+            }
+            // Counts as running until the empty apply is scheduled.
+            ScheduleDeferredApplyChanges([], [], []);
+        }
+
+        /// <summary>
+        /// Moves the rotations that an earlier cut left behind to <paramref name="rotations"/>,
+        /// and the applies waiting for them to <paramref name="owned"/>.
+        /// Called with the pending-apply lock held.
+        /// </summary>
+        private void TakeDeferredRotations(
+            List<PendingCertificateRotation> rotations,
+            List<PendingEffects> owned)
+        {
+            rotations.InsertRange(0, m_deferredRotations);
+            m_deferredRotations.Clear();
+            owned.AddRange(m_deferredEffects);
+            m_deferredEffects.Clear();
+        }
+
+        /// <summary>
+        /// Reports the effects of the applies as complete. An apply that failed itself
+        /// reports its own error rather than that of the apply that took over its cuts.
+        /// </summary>
+        private static void CompleteEffects(List<PendingEffects> owned, Exception? failure)
+        {
+            foreach (PendingEffects effects in owned)
+            {
+                Exception? error = effects.Failure ?? failure;
+                if (error == null)
+                {
+                    effects.Completion.TrySetResult(null);
+                }
+                else
+                {
+                    effects.Completion.TrySetException(error);
+                }
+            }
+            owned.Clear();
+        }
+
+        /// <summary>
         /// Disposes the captured old-certificate references of every pending
         /// rotation, tolerating a <see langword="null"/> reference.
         /// </summary>
@@ -724,7 +956,17 @@ namespace Opc.Ua.Server
         private readonly IServerPushContext m_context;
         private readonly PushConfigurationTrustMaterial m_trustMaterial;
         private readonly ManagedApplicationPush? m_applications;
+
+        /// <summary>
+        /// The rotations whose channel cut was left to a later apply. Like the
+        /// fields below, guarded by <see cref="IServerPushContext.PendingApplyChangesLock"/>.
+        /// </summary>
+        private readonly List<PendingCertificateRotation> m_deferredRotations = [];
+        private readonly List<PendingEffects> m_deferredEffects = [];
+        private int m_runningApplies;
+        private long m_applyGeneration;
         private Task m_pendingApplyChangesTask = Task.CompletedTask;
+        private Task m_pendingEffectsTask = Task.CompletedTask;
         private Task m_pendingResetTask = Task.CompletedTask;
 
         /// <summary>The revocable rotation collector for the current apply callback.</summary>
@@ -737,6 +979,29 @@ namespace Opc.Ua.Server
         /// </summary>
         /// <param name="Rotations">The callback's collection, or null when no scope is active.</param>
         private readonly record struct RotationCollector(List<PendingCertificateRotation>? Rotations);
+
+        /// <summary>
+        /// Completes when all effects of a deferred apply have run, also those
+        /// that were left to a later apply.
+        /// </summary>
+        private sealed class PendingEffects
+        {
+            public TaskCompletionSource<object?> Completion { get; } =
+                new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public Exception? Failure { get; set; }
+        }
+
+        /// <summary>
+        /// Runs an action when an ApplyChanges call ends.
+        /// </summary>
+        private sealed class ApplyScope(Action end) : IDisposable
+        {
+            public void Dispose()
+            {
+                end();
+            }
+        }
     }
 
     /// <summary>

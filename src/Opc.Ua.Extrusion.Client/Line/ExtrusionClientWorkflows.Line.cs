@@ -16,6 +16,9 @@ namespace Opc.Ua.Extrusion.Client
         /// <summary>
         /// Opens the exact OPC 40084-2 group/job methods, not a Machinery or ISA-95 replacement.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="line"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<JobGroupsTypeClient> JobsAsync(
             this ExtrusionLine_InterfaceTypeClient line,
             CancellationToken cancellationToken = default)

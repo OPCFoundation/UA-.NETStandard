@@ -212,12 +212,15 @@ namespace MachineToolSample.Server
                 ? StatusCodes.BadResourceUnavailable : StatusCodes.Good;
         }
 
-        private static EUInformation Unit(int id, string symbol) => new()
+        private static EUInformation Unit(int id, string symbol)
         {
-            NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
-            UnitId = id,
-            DisplayName = new LocalizedText(symbol)
-        };
+            return new()
+            {
+                NamespaceUri = "http://www.opcfoundation.org/UA/units/un/cefact",
+                UnitId = id,
+                DisplayName = new LocalizedText(symbol)
+            };
+        }
 
         private readonly ServerOptions m_options;
         private readonly TimeProvider m_clock;

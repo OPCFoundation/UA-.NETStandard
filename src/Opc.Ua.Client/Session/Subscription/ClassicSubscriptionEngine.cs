@@ -744,7 +744,7 @@ namespace Opc.Ua.Client
                 if (notificationMessage.NotificationData.Count > 0)
                 {
                     Subscription? owner = republished ? FindSubscription(subscriptionId) : null;
-                    var handle = owner != null
+                    AcknowledgementHandle handle = owner != null
                         ? new AcknowledgementHandle(owner.GetAcknowledgementScope(), notificationMessage.SequenceNumber)
                         : default;
                     if (!republished || !m_endedRepublishHandles.Contains(handle))
@@ -934,9 +934,11 @@ namespace Opc.Ua.Client
 
                 // update subscription cache with the scope tracked at receipt, so the
                 // delivered notifications carry the handle the engine acknowledges.
+                var delivery = m_context as INotificationDelivery;
                 bool raiseNotification = republished
-                    ? subscription.SaveRepublishedMessageInCache(notificationMessage, receivedScope)
-                    : subscription.SaveMessageInCache(availableSequenceNumbers, notificationMessage, receivedScope);
+                    ? subscription.SaveRepublishedMessageInCache(notificationMessage, receivedScope, delivery)
+                    : subscription.SaveMessageInCache(
+                        availableSequenceNumbers, notificationMessage, receivedScope, delivery);
 
                 // raise the notification, when a handler was attached when the message
                 // was saved: the subscription can return the buffers of a message that
@@ -1143,6 +1145,22 @@ namespace Opc.Ua.Client
         }
 
         /// <summary>
+        /// Returns a transfer reservation to the normal acknowledgement policy only for the original claim.
+        /// </summary>
+        internal AcknowledgementScope? CompleteTransferredDelivery(
+            Subscription subscription, long claim, uint subscriptionId, uint sequenceNumber)
+        {
+            lock (m_acknowledgementsToSendLock)
+            {
+                if (!ReferenceEquals(subscription, FindSubscription(subscriptionId)) || subscription.IdClaim != claim)
+                {
+                    return null;
+                }
+                return AddAcknowledgementToSend(m_acknowledgementsToSend, subscriptionId, sequenceNumber);
+            }
+        }
+
+        /// <summary>
         /// Gets the session's acknowledgement configuration, or <c>null</c>.
         /// </summary>
         private SessionAcknowledgements? Acknowledgements =>
@@ -1270,7 +1288,7 @@ namespace Opc.Ua.Client
             task.ContinueWith(
                 static (completed, state) =>
                 {
-                    var (engine, count) = ((ClassicSubscriptionEngine, int))state!;
+                    (ClassicSubscriptionEngine? engine, int count) = ((ClassicSubscriptionEngine, int))state!;
                     if (completed.IsFaulted)
                     {
                         engine.m_logger.AcknowledgementDecisionFailed(completed.Exception, count);
@@ -1918,7 +1936,8 @@ namespace Opc.Ua.Client
                     if (!m_outstandingHandles.Add(handle))
                     {
                         // Already pending or in flight: a second entry would end twice.
-                        if (enqueue && m_republishReservedAcknowledgements.Remove(
+                        if (enqueue &&
+                            m_republishReservedAcknowledgements.Remove(
                                 handle,
                                 out SubscriptionAcknowledgement? reserved))
                         {
@@ -1993,7 +2012,8 @@ namespace Opc.Ua.Client
                         acknowledgement => acknowledgement.SubscriptionId == subscriptionId)
                 ];
                 before = m_acknowledgementsToSend.Count(
-                    acknowledgement => acknowledgement.SubscriptionId == subscriptionId) + reserved.Count;
+                    acknowledgement => acknowledgement.SubscriptionId == subscriptionId) +
+                    reserved.Count;
                 if (before == 0)
                 {
                     return 0;
@@ -2448,5 +2468,4 @@ namespace Opc.Ua.Client
             StatusCode statusCode,
             NodeId sessionId);
     }
-
 }

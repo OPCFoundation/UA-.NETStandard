@@ -449,7 +449,7 @@ namespace Opc.Ua.Client.ComplexTypes
                             PropertyInfo.SetValue(o, null);
                             return;
                         }
-                        Array structureArray = Array.CreateInstance(
+                        var structureArray = Array.CreateInstance(
                             PropertyInfo.PropertyType.GetElementType()!, structures.Count);
                         Array.Copy(structures.ToArray()!, structureArray, structures.Count);
                         PropertyInfo.SetValue(o, structureArray);
@@ -558,7 +558,7 @@ namespace Opc.Ua.Client.ComplexTypes
                             SetMatrixValue(o, structures.CreateArrayInstance());
                             return;
                         }
-                        Array structureArray = Array.CreateInstance(
+                        var structureArray = Array.CreateInstance(
                             PropertyInfo.PropertyType.GetElementType()!, structures.Dimensions);
                         Array.Copy(structures.CreateArrayInstance()!, structureArray, structures.Count);
                         PropertyInfo.SetValue(o, structureArray);
@@ -691,7 +691,9 @@ namespace Opc.Ua.Client.ComplexTypes
             return TypeInfo.GetDataTypeId(type, namespaceTable);
         }
 
-        // Published as a whole: an ExpandedNodeId is not written atomically.
+        /// <summary>
+        /// Published as a whole: an ExpandedNodeId is not written atomically.
+        /// </summary>
         private volatile StrongBox<ExpandedNodeId>? m_declaredDataTypeId;
         private volatile bool m_dataTypeIdFromNamespaceTable;
     }

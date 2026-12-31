@@ -69,7 +69,7 @@ namespace Opc.Ua.Aot.Tests
                 ["values"] = new List<object?> { 1, 2.5, "three", null }
             });
 
-            using JsonDocument document = JsonDocument.Parse(json);
+            using var document = JsonDocument.Parse(json);
             JsonElement root = document.RootElement;
 
             await Assert.That(root.GetProperty("error").GetBoolean()).IsTrue();
@@ -97,7 +97,7 @@ namespace Opc.Ua.Aot.Tests
 
             CallToolResult result = McpCompanionTools.Result(payload);
             string text = ((TextContentBlock)result.Content[0]).Text;
-            using JsonDocument document = JsonDocument.Parse(text);
+            using var document = JsonDocument.Parse(text);
             JsonElement root = document.RootElement;
 
             await Assert.That(result.IsError ?? false).IsFalse();
@@ -127,7 +127,8 @@ namespace Opc.Ua.Aot.Tests
         {
             return AppContext.TryGetSwitch(
                 "System.Text.Json.JsonSerializer.IsReflectionEnabledByDefault",
-                out bool enabled) && enabled;
+                out bool enabled) &&
+                enabled;
         }
 
         private static IReadOnlyList<McpServerTool> ResolveTools(IServiceCollection services)

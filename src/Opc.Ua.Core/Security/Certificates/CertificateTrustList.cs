@@ -161,5 +161,4 @@ namespace Opc.Ua
             Message = "Could not load certificates from store: {StorePath}.")]
         public static partial void CertificateTrustListLogMessage0(this ILogger logger, [FilePath] string? storePath);
     }
-
 }

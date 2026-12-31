@@ -4,6 +4,7 @@
 using System;
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
@@ -50,7 +51,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.ResponseLimit(maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 FileSystemClient files = await FilesAsync(client, node, root, 1, ct).ConfigureAwait(false);
                 UaDirectoryInfo directory = await files.GetDirectoryAsync(target, ct).ConfigureAwait(false);
                 var entries = new JsonArray();
@@ -102,7 +103,7 @@ namespace Opc.Ua.Mcp.Tools
                 MachineToolParameters.ResponseLimit(maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 FileSystemClient files = await FilesAsync(client, node, root, maximumBytes, ct).ConfigureAwait(false);
                 UaFileInfo file = await files.GetFileAsync(target, ct).ConfigureAwait(false);
                 await file.RefreshAsync(ct).ConfigureAwait(false);
@@ -181,7 +182,7 @@ namespace Opc.Ua.Mcp.Tools
                     MachineToolServiceJson.FileReceipt(operation, bytes.Length), maximumResponseBytes);
                 ArgumentNullException.ThrowIfNull(accessor);
                 MachineToolClient client = accessor.CreateClient(sessionName);
-                await using var lifetime = client.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable lifetime = client.ConfigureAwait(false);
                 FileSystemClient files = await FilesAsync(client, node, root, maximumBytes, ct).ConfigureAwait(false);
                 switch (operation)
                 {

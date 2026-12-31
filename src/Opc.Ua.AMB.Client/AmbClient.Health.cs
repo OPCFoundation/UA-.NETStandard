@@ -570,8 +570,10 @@ namespace Opc.Ua.AMB.Client
                     AmbConditionFields.PotentialRootCauses =>
                         value.TryGetValue(out ArrayOf<RootCauseDataType> _, Session.MessageContext),
                     AmbConditionFields.EstimatedDowntime => value.TryGetValue(out double downtime) &&
-                        !double.IsNaN(downtime) && !double.IsInfinity(downtime) &&
-                        downtime >= 0 && downtime <= TimeSpan.MaxValue.TotalMilliseconds,
+                        !double.IsNaN(downtime) &&
+                        !double.IsInfinity(downtime) &&
+                        downtime >= 0 &&
+                        downtime <= TimeSpan.MaxValue.TotalMilliseconds,
                     AmbConditionFields.MaintenanceSupplier or AmbConditionFields.QualificationOfPersonnel =>
                         value.TryGetValue<NameNodeIdDataType>(out NameNodeIdDataType? _, Session.MessageContext) ||
                         IsNullStructure(value),

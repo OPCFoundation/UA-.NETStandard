@@ -43,7 +43,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns(historian.Object);
             var namespaces = new NamespaceTable();
             var serverUris = new StringTable();
-            var telemetry = new Mock<ITelemetryContext>().Object;
+            ITelemetryContext telemetry = new Mock<ITelemetryContext>().Object;
             var encodeableFactory = (EncodeableFactory)EncodeableFactory.Create();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
             server.SetupGet(value => value.ServerUris).Returns(serverUris);
@@ -287,7 +287,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .SetupGet(value => value.HistorianRegistry)
                 .Returns(historian.Object);
             var serverUris = new StringTable();
-            var telemetry = new Mock<ITelemetryContext>().Object;
+            ITelemetryContext telemetry = new Mock<ITelemetryContext>().Object;
             var encodeableFactory = (EncodeableFactory)EncodeableFactory.Create();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
             server.SetupGet(value => value.ServerUris).Returns(serverUris);
@@ -823,7 +823,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 using var context = new OperationContext(
                     new RequestHeader(), null, RequestType.Read, RequestLifetime.None);
                 var start = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-                Task capture = Task.Run(async () =>
+                var capture = Task.Run(async () =>
                 {
                     await start.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
                     try
@@ -834,7 +834,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     {
                     }
                 }, timeout.Token);
-                Task owner = Task.Run(async () =>
+                var owner = Task.Run(async () =>
                 {
                     await start.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
                     if (dispose)

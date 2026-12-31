@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -104,7 +105,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
                     all.Add(request.Plan.Omissions[i]);
                 }
                 all.AddRange(applyOmissions);
-                ArrayOf<string> omissions = all.ToArrayOf();
+                var omissions = all.ToArrayOf();
                 var handle = new WotViewProjectionHandle(
                     request.ResourceXid,
                     request.ViewNodeId,
@@ -196,9 +197,10 @@ namespace Opc.Ua.WotCon.Server.Materialization
             IPreparedChanges prepared = await m_lifecycle
                 .PrepareAsync([LifecycleChange.Add(factory)], cancellationToken)
                 .ConfigureAwait(false);
-            await using var preparedLifetime = prepared.ConfigureAwait(false);
-            WotProjectionViewNodeManager candidate = factory.Created ?? throw new InvalidOperationException(
-                "The projection-view NodeManager factory did not create a NodeManager.");
+            await using ConfiguredAsyncDisposable preparedLifetime = prepared.ConfigureAwait(false);
+            WotProjectionViewNodeManager candidate = factory.Created ??
+                throw new InvalidOperationException(
+                    "The projection-view NodeManager factory did not create a NodeManager.");
             LifecycleResult result = await prepared
                 .CommitAsync(null, () => m_manager = candidate, cancellationToken).ConfigureAwait(false);
             m_initializationFailure = result.Issues.IsEmpty ? result.CleanupFailure : null;

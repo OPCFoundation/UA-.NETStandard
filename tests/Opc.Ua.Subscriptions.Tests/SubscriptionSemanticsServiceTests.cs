@@ -126,7 +126,7 @@ namespace Opc.Ua.Subscriptions.Tests
         public async Task PublishWithoutOwnSubscriptionsIgnoresOtherSessionsAsync(
             bool otherHasSubscription, bool deletedOwnSubscription)
         {
-            using var other = await OpenAuxSessionAsync().ConfigureAwait(false);
+            using Client.ISession other = await OpenAuxSessionAsync().ConfigureAwait(false);
             uint otherId = 0;
             if (otherHasSubscription)
             {
@@ -211,7 +211,7 @@ namespace Opc.Ua.Subscriptions.Tests
                 Assert.That(subscription.ReadDiagnostics(d => d.RepublishMessageRequestCount), Is.EqualTo(2));
                 Assert.That(subscription.ReadDiagnostics(d => d.RepublishMessageCount), Is.EqualTo(1));
 
-                using var other = await OpenAuxSessionAsync().ConfigureAwait(false);
+                using Client.ISession other = await OpenAuxSessionAsync().ConfigureAwait(false);
                 try
                 {
                     ServiceResultException denied = await Assert.ThrowsAsync<ServiceResultException>(async () =>

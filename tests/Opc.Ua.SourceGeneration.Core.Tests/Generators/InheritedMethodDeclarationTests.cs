@@ -56,7 +56,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                     ModelDesign = producer,
                     OutputFolder = string.Empty,
                     Telemetry = telemetry,
-                    Options = new GeneratorOptions { OmitFluentApi = true }
+                    Options = new GeneratorOptions
+                    {
+                        NodeStateFormat = NodeStateFormat.Code,
+                        OmitFluentApi = true
+                    }
                 });
                 dependencyGenerator.Emit();
                 string payloadCode = Encoding.UTF8.GetString(files.Get(files.CreatedFiles.Single(
@@ -64,7 +68,7 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 AttributeSyntax attribute = CSharpSyntaxTree.ParseText(payloadCode).GetRoot()
                     .DescendantNodes().OfType<AttributeSyntax>().Single();
                 var literal = (LiteralExpressionSyntax)attribute.ArgumentList!.Arguments.Last().Expression;
-                ModelDependencyV1? payload = ModelDependencyV1.FromBase64Payload(literal.Token.ValueText);
+                var payload = ModelDependencyV1.FromBase64Payload(literal.Token.ValueText);
                 Assert.That(payload, Is.Not.Null);
                 dependencies.Add("http://test.org/UA/MethodBase/", payload!);
             }
@@ -84,7 +88,11 @@ namespace Opc.Ua.SourceGeneration.Generator.Tests
                 ModelDesign = model,
                 OutputFolder = string.Empty,
                 Telemetry = telemetry,
-                Options = new GeneratorOptions { OmitFluentApi = true }
+                Options = new GeneratorOptions
+                {
+                    NodeStateFormat = NodeStateFormat.Code,
+                    OmitFluentApi = true
+                }
             });
             generator.Emit();
             string code = Encoding.UTF8.GetString(files.Get(files.CreatedFiles.Single(

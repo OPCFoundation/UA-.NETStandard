@@ -20,6 +20,8 @@ namespace Opc.Ua.AutoID.Tests
         /// <summary>
         /// Bounds two serialized operations, releases their gate and drains each before disposing the reader.
         /// </summary>
+        /// <typeparam name="TFirst">The first operation's result type.</typeparam>
+        /// <typeparam name="TSecond">The second operation's result type.</typeparam>
         public static async Task RunSerializedAsync<TFirst, TSecond>(
             AutoIdReader reader,
             Func<Task<TFirst>> first,
@@ -135,6 +137,7 @@ namespace Opc.Ua.AutoID.Tests
         /// <summary>
         /// Releases the gate and drains the operation and reader disposal independently after the assertions.
         /// </summary>
+        /// <typeparam name="T">The reader operation's result type.</typeparam>
         public static async Task RunAsync<T>(
             AutoIdReader reader,
             Func<Task<T>> operation,
@@ -252,6 +255,7 @@ namespace Opc.Ua.AutoID.Tests
         /// <summary>
         /// Bounds the invocation and its retained observer before reading a successful result.
         /// </summary>
+        /// <typeparam name="T">The admitted invocation's result type.</typeparam>
         private static async Task<T> DrainAsync<T>(Task<Task<T>> invocation, Task<Exception?> observer)
         {
             Task<T> admitted = await invocation.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);

@@ -21,6 +21,9 @@ namespace Opc.Ua.Server.Network
         /// <summary>
         /// Adds a physical or layered interface with its optional capabilities.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="networkInterface"/> is <see langword="null"/>.
+        /// </exception>
         public NetworkModelBuilder AddInterface(NetworkInterfaceSnapshot networkInterface)
         {
             if (networkInterface is null)
@@ -34,6 +37,9 @@ namespace Opc.Ua.Server.Network
         /// <summary>
         /// Adds a priority table that interfaces can reference by stable identity.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="table"/> is <see langword="null"/>.
+        /// </exception>
         public NetworkModelBuilder AddMappingTable(NetworkMappingTableSnapshot table)
         {
             if (table is null)
@@ -47,6 +53,9 @@ namespace Opc.Ua.Server.Network
         /// <summary>
         /// Adds a talker or listener with its traffic, reservation and interface parameters.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="stream"/> is <see langword="null"/>.
+        /// </exception>
         public NetworkModelBuilder AddStream(NetworkStreamSnapshot stream)
         {
             if (stream is null)

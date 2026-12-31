@@ -378,7 +378,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task CallAsyncWithGoodResultReturnsOutputArgumentsAsync()
         {
-            var capturedRequests = ArrayOf<CallMethodRequest>.Empty;
+            ArrayOf<CallMethodRequest> capturedRequests = ArrayOf<CallMethodRequest>.Empty;
             using ISession session = CreateSession(
                 callResponseFactory: requests =>
                 {
@@ -440,7 +440,7 @@ namespace Opc.Ua.Client.Tests
         [Test]
         public async Task ResendDataAsyncReturnsStatusPerSubscriptionAsync()
         {
-            var capturedRequests = ArrayOf<CallMethodRequest>.Empty;
+            ArrayOf<CallMethodRequest> capturedRequests = ArrayOf<CallMethodRequest>.Empty;
             using ISession session = CreateSession(
                 callResponseFactory: requests =>
                 {

@@ -18,6 +18,7 @@ using Opc.Ua.GMS.Client;
 using Opc.Ua.GMS.Contracts;
 using Opc.Ua.GMS.Server;
 using Opc.Ua.ISA95.Server.Providers;
+using Opc.Ua.Machinery.Jobs;
 using Opc.Ua.Machinery.Result;
 using Opc.Ua.Machinery.Server;
 using Opc.Ua.Machinery.Server.Builders;
@@ -191,8 +192,8 @@ namespace Opc.Ua.Machinery.Tests.Integration
         {
             await using var fixture = new CompanionSuiteFixture();
             await fixture.StartAsync().ConfigureAwait(false);
-            await using var firstSource = JobSource("LEFT.NC");
-            await using var secondSource = JobSource("RIGHT.NC");
+            await using MachineToolJobSource firstSource = JobSource("LEFT.NC");
+            await using MachineToolJobSource secondSource = JobSource("RIGHT.NC");
             await using MachineToolRuntime<MachineToolState> first = await JobMachine(fixture.Context, "JobsLeft",
                 firstSource).BuildAsync().ConfigureAwait(false);
             await using MachineToolRuntime<MachineToolState> second = await JobMachine(fixture.Context, "JobsRight",
@@ -235,10 +236,12 @@ namespace Opc.Ua.Machinery.Tests.Integration
             Assert.That(right.ActiveProgram.Name.StatusCode, Is.EqualTo(StatusCodes.BadWaitingForInitialData));
             Assert.That(right.ActiveProgram.Name.WrappedValue.IsNull, Is.True);
             Assert.That(left.ActiveProgram.Name.StatusCode, Is.EqualTo(StatusCodes.UncertainSubstituteValue));
-            var capture = await firstSource.CaptureAsync().ConfigureAwait(false);
+            MachineToolJobSourceCapture capture = await firstSource.CaptureAsync().ConfigureAwait(false);
             Assert.That((await firstSource.ReceiveJobResponseAsync(new V2.ISA95JobResponseDataType
             {
-                JobResponseID = "LeftResponse", JobOrderID = "SameOrder", JobState = capture.JobOrders[0].State
+                JobResponseID = "LeftResponse",
+                JobOrderID = "SameOrder",
+                JobState = capture.JobOrders[0].State
             }).ConfigureAwait(false)).ReturnStatus, Is.EqualTo(Isa95JobReturnStatus.Success));
             V2.ISA95JobResponseProviderObjectTypeClient? responses = await firstManagement
                 .GetJobOrderResultsAsync(fixture.Telemetry).ConfigureAwait(false);
@@ -266,7 +269,7 @@ namespace Opc.Ua.Machinery.Tests.Integration
         {
             await using var fixture = new CompanionSuiteFixture();
             await fixture.StartAsync().ConfigureAwait(false);
-            await using var source = JobSource("PAIRED.NC");
+            await using MachineToolJobSource source = JobSource("PAIRED.NC");
             MachineToolBuilder<MachineToolState> builder = fixture.Context.AddMachineTool("MissingPair")
                 .WithProvider(source)
                 .WithIdentification(identity => CompanionSuiteData.Identify(identity, "MissingPair"))
@@ -579,7 +582,9 @@ namespace Opc.Ua.Machinery.Tests.Integration
                 .WithFeatures(MachineToolFeatures.Production | MachineToolFeatures.DynamicProductionPlan)
                 .WithJobManagement(new MachineToolJobManagementOptions
                 {
-                    Receiver = source, ResponseProvider = source, Catalog = source
+                    Receiver = source,
+                    ResponseProvider = source,
+                    Catalog = source
                 });
         }
 

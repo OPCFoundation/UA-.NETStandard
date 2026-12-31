@@ -16,10 +16,10 @@ using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.Client.TestFramework;
 using Opc.Ua.Client.Tests.SessionContexts;
-using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Gds.Server.Hosting;
 using Opc.Ua.Gds.Server.Onboarding;
 using Opc.Ua.Security.Certificates;
+using Opc.Ua.Server.TestFramework;
 using Opc.Ua.Tests;
 using Quickstarts.ReferenceServer;
 
@@ -85,7 +85,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [TestCase(false, "endpoint")]
         public void ManagedVerifierSynchronousNullGuardsPreserveParameterNames(bool constructor, string parameterName)
         {
-            var factory = Factory(null);
+            Mock<ISessionFactory> factory = Factory(null);
             ArgumentNullException? error = Assert.Throws<ArgumentNullException>(() =>
             {
                 if (constructor)
@@ -110,7 +110,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public async Task ManagedVerifierAsyncNullGuardsPreserveParameterNames(
             bool nullApplication, string parameterName)
         {
-            var factory = Factory(null);
+            Mock<ISessionFactory> factory = Factory(null);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
             ApplicationDescription application = nullApplication ? null! : Application();
@@ -132,7 +132,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             string transportProfile,
             string endpointUrl)
         {
-            var factory = Factory(null);
+            Mock<ISessionFactory> factory = Factory(null);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
             var endpoint = new EndpointDescription
@@ -165,7 +165,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             string transportProfile,
             string endpointUrl)
         {
-            ByteString applicationCertificate = ByteString.From(m_certificate.RawData.AsSpan());
+            var applicationCertificate = ByteString.From(m_certificate.RawData.AsSpan());
             var endpoint = new EndpointDescription
             {
                 EndpointUrl = endpointUrl,
@@ -175,9 +175,9 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 TransportProfileUri = transportProfile,
                 ServerCertificate = applicationCertificate
             };
-            using var channel = new Mock<ITransportChannel>().Object;
+            using ITransportChannel channel = new Mock<ITransportChannel>().Object;
             Mock.Get(channel).SetupGet(value => value.EndpointDescription).Returns(endpoint);
-            var factory = Factory(channel);
+            Mock<ISessionFactory> factory = Factory(channel);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
 
@@ -211,7 +211,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             string endpointUrl,
             bool pinTls)
         {
-            ByteString applicationCertificate = ByteString.From(m_certificate.RawData.AsSpan());
+            var applicationCertificate = ByteString.From(m_certificate.RawData.AsSpan());
             using Certificate tlsCertificate = CertificateBuilder.Create("CN=TLS Terminator")
                 .AddExtension(new X509SubjectAltNameExtension("urn:test:tls", ["localhost"]))
                 .CreateForRSA();
@@ -226,7 +226,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 .Callback(() => tlsPolicySelected = true);
             channel.SetupGet(value => value.EndpointDescription).Returns(endpoint);
             channel.Setup(value => value.Dispose());
-            var factory = Factory(channel.Object);
+            Mock<ISessionFactory> factory = Factory(channel.Object);
             m_lastCreatedSession!.Setup(value => value.OpenAsync(
                 It.IsAny<string>(), 60000, It.IsAny<IUserIdentity>(), It.IsAny<ArrayOf<string>>(),
                 true, true, It.IsAny<CancellationToken>()))
@@ -259,11 +259,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             MessageSecurityMode mode,
             string policy)
         {
-            ByteString applicationCertificate = ByteString.From(m_certificate.RawData.AsSpan());
+            var applicationCertificate = ByteString.From(m_certificate.RawData.AsSpan());
             EndpointDescription endpoint = HttpsEndpoint(applicationCertificate);
             endpoint.SecurityMode = mode;
             endpoint.SecurityPolicyUri = policy;
-            var factory = Factory(null);
+            Mock<ISessionFactory> factory = Factory(null);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
 
@@ -317,7 +317,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 "certificateChain" or "wrongCertificateChain" => issuedCertificate,
                 _ => m_certificate
             };
-            ByteString applicationPin = ByteString.From(applicationCertificate.RawData.AsSpan());
+            var applicationPin = ByteString.From(applicationCertificate.RawData.AsSpan());
             EndpointDescription endpoint = HttpsEndpoint(applicationPin);
             var manager = new Mock<ICertificateManager>(MockBehavior.Strict);
             manager.Setup(value => value.ValidateAsync(
@@ -408,7 +408,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                     }
                     return new ValueTask<IServiceResponse>(response);
                 });
-            var factory = PinnedFactory();
+            Mock<ISessionFactory> factory = PinnedFactory();
             factory.Setup(value => value.CreateChannelAsync(
                 It.IsAny<ApplicationConfiguration>(), It.IsAny<ITransportWaitingConnection>(),
                 It.IsAny<ConfiguredEndpoint>(), false, true, It.IsAny<CancellationToken>()))
@@ -484,7 +484,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 securityMode: MessageSecurityMode.SignAndEncrypt);
             context.Channel.SetupGet(channel => channel.ServerChannelCertificate).Returns(m_certificate.RawData);
             context.Channel.Object.EndpointDescription.Server.ApplicationUri = ApplicationUri;
-            var factory = Factory(context.Channel.Object);
+            Mock<ISessionFactory> factory = Factory(context.Channel.Object);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
 
@@ -520,7 +520,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 securityMode: MessageSecurityMode.SignAndEncrypt);
             context.Channel.SetupGet(channel => channel.ServerChannelCertificate).Returns(m_certificate.RawData);
             context.Channel.Object.EndpointDescription.Server.ApplicationUri = ApplicationUri;
-            var factory = Factory(context.Channel.Object, supportsApplicationUriValidation: false);
+            Mock<ISessionFactory> factory = Factory(context.Channel.Object, supportsApplicationUriValidation: false);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
 
@@ -551,7 +551,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             context.Channel.Object.EndpointDescription.Server.ApplicationUri = ApplicationUri;
             context.Channel.Object.EndpointDescription.ServerCertificate =
                 ByteString.From(m_certificate.RawData.AsSpan());
-            var factory = Factory(context.Channel.Object);
+            Mock<ISessionFactory> factory = Factory(context.Channel.Object);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
 
@@ -599,7 +599,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                         throw channelCleanupError;
                     }
                 });
-            var factory = PinnedFactory();
+            Mock<ISessionFactory> factory = PinnedFactory();
             Mock<Opc.Ua.Client.ISession> session = CreateSessionMock(
                 context.Channel.Object, () => target.Endpoint);
             m_lastCreatedSession = session;
@@ -669,7 +669,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 });
             var openError = new InvalidOperationException("session open failed");
             var sessionCleanupError = new InvalidOperationException("session cleanup failed");
-            var factory = PinnedFactory();
+            Mock<ISessionFactory> factory = PinnedFactory();
             Mock<Opc.Ua.Client.ISession> session = CreateSessionMock(
                 context.Channel.Object, () => target.Endpoint);
             m_lastCreatedSession = session;
@@ -727,7 +727,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 securityMode: MessageSecurityMode.SignAndEncrypt);
             context.Channel.SetupGet(channel => channel.ServerChannelCertificate).Returns(m_certificate.RawData);
             context.Channel.Object.EndpointDescription.Server.ApplicationUri = ApplicationUri;
-            var factory = PinnedFactory();
+            Mock<ISessionFactory> factory = PinnedFactory();
             factory.Setup(value => value.CreateChannelAsync(
                 It.IsAny<ApplicationConfiguration>(),
                 It.IsAny<ITransportWaitingConnection>(),
@@ -779,7 +779,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             otherSession.Setup(value => value.DisposeAsync())
                 .Callback(() => otherChannel.Object.Dispose())
                 .Returns(new ValueTask());
-            var factory = PinnedFactory();
+            Mock<ISessionFactory> factory = PinnedFactory();
             factory.Setup(value => value.CreateChannelAsync(
                 It.IsAny<ApplicationConfiguration>(),
                 It.IsAny<ITransportWaitingConnection>(),
@@ -825,7 +825,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             context.Channel.SetupGet(channel => channel.ServerChannelCertificate).Returns(m_certificate.RawData);
             context.Channel.Object.EndpointDescription.Server.ApplicationUri = ApplicationUri;
             DeviceRegistrarManagedApplicationTarget target = Target(context);
-            var factory = Factory(context.Channel.Object);
+            Mock<ISessionFactory> factory = Factory(context.Channel.Object);
             Mock<Opc.Ua.Client.ISession> session = m_lastCreatedSession!;
             EndpointDescription differentDescription = CoreUtils.Clone(target.Endpoint.Description)!;
             differentDescription.Server.ApplicationUri = "urn:other-managed-application";
@@ -897,7 +897,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 ArrayOf<EndpointDescription> retained = initialTarget.Endpoint.DiscoveryEndpoints;
                 string? retainedUrl = retained[0].EndpointUrl;
                 byte retainedSecurityLevel = retained[0].SecurityLevel;
-                var snapshotFactory = PinnedFactory();
+                Mock<ISessionFactory> snapshotFactory = PinnedFactory();
                 snapshotFactory.Setup(value => value.CreateChannelAsync(
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<ITransportWaitingConnection>(),
@@ -1079,11 +1079,11 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 Assert.That(removedTrust.StatusCode, Is.EqualTo(StatusCodes.BadCertificateUntrusted));
                 Assert.That(manager.AutoAcceptUntrustedCertificates, Is.False);
 
-                var observedFactory = changeAutoAccept
+                ChannelRejectionRecordingSessionFactory? observedFactory = changeAutoAccept
                     ? null
                     : new ChannelRejectionRecordingSessionFactory(clientTelemetry, records);
                 ISessionFactory realFactory = observedFactory ?? client.SessionFactory;
-                var forwardingFactory = PinnedFactory();
+                Mock<ISessionFactory> forwardingFactory = PinnedFactory();
                 forwardingFactory.Setup(value => value.CreateChannelAsync(
                     It.IsAny<ApplicationConfiguration>(),
                     It.IsAny<ITransportWaitingConnection>(),
@@ -1179,7 +1179,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 securityMode: MessageSecurityMode.SignAndEncrypt);
             context.Channel.SetupGet(channel => channel.ServerChannelCertificate).Returns(m_certificate.RawData);
             context.Channel.Object.EndpointDescription.Server.ApplicationUri = ApplicationUri;
-            var factory = Factory(context.Channel.Object);
+            Mock<ISessionFactory> factory = Factory(context.Channel.Object);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
             DeviceRegistrarManagedApplicationTarget target = Target(context) with
@@ -1259,12 +1259,14 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             target.Endpoint.Extensions = extensions.ToArrayOf();
             ApplicationDescription expectedApplication = Application();
             var replacementFormattingArgument = new Mock<IFormattable>(MockBehavior.Strict);
-            var factory = PinnedFactory();
+            Mock<ISessionFactory> factory = PinnedFactory();
             ConfiguredEndpoint? createdEndpoint = null;
             Mock<Opc.Ua.Client.ISession> createdSession = CreateSessionMock(
                 context.Channel.Object,
-                () => createdEndpoint ?? throw new InvalidOperationException(
-                    "The session endpoint has not been supplied by the factory."));
+
+                () => createdEndpoint ??
+                    throw new InvalidOperationException(
+                        "The session endpoint has not been supplied by the factory."));
             m_lastCreatedSession = createdSession;
             factory.Setup(value => value.CreateChannelAsync(
                 It.IsAny<ApplicationConfiguration>(),
@@ -1379,7 +1381,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             Assert.That(capturedReverse.Enabled, Is.True);
             Assert.That(capturedReverse.ServerUri, Is.EqualTo(ApplicationUri));
             Assert.That(capturedReverse.Thumbprint, Is.EqualTo("captured"));
-            var factory = Factory(null);
+            Mock<ISessionFactory> factory = Factory(null);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
 
@@ -1517,7 +1519,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var target = new DeviceRegistrarManagedApplicationTarget(
                 ["https://discovery.example.test/managed"], ByteString.From(m_certificate.RawData.AsSpan()),
                 endpoint, new UserIdentity(), ["DA"]);
-            var factory = Factory(null);
+            Mock<ISessionFactory> factory = Factory(null);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
 
@@ -1540,7 +1542,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             var formattingArgument = new Mock<IFormattable>(MockBehavior.Strict);
             target.Endpoint.Description.Server.ApplicationName =
                 new LocalizedText(new TranslationInfo("name", "en", "{0}", formattingArgument.Object));
-            var factory = Factory(null);
+            Mock<ISessionFactory> factory = Factory(null);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
 
@@ -1562,7 +1564,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
                 securityMode: MessageSecurityMode.SignAndEncrypt);
             DeviceRegistrarManagedApplicationTarget target = Target(context);
             target.Endpoint.UserIdentity = new AnonymousIdentityToken();
-            var factory = Factory(null);
+            Mock<ISessionFactory> factory = Factory(null);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
 
@@ -1579,7 +1581,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task InvalidSelectedEndpointUrlIsRejectedBeforeSessionCreation()
         {
-            var factory = Factory(null);
+            Mock<ISessionFactory> factory = Factory(null);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
             var endpoint = new EndpointDescription
@@ -1611,7 +1613,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         [Test]
         public async Task LegacySecurityPolicyIsRejectedBeforeSessionCreation()
         {
-            var factory = Factory(null);
+            Mock<ISessionFactory> factory = Factory(null);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 Configuration(), factory.Object);
             var endpoint = new EndpointDescription
@@ -1644,7 +1646,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public void FluentRegistrationDefersConfigurationResolution()
         {
             var services = new ServiceCollection();
-            var factory = PinnedFactory();
+            Mock<ISessionFactory> factory = PinnedFactory();
             services.AddSingleton(factory.Object);
             int calls = 0;
             services.AddDeviceRegistrarManagedApplicationChannelVerifier(provider =>
@@ -1676,7 +1678,7 @@ namespace Opc.Ua.Gds.Tests.Onboarding
         public void ConstructorPreservesCertificateManagerAutoAcceptPolicy()
         {
             ApplicationConfiguration configuration = Configuration();
-            using var manager = CertificateManagerFactory.Create(
+            using CertificateManager manager = CertificateManagerFactory.Create(
                 configuration.SecurityConfiguration!, NUnitTelemetryContext.Create());
             manager.AutoAcceptUntrustedCertificates = true;
             configuration.CertificateManager = manager;
@@ -1700,10 +1702,10 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             context.Channel.SetupGet(channel => channel.ServerChannelCertificate).Returns(m_certificate.RawData);
             context.Channel.Object.EndpointDescription.Server.ApplicationUri = ApplicationUri;
             ApplicationConfiguration configuration = Configuration();
-            using var manager = CertificateManagerFactory.Create(
+            using CertificateManager manager = CertificateManagerFactory.Create(
                 configuration.SecurityConfiguration!, NUnitTelemetryContext.Create());
             configuration.CertificateManager = manager;
-            var factory = Factory(context.Channel.Object);
+            Mock<ISessionFactory> factory = Factory(context.Channel.Object);
             var verifier = new SessionDeviceRegistrarManagedApplicationChannelVerifier(
                 configuration, factory.Object);
 
@@ -1835,14 +1837,16 @@ namespace Opc.Ua.Gds.Tests.Onboarding
             ITransportChannel? channel,
             bool supportsApplicationUriValidation = true)
         {
-            var factory = PinnedFactory();
+            Mock<ISessionFactory> factory = PinnedFactory();
             if (channel != null)
             {
                 ConfiguredEndpoint? selectedEndpoint = null;
                 Mock<Opc.Ua.Client.ISession> createdSession = CreateSessionMock(
                     channel,
-                    () => selectedEndpoint ?? throw new InvalidOperationException(
-                        "The session endpoint has not been supplied by the factory."),
+
+                    () => selectedEndpoint ??
+                        throw new InvalidOperationException(
+                            "The session endpoint has not been supplied by the factory."),
                     supportsApplicationUriValidation);
                 m_lastCreatedSession = createdSession;
                 factory.Setup(value => value.CreateChannelAsync(

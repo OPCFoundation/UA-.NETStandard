@@ -45,7 +45,7 @@ namespace Opc.Ua.Gds.Fdo
             Guid.NewGuid().TryWriteBytes(initial.AsSpan(2, 16));
             deviceGuid.Span.CopyTo(initial.AsSpan(18, 16));
             SHA256.HashData(csr.Span, initial.AsSpan(34, 32));
-            ByteString reserved = ByteString.From(initial);
+            var reserved = ByteString.From(initial);
             ByteString validated = default;
             await m_store.CreateAsync(_ => ValueTask.FromResult(ByteString.From(reserved.Span)), ct)
                 .ConfigureAwait(false);

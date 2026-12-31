@@ -86,6 +86,14 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// <summary>
         /// Creates concrete event subtypes and binds the mandatory generated diagnostic methods.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="node"/> compares equal to <see langword="null"/>;
+        /// <paramref name="owner"/> compares equal to <see langword="null"/>;
+        /// <paramref name="policy"/> compares equal to <see langword="null"/>;
+        /// <paramref name="provider"/> compares equal to <see langword="null"/>;
+        /// <paramref name="source"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static async ValueTask<DiagnosticsBinding> CreateAsync(
             AsyncCustomNodeManager owner,
             DiagnosticsState node,
@@ -158,6 +166,9 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// <summary>
         /// Publishes committed diagnostics, including the required end event on completion.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="snapshot"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public async ValueTask PublishAsync(
             DiagnosticsSnapshot snapshot,
             CancellationToken cancellationToken = default)
@@ -211,8 +222,10 @@ namespace Opc.Ua.PlasticsRubber.Server
         /// </summary>
         private async ValueTask ApplyAsync(DiagnosticsSnapshot snapshot, CancellationToken ct)
         {
-            if (snapshot.SourceTimestamp == DateTimeUtc.MinValue || snapshot.Steps.Count > 256 ||
-                (int)snapshot.Status < 0 || (int)snapshot.Status > 4)
+            if (snapshot.SourceTimestamp == DateTimeUtc.MinValue ||
+                snapshot.Steps.Count > 256 ||
+                (int)snapshot.Status < 0 ||
+                (int)snapshot.Status > 4)
             {
                 throw Error("Diagnostics require a valid state, source time and at most 256 completed steps.");
             }
@@ -222,17 +235,21 @@ namespace Opc.Ua.PlasticsRubber.Server
                 {
                     throw Error("A completed step requires a component and a result description.");
                 }
-                if (!step.Succeeded && snapshot.Status is
-                    DiagnosticsStatusEnumeration.ACTIVE_OK or DiagnosticsStatusEnumeration.COMPLETE)
+                if (!step.Succeeded &&
+                    snapshot.Status is
+                        DiagnosticsStatusEnumeration.ACTIVE_OK or DiagnosticsStatusEnumeration.COMPLETE)
                 {
                     throw Error("The diagnostics state may not hide a failed step.");
                 }
             }
             if (m_last != null && snapshot.Revision <= m_last.Revision)
             {
-                if (snapshot == m_last || (snapshot.Revision == m_last.Revision &&
-                    snapshot.Status == m_last.Status && snapshot.SourceTimestamp == m_last.SourceTimestamp &&
-                    snapshot.Message == m_last.Message && snapshot.Steps == m_last.Steps))
+                if (snapshot == m_last ||
+                    (snapshot.Revision == m_last.Revision &&
+                        snapshot.Status == m_last.Status &&
+                    snapshot.SourceTimestamp == m_last.SourceTimestamp &&
+                        snapshot.Message == m_last.Message &&
+                    snapshot.Steps == m_last.Steps))
                 {
                     return;
                 }

@@ -181,7 +181,7 @@ public sealed class CertificateRequestDialogWorkflowTests
             CertificateGroupChoice group = Groups()[0];
             byte[] csr = TemporaryCertificateStores.CreateSigningRequest();
             var response = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var client = CsrClient(group, csr);
+            Mock<IGdsClientLike> client = CsrClient(group, csr);
             client.Setup(c => c.CreateSigningRequestAsync(group.CertificateGroupId, group.CertificateTypeId,
                 "CN=Server", false, It.Is<byte[]>(b => b.Length == 0), CancellationToken.None)).Returns(response.Task);
             var dialog = new CertificateRequestDialog(client.Object, [group]);
@@ -281,7 +281,7 @@ public sealed class CertificateRequestDialogWorkflowTests
             byte[] csr = TemporaryCertificateStores.CreateSigningRequest();
             using Certificate certificate = TemporaryCertificateStores.CreateCertificate("CN=Retry update");
             byte[] der = certificate.RawData;
-            var client = CsrClient(group, csr);
+            Mock<IGdsClientLike> client = CsrClient(group, csr);
             bool protocolFailure = failureKind is "service" or "canceled";
             int updates = 0;
             client.Setup(c => c.ApplyUpdatedCertificateAsync(
@@ -350,7 +350,7 @@ public sealed class CertificateRequestDialogWorkflowTests
             using Certificate certificate = TemporaryCertificateStores.CreateCertificate("CN=Pending update");
             byte[] der = certificate.RawData;
             var response = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            var client = CsrClient(group, csr);
+            Mock<IGdsClientLike> client = CsrClient(group, csr);
             client.Setup(c => c.ApplyUpdatedCertificateAsync(
                 group.CertificateGroupId, group.CertificateTypeId,
                 It.Is<byte[]>(b => b.SequenceEqual(der)), It.Is<IReadOnlyList<byte[]>>(b => b.Count == 0),

@@ -258,6 +258,21 @@ namespace Opc.Ua.Server
         public SecureChannelContext? ChannelContext { get; }
 
         /// <summary>
+        /// The encoding of the response, which is that of the request: the results are
+        /// charged against the response byte budget with their size in this encoding.
+        /// </summary>
+        internal RequestEncoding ResponseEncoding =>
+            ChannelContext?.MessageEncoding ?? RequestEncoding.Binary;
+
+        /// <summary>
+        /// Whether optional values and outputs of the response may be reduced to fit the
+        /// response byte budget. That needs their exact size, which is only measured for the
+        /// binary encoding; the other encodings treat them as required.
+        /// </summary>
+        internal bool FitsOptionalResults =>
+            Execution.ResponseBytesRemaining >= 0 && ResponseEncoding == RequestEncoding.Binary;
+
+        /// <summary>
         /// The session associated with the context.
         /// </summary>
         /// <value>The session.</value>

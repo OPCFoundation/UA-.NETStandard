@@ -61,7 +61,10 @@ namespace Opc.Ua.Mcp.Tools
         /// <summary>
         /// Bounds the entire encoded JSON response, including base64 and envelope overhead.
         /// </summary>
-        internal static void ResponseLimit(int value) => Bound(value, 1024, MaximumResponseBytes);
+        internal static void ResponseLimit(int value)
+        {
+            Bound(value, 1024, MaximumResponseBytes);
+        }
 
         /// <summary>
         /// Reuses the native collector's notification and time limits.
@@ -145,9 +148,11 @@ namespace Opc.Ua.Mcp.Tools
             foreach (JsonElement element in input.EnumerateArray())
             {
                 if (element.ValueKind != JsonValueKind.Object ||
-                    !element.TryGetProperty("name", out JsonElement name) || name.ValueKind != JsonValueKind.String ||
+                    !element.TryGetProperty("name", out JsonElement name) ||
+                    name.ValueKind != JsonValueKind.String ||
                     !element.TryGetProperty("namespaceIndex", out JsonElement index) ||
-                    index.ValueKind != JsonValueKind.Number || !index.TryGetUInt16(out ushort ns))
+                    index.ValueKind != JsonValueKind.Number ||
+                    !index.TryGetUInt16(out ushort ns))
                 {
                     throw new ArgumentException("Each characteristic needs name and UInt16 namespaceIndex.",
                         nameof(input));

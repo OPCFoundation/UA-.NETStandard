@@ -25,6 +25,28 @@ namespace Opc.Ua.Aot.Tests
     public class ComplexTypeAotTests(AotTestFixture fixture)
     {
         /// <summary>
+        /// Resolve a retained TestData value without a generated CLR type or Reflection.Emit.
+        /// </summary>
+        [Test]
+        public async Task LazyResolveStructureAsync()
+        {
+            await using ISession session = await fixture.CreateSessionAsync(nameof(LazyResolveStructureAsync),
+                new ClientComplexTypeOptions { Mode = ComplexTypeMode.Explicit }).ConfigureAwait(false);
+            // Unlike ScalarStructure, Vector has no random Variant that can contain an unknown encoding ID.
+            NodeId vector = ExpandedNodeId.ToNodeId(
+                TestData.VariableIds.Data_Static_Structure_VectorStructure, session.NamespaceUris);
+            await Assert.That(vector.IsNull).IsFalse();
+            DataValue sample = await session.ReadValueAsync(vector).ConfigureAwait(false);
+            await Assert.That(sample.WrappedValue.TryGetValue(out ExtensionObject raw)).IsTrue();
+            await Assert.That(raw.TryGetAsBinary(out ByteString _)).IsTrue();
+            ExtensionObject resolved = await raw.ResolveAsync().ConfigureAwait(false);
+            await Assert.That(resolved.TryGetValue(out IEncodeable? value)).IsTrue();
+            await Assert.That(value is IStructure).IsTrue();
+            await Assert.That(value!.TypeId).IsEqualTo(TestData.DataTypeIds.Vector);
+            await session.CloseAsync().ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Load the complex type system using DefaultComplexTypeFactory
         /// and verify that custom types from the TestData namespace
         /// are loaded into the session factory.

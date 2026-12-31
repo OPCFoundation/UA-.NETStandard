@@ -110,6 +110,12 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Reports a committed ordinary event through the local notifier without modifying the source event.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="eventState"/> compares equal to <see langword="null"/>;
+        /// <paramref name="notifier"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>Custom event types must preserve their fields when cloned.</remarks>
         /// <param name="context">The local system context.</param>
         /// <param name="notifier">The local node that reports the event.</param>
@@ -154,6 +160,12 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Installs a committed condition state and its EventId; optionally reports it to local subscribers.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="apply"/> compares equal to <see langword="null"/>;
+        /// <paramref name="condition"/> compares equal to <see langword="null"/>;
+        /// <paramref name="context"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Apply committed updates in order, serialized with other changes to the same condition. Replay
         /// condition state on a new standby before serving requests. Do not assign EventId or BranchId
@@ -213,6 +225,9 @@ namespace Opc.Ua.Redundancy.Server
         /// <param name="condition">The root condition on this replica.</param>
         /// <param name="branchId">The retired branch's stable ID in the local namespace table.</param>
         /// <returns>Whether a live branch was removed.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="condition"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public bool RetireConditionBranch(ConditionState condition, NodeId branchId)
         {
             if (condition == null)
@@ -225,6 +240,9 @@ namespace Opc.Ua.Redundancy.Server
         /// <summary>
         /// Replaces the native local Acknowledge and Confirm handlers with calls to the trusted authority.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="condition"/> compares equal to <see langword="null"/>.
+        /// </exception>
         /// <remarks>
         /// Bind initialized, addressable condition trunks before they serve requests. Optional Confirm
         /// must be materialized before binding. Migrate existing native Acknowledge and Confirm callbacks
@@ -238,7 +256,8 @@ namespace Opc.Ua.Redundancy.Server
             {
                 throw new ArgumentNullException(nameof(condition));
             }
-            if (condition.NodeId.IsNull || condition.BranchId is not { Value.IsNull: true } ||
+            if (condition.NodeId.IsNull ||
+                condition.BranchId is not { Value.IsNull: true } ||
                 condition.Acknowledge is not { } acknowledge)
             {
                 throw new ArgumentException("Expected an initialized, addressable condition trunk.", nameof(condition));

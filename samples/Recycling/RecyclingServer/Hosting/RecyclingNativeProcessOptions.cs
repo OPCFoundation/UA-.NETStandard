@@ -47,13 +47,19 @@ namespace Opc.Ua.Recycling
         /// </summary>
         public void Validate()
         {
-            if (!double.IsFinite(DryingTemperatureC) || DryingTemperatureC is < 20 or > 200 ||
-                !double.IsFinite(DryingAirFlowM3Hr) || DryingAirFlowM3Hr is <= 0 or > 10000 ||
-                !double.IsFinite(DryDewPointC) || DryDewPointC is < -100 or > 20 ||
-                !double.IsFinite(AmbientDewPointC) || AmbientDewPointC < DryDewPointC || AmbientDewPointC > 50 ||
+            if (!double.IsFinite(DryingTemperatureC) ||
+                DryingTemperatureC is < 20 or > 200 ||
+                !double.IsFinite(DryingAirFlowM3Hr) ||
+                DryingAirFlowM3Hr is <= 0 or > 10000 ||
+                !double.IsFinite(DryDewPointC) ||
+                DryDewPointC is < -100 or > 20 ||
+                !double.IsFinite(AmbientDewPointC) ||
+                AmbientDewPointC < DryDewPointC ||
+                AmbientDewPointC > 50 ||
                 !double.IsFinite(FiltrationFinenessMicrometres) ||
                 FiltrationFinenessMicrometres is <= 0 or > 10000 ||
-                !double.IsFinite(PelletizerSpeedRpm) || PelletizerSpeedRpm is <= 0 or > 10000)
+                !double.IsFinite(PelletizerSpeedRpm) ||
+                PelletizerSpeedRpm is <= 0 or > 10000)
             {
                 throw new ArgumentException("Invalid synthetic native-equipment coefficients.");
             }

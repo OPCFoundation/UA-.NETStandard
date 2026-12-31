@@ -194,8 +194,8 @@ namespace Opc.Ua.Gds.Tests.AuthorizationService
                 .ConfigureAwait(false);
 
             Assert.That(serviceUri, Is.EqualTo(m_serverFixture.Config.ApplicationUri ?? string.Empty),
-                "GetServiceDescription must report the AuthorizationService ServiceUri "
-                + "seeded from the server ApplicationUri.");
+                "GetServiceDescription must report the AuthorizationService ServiceUri " +
+                "seeded from the server ApplicationUri.");
             Assert.That(userTokenPolicies.IsNull, Is.False,
                 "GetServiceDescription must return a non-null UserTokenPolicies array.");
             Assert.That(userTokenPolicies.Count,

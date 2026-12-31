@@ -26,11 +26,15 @@ namespace Opc.Ua.Mcp
         /// </summary>
         internal static string ParseOrigin(string text)
         {
-            if (string.IsNullOrWhiteSpace(text) || text.Length > 4096 ||
+            if (string.IsNullOrWhiteSpace(text) ||
+                text.Length > 4096 ||
                 !Uri.TryCreate(text, UriKind.Absolute, out Uri? uri) ||
-                uri.Scheme != Uri.UriSchemeHttps || string.IsNullOrEmpty(uri.Host) ||
-                !string.IsNullOrEmpty(uri.UserInfo) || uri.AbsolutePath != "/" ||
-                !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment) ||
+                uri.Scheme != Uri.UriSchemeHttps ||
+                string.IsNullOrEmpty(uri.Host) ||
+                !string.IsNullOrEmpty(uri.UserInfo) ||
+                uri.AbsolutePath != "/" ||
+                !string.IsNullOrEmpty(uri.Query) ||
+                !string.IsNullOrEmpty(uri.Fragment) ||
                 uri.Host.Contains('*', StringComparison.Ordinal))
             {
                 throw new ArgumentException(
@@ -45,8 +49,10 @@ namespace Opc.Ua.Mcp
         internal static Uri RequireAllowed(Uri uri, WotMcpOptions options)
         {
             ArgumentNullException.ThrowIfNull(uri);
-            if (!uri.IsAbsoluteUri || uri.AbsoluteUri.Length > 4096 ||
-                uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo))
+            if (!uri.IsAbsoluteUri ||
+                uri.AbsoluteUri.Length > 4096 ||
+                uri.Scheme != Uri.UriSchemeHttps ||
+                !string.IsNullOrEmpty(uri.UserInfo))
             {
                 throw new UnauthorizedAccessException("Only credential-free HTTPS dependency URIs are permitted.");
             }
@@ -106,8 +112,10 @@ namespace Opc.Ua.Mcp
             {
                 address = address.MapToIPv4();
             }
-            if (address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) ||
-                address.Equals(IPAddress.Broadcast) || address.IsIPv6Multicast ||
+            if (address.Equals(IPAddress.Any) ||
+                address.Equals(IPAddress.IPv6Any) ||
+                address.Equals(IPAddress.Broadcast) ||
+                address.IsIPv6Multicast ||
                 (address.IsIPv6SiteLocal && !options.AllowPrivateDependencyAddresses) ||
                 (address.AddressFamily == AddressFamily.InterNetwork &&
                     address.GetAddressBytes()[0] is 0 or >= 224))

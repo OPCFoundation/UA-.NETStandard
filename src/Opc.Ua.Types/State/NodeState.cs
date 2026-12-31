@@ -1349,7 +1349,7 @@ namespace Opc.Ua
         /// </remarks>
         protected BaseInstanceState? UpdateChild(ISystemContext context, BinaryDecoder decoder)
         {
-            using var childScope = decoder.EnterChildNode();
+            using BinaryDecoder.ChildNodeScope childScope = decoder.EnterChildNode();
             var attributesToLoad = (AttributesToSave)decoder.ReadUInt32(null);
             AttributesToSave encodedAttributes = attributesToLoad;
             string? symbolicName = null;
@@ -2236,9 +2236,9 @@ namespace Opc.Ua
                     ApplyBinaryDefaults(
                         child,
                         attributesToLoad |
-                            AttributesToSave.NodeClass |
-                            AttributesToSave.SymbolicName |
-                            AttributesToSave.BrowseName);
+                        AttributesToSave.NodeClass |
+                        AttributesToSave.SymbolicName |
+                        AttributesToSave.BrowseName);
                     child.Update(context, decoder, attributesToLoad);
 
                     // update any references.
@@ -2832,7 +2832,7 @@ namespace Opc.Ua
             }
 
             // propagate monitoring flag to children and target notifiers.
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 walk.Push(this);
@@ -3278,7 +3278,7 @@ namespace Opc.Ua
         {
             if (includeChildren)
             {
-                SubtreeWalk walk = SubtreeWalk.Rent();
+                var walk = SubtreeWalk.Rent();
                 try
                 {
                     walk.PushChildren(context, this, revisit: false);
@@ -3307,19 +3307,39 @@ namespace Opc.Ua
             // take the reported bits before dispatching, so a change made while the
             // handlers run (by another writer or by a handler) keeps its bit and is
             // reported by the next call instead of being wiped afterwards.
-            NodeStateChangeMasks changeMasks = TakeChangeMasks();
+            ReportChangeMasks(context, TakeChangeMasks());
+        }
 
+        /// <summary>
+        /// Reports change masks the caller took from this node, for example in the lock it changed the node in. So
+        /// it reports no change another thread makes afterwards.
+        /// </summary>
+        /// <param name="context">The system context.</param>
+        /// <param name="changeMasks">The result of <see cref="TakeChangeMasks"/>.</param>
+        internal void ReportChangeMasks(ISystemContext context, NodeStateChangeMasks changeMasks)
+        {
             if (changeMasks != NodeStateChangeMasks.None)
             {
+                IPublishedValueObserver[]? observers = null;
                 try
                 {
-                    RaiseStateChanged(context, changeMasks);
+                    OnStateChanged?.Invoke(context, this, changeMasks);
+                    StateChanged?.Invoke(context, this, changeMasks);
+                    if ((changeMasks & NodeStateChangeMasks.Value) != 0 && HasValueObservers)
+                    {
+                        observers = CaptureValue(context);
+                    }
+                    RaiseAsynchronousSinks(context, changeMasks);
                 }
                 catch
                 {
                     // not reported: keep the bits for the next call.
                     RestoreChangeMasks(changeMasks);
                     throw;
+                }
+                finally
+                {
+                    ReportCapturedValue(observers);
                 }
             }
         }
@@ -3329,7 +3349,7 @@ namespace Opc.Ua
         /// concurrent setter is either taken here or stays set for the next call; it is
         /// never lost as with a plain read followed by <c>&amp;=</c>.
         /// </summary>
-        private NodeStateChangeMasks TakeChangeMasks()
+        internal NodeStateChangeMasks TakeChangeMasks()
         {
             ref int bits = ref Unsafe.As<NodeStateChangeMasks, int>(ref m_changeMasks);
             return (NodeStateChangeMasks)Interlocked.Exchange(ref bits, 0);
@@ -3360,14 +3380,56 @@ namespace Opc.Ua
         }
 
         /// <summary>
-        /// Invokes the synchronous and asynchronous state-changed sinks for
-        /// <see cref="ClearChangeMasks"/>.
+        /// Whether something evaluates the published values of this node.
         /// </summary>
-        private void RaiseStateChanged(ISystemContext context, NodeStateChangeMasks changeMasks)
-        {
-            OnStateChanged?.Invoke(context, this, changeMasks);
-            StateChanged?.Invoke(context, this, changeMasks);
+        private protected virtual bool HasValueObservers => false;
 
+        /// <summary>
+        /// Reads the value and gives it to the observers before the asynchronous sinks run.
+        /// </summary>
+        /// <param name="context">The context of the publication.</param>
+        /// <param name="cancellationToken">Cancels the read.</param>
+        /// <returns>
+        /// The observers for <see cref="ReportCapturedValue"/>, or null if there are none.
+        /// </returns>
+        private protected virtual ValueTask<IPublishedValueObserver[]?> CaptureValueAsync(
+            ISystemContext context, CancellationToken cancellationToken)
+        {
+            return default;
+        }
+
+        /// <summary>
+        /// Lets the observers evaluate the value they got, whether the asynchronous sinks succeeded or not.
+        /// </summary>
+        private protected static void ReportCapturedValue(IPublishedValueObserver[]? observers)
+        {
+            foreach (IPublishedValueObserver observer in observers ?? [])
+            {
+                observer.OnValuePublished();
+            }
+        }
+
+        /// <summary>
+        /// Reads the value for <see cref="ClearChangeMasks"/>, which waits for an asynchronous value source.
+        /// </summary>
+        private IPublishedValueObserver[]? CaptureValue(ISystemContext context)
+        {
+            if (SynchronizationContext.Current != null)
+            {
+                return Task.Run(() => CaptureValueAsync(context, CancellationToken.None).AsTask())
+                    .GetAwaiter().GetResult();
+            }
+            ValueTask<IPublishedValueObserver[]?> observers = CaptureValueAsync(context, CancellationToken.None);
+            return observers.IsCompletedSuccessfully
+                ? observers.Result
+                : observers.AsTask().GetAwaiter().GetResult();
+        }
+
+        /// <summary>
+        /// Invokes the asynchronous state-changed sinks for <see cref="ClearChangeMasks"/>.
+        /// </summary>
+        private void RaiseAsynchronousSinks(ISystemContext context, NodeStateChangeMasks changeMasks)
+        {
             // Drive any asynchronous sinks too, so a node whose only state-changed sink is
             // asynchronous (for example a monitored-item manager) is still notified when the
             // synchronous API is used. Completes inline in the common case; a genuinely
@@ -3464,7 +3526,7 @@ namespace Opc.Ua
         {
             if (includeChildren)
             {
-                SubtreeWalk walk = SubtreeWalk.Rent();
+                var walk = SubtreeWalk.Rent();
                 if (walk.PushChildren(context, this, revisit: false))
                 {
                     return ClearSubtreeChangeMasksAsync(walk, context, cancellationToken);
@@ -3560,10 +3622,15 @@ namespace Opc.Ua
 
             if (changeMasks != NodeStateChangeMasks.None)
             {
+                IPublishedValueObserver[]? observers = null;
                 try
                 {
                     OnStateChanged?.Invoke(context, this, changeMasks);
                     StateChanged?.Invoke(context, this, changeMasks);
+                    if ((changeMasks & NodeStateChangeMasks.Value) != 0 && HasValueObservers)
+                    {
+                        observers = await CaptureValueAsync(context, cancellationToken).ConfigureAwait(false);
+                    }
                     await RaiseStateChangedAsync(context, changeMasks, cancellationToken)
                         .ConfigureAwait(false);
                 }
@@ -3572,6 +3639,10 @@ namespace Opc.Ua
                     // not reported: keep the bits for the next call.
                     RestoreChangeMasks(changeMasks);
                     throw;
+                }
+                finally
+                {
+                    ReportCapturedValue(observers);
                 }
             }
         }
@@ -3755,7 +3826,7 @@ namespace Opc.Ua
                 return true;
             }
 
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 walk.PushChildren(context, this, revisit: false);
@@ -3784,7 +3855,7 @@ namespace Opc.Ua
             bool force,
             CancellationToken ct)
         {
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 walk.Push(this);
@@ -3815,7 +3886,7 @@ namespace Opc.Ua
         {
             OnBeforeAssignNodeIds(context);
 
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 walk.PushChildren(this, children, revisit: false);
@@ -3842,7 +3913,7 @@ namespace Opc.Ua
         {
             ct.ThrowIfCancellationRequested();
 
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 if (children == null)
@@ -3899,6 +3970,11 @@ namespace Opc.Ua
         /// <summary>
         /// Updates serialized state from another node without invoking the creation lifecycle.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="source"/> compares equal to <see langword="null"/>.
+        /// </exception>
         internal void UpdateFrom(ISystemContext context, NodeState source)
         {
             if (context == null)
@@ -3920,7 +3996,7 @@ namespace Opc.Ua
         {
             OnBeforeDelete(context);
 
-            SubtreeWalk walk = SubtreeWalk.Rent();
+            var walk = SubtreeWalk.Rent();
             try
             {
                 walk.PushChildren(context, this, revisit: false);
@@ -4406,6 +4482,17 @@ namespace Opc.Ua
                 context.TypeTable
                     .IsTypeOf(browser.ReferenceType, ReferenceTypeIds.HierarchicalReferences) &&
                 browser.BrowseDirection != BrowseDirection.Inverse)
+            {
+                childrenRequired = true;
+            }
+
+            // HasCondition is not hierarchical, but a node can have its alarms as children.
+            if (!childrenRequired &&
+                browser.BrowseDirection != BrowseDirection.Inverse &&
+                (browser.ReferenceType == ReferenceTypeIds.HasCondition ||
+                    (browser.IncludeSubtypes &&
+                        browser.ReferenceType == ReferenceTypeIds.NonHierarchicalReferences) ||
+                    context.TypeTable?.IsTypeOf(browser.ReferenceType, ReferenceTypeIds.HasCondition) == true))
             {
                 childrenRequired = true;
             }
@@ -6470,6 +6557,9 @@ namespace Opc.Ua
         /// <param name="context">The system context.</param>
         /// <param name="child">The child to test.</param>
         /// <returns><c>true</c> when the child occupies a generated slot.</returns>
+        /// <exception cref="ArgumentNullException">
+        /// <paramref name="child"/> is <see langword="null"/>.
+        /// </exception>
         public bool IsExplicitlyDefinedChild(ISystemContext context, BaseInstanceState child)
         {
             if (child is null)
@@ -6485,6 +6575,23 @@ namespace Opc.Ua
                         createOrReplace: false,
                         replacement: null),
                     child);
+        }
+
+        /// <summary>
+        /// Stores a child of a new node in the generated slot with the browse
+        /// name, or in the child collection if there is no such slot.
+        /// </summary>
+        internal void SetExplicitlyDefinedChild(
+            ISystemContext context,
+            string slotName,
+            BaseInstanceState child)
+        {
+            FindChild(
+                context,
+                new QualifiedName(slotName),
+                createOrReplace: true,
+                child,
+                assignInstanceNodeIds: false);
         }
 
         /// <summary>

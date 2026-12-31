@@ -75,7 +75,7 @@ namespace Opc.Ua.Wot
             public override PreservedLiteral Read(
                 ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
             {
-                using JsonDocument document = JsonDocument.ParseValue(ref reader);
+                using var document = JsonDocument.ParseValue(ref reader);
                 return new PreservedLiteral(document.RootElement.Clone());
             }
 

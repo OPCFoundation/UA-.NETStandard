@@ -153,7 +153,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
             var configuration = EndpointConfiguration.Create();
             configuration.MaxMessageSize = maxMessageSize;
 
-            ChunkReassemblyBudget budget = ChunkReassemblyBudget.CreateDefault(configuration);
+            var budget = ChunkReassemblyBudget.CreateDefault(configuration);
 
             Assert.That(budget.MaxBytes, Is.EqualTo(expected));
             Assert.That(budget.MaxBytesWithoutSession, Is.EqualTo(expected / 2));
@@ -164,7 +164,7 @@ namespace Opc.Ua.Core.Tests.Stack.Transport
         [Test]
         public void DefaultFactoryUsesTransportDefaultsWithoutConfiguration()
         {
-            ChunkReassemblyBudget budget = ChunkReassemblyBudget.CreateDefault(null);
+            var budget = ChunkReassemblyBudget.CreateDefault(null);
 
             Assert.That(budget.MaxBytes, Is.EqualTo(ChunkReassemblyBudget.MinDefaultMaxBytes));
             Assert.That(budget.MaxBytesWithoutSession, Is.EqualTo(ChunkReassemblyBudget.MinDefaultMaxBytes / 2));

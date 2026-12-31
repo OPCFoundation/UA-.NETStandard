@@ -17,6 +17,12 @@ namespace Opc.Ua.Gds.Server.Onboarding
         /// Validates singleton layout and binds asynchronous device methods before the host publishes its nodes.
         /// The owning node manager remains responsible for placement under the shared Resources infrastructure.
         /// </summary>
+        /// <exception cref="ArgumentNullException">
+        /// Any of the following is true:
+        /// <paramref name="context"/> compares equal to <see langword="null"/>;
+        /// <paramref name="device"/> compares equal to <see langword="null"/>;
+        /// <paramref name="runtime"/> compares equal to <see langword="null"/>.
+        /// </exception>
         public static void BindToRuntime(
             this ProvisionableDeviceState device,
             ISystemContext context,
