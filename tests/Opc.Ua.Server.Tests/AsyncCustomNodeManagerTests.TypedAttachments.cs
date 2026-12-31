@@ -116,6 +116,12 @@ namespace Opc.Ua.Server.Tests
                 }
                 else
                 {
+                    if (original is PropertyState<Range> range)
+                    {
+                        var destination = new AnalogItemState(null);
+                        Assert.That(() => destination.EURange = range, Throws.InvalidOperationException);
+                        Assert.That(destination.EURange, Is.Null);
+                    }
                     Assert.That(read(), Is.SameAs(original));
                     Assert.That(manager.Find(original.NodeId), Is.SameAs(original));
                     var copy = (NodeState)parent.Clone();

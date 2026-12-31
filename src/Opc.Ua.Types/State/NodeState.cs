@@ -6399,7 +6399,7 @@ namespace Opc.Ua
         /// <param name="context">The context to use.</param>
         /// <param name="child">The child to add or replace.</param>
         /// <exception cref="ArgumentException"></exception>
-        /// <exception cref="InvalidOperationException">The parent is being removed.</exception>
+        /// <exception cref="InvalidOperationException">The parent or replacement is being removed.</exception>
         public virtual void ReplaceChild(ISystemContext context, BaseInstanceState child)
         {
             if (child == null || child.BrowseName.IsNull)
@@ -6407,7 +6407,7 @@ namespace Opc.Ua
                 throw new ArgumentException("Cannot replace child without a browse name.");
             }
 
-            using var attachment = new ChildAttachment(this);
+            using var attachment = new ChildAttachment(this, child);
             FindChild(context, child.BrowseName, true, child);
         }
 
@@ -6450,7 +6450,7 @@ namespace Opc.Ua
             adopted = null;
             explicitSlotFound = false;
 
-            using var attachment = new ChildAttachment(this);
+            using var attachment = new ChildAttachment(this, replacement);
             BaseInstanceState? existing = FindChild(
                 context,
                 replacement.BrowseName,
@@ -6602,10 +6602,10 @@ namespace Opc.Ua
         /// <summary>
         /// Adds a child to the node.
         /// </summary>
-        /// <exception cref="InvalidOperationException">The parent is being removed.</exception>
+        /// <exception cref="InvalidOperationException">The parent or child is being removed.</exception>
         public void AddChild(BaseInstanceState child)
         {
-            using var attachment = new ChildAttachment(this);
+            using var attachment = new ChildAttachment(this, child);
             if (!ReferenceEquals(child.Parent, this))
             {
                 child.Parent = this;
@@ -6645,7 +6645,7 @@ namespace Opc.Ua
             }
 
             // Removal must still be able to clear a captured slot.
-            using ChildAttachment? attachment = value is null ? null : new ChildAttachment(this);
+            using ChildAttachment? attachment = value is null ? null : new ChildAttachment(this, value);
             ChangeMasks |= NodeStateChangeMasks.Children;
             slot = value;
         }
@@ -6668,21 +6668,29 @@ namespace Opc.Ua
 
         private readonly struct ChildAttachment : IDisposable
         {
-            public ChildAttachment(NodeState parent)
+            public ChildAttachment(NodeState parent, NodeState? child = null)
             {
                 if (!parent.m_childAttachments.TryEnter())
                 {
                     throw new InvalidOperationException("Cannot attach a child while its parent is being removed.");
                 }
+                if (child != null && !child.m_childAttachments.TryEnter())
+                {
+                    parent.m_childAttachments.Exit();
+                    throw new InvalidOperationException("Cannot attach a child that is being removed.");
+                }
                 m_parent = parent;
+                m_child = child;
             }
 
             public void Dispose()
             {
+                m_child?.m_childAttachments.Exit();
                 m_parent.m_childAttachments.Exit();
             }
 
             private readonly NodeState m_parent;
+            private readonly NodeState? m_child;
         }
 
         /// <summary>

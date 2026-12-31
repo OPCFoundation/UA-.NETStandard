@@ -35,15 +35,77 @@ namespace Opc.Ua.Server.Tests
             };
             method.InputArguments = input;
             method.AddChild(input);
+            var output = new PropertyState<ArrayOf<Argument>>.Implementation<StructureBuilder<Argument>>(method)
+            {
+                NodeId = new NodeId(3u, ns),
+                BrowseName = new QualifiedName(BrowseNames.OutputArguments),
+                ReferenceTypeId = ReferenceTypeIds.HasProperty
+            };
+            method.OutputArguments = output;
             await manager.AddPredefinedNodePublicAsync(manager.SystemContext, method).ConfigureAwait(false);
             var children = new List<BaseInstanceState>();
             method.GetChildren(manager.SystemContext, children);
-            Assert.That(children, Has.Count.EqualTo(2));
-            Assert.That(children[0], Is.SameAs(children[1]));
+            Assert.That(children, Has.Count.EqualTo(3));
+            Assert.That(children.FindAll(child => ReferenceEquals(child, input)), Has.Count.EqualTo(2));
 
             await DeleteTestNodeAsync(manager, method.NodeId, service).ConfigureAwait(false);
             Assert.That(manager.Find(method.NodeId), Is.Null);
             Assert.That(manager.Find(input.NodeId), Is.Null);
+            Assert.That(manager.Find(output.NodeId), Is.Null);
+            Assert.That(method.InputArguments, Is.Null);
+            Assert.That(method.OutputArguments, Is.Null);
+            Assert.That(input.Parent, Is.Null);
+        }
+
+        /// <summary>
+        /// Removing the explicit link must not leave a generated slot that can reindex the deleted range.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task DeleteSubtreeDetachesEveryGeneratedRangeLinkAsync(bool service)
+        {
+            TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            await using MasterNodeManager dispatcher = CreateDispatcher(manager);
+            var analog = new AnalogItemState(null)
+            {
+                NodeId = new NodeId("Analog", manager.NamespaceIndex),
+                BrowseName = new QualifiedName("Analog", manager.NamespaceIndex)
+            };
+            var range = new PropertyState<Range>.Implementation<StructureBuilder<Range>>(analog)
+            {
+                NodeId = new NodeId("Range", manager.NamespaceIndex),
+                BrowseName = QualifiedName.From(BrowseNames.EURange),
+                ReferenceTypeId = ReferenceTypeIds.HasProperty
+            };
+            analog.EURange = range;
+            analog.AddChild(range);
+            var labels = new PropertyState<ArrayOf<LocalizedText>>.Implementation<VariantBuilder>(analog)
+            {
+                NodeId = new NodeId("Labels", manager.NamespaceIndex),
+                BrowseName = QualifiedName.From(BrowseNames.EnumStrings),
+                ReferenceTypeId = ReferenceTypeIds.HasProperty
+            };
+            analog.EnumStrings = labels;
+            await manager.AddPredefinedNodePublicAsync(manager.SystemContext, analog).ConfigureAwait(false);
+            int removals = 0;
+            manager.NodeRemovedCallback = (node, _) =>
+            {
+                if (ReferenceEquals(node, range))
+                {
+                    removals++;
+                }
+                return default;
+            };
+
+            await DeleteTestNodeAsync(manager, analog.NodeId, service).ConfigureAwait(false);
+            Assert.That(removals, Is.EqualTo(1));
+            Assert.That(analog.EURange, Is.Null);
+            Assert.That(analog.EnumStrings, Is.Null);
+            Assert.That(range.Parent, Is.Null);
+            await manager.AddPredefinedNodePublicAsync(manager.SystemContext, analog).ConfigureAwait(false);
+            Assert.That(manager.Find(analog.NodeId), Is.SameAs(analog));
+            Assert.That(manager.Find(range.NodeId), Is.Null);
+            Assert.That(manager.Find(labels.NodeId), Is.Null);
         }
 
         /// <summary>
@@ -243,6 +305,48 @@ namespace Opc.Ua.Server.Tests
             }
             Assert.That(manager.FindPredefinedNode<NodeState>(root.NodeId), Is.Null);
             Assert.That(manager.FindPredefinedNode<NodeState>(child.NodeId), Is.Null);
+        }
+
+        /// <summary>
+        /// Cleanup on the detach callback flow belongs to the deletion, unlike an independent request.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task SourceDetachCanDeregisterCapturedChildOnlyOnOwningFlowAsync(bool service)
+        {
+            TestableAsyncCustomNodeManager manager = CreateManager(ValueSamplingPolicy.Auto);
+            await using MasterNodeManager dispatcher = CreateDispatcher(manager);
+            (BaseObjectState root, BaseDataVariableState child, _) =
+                await AddMonitoredSubtreeAsync(manager).ConfigureAwait(false);
+            var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            bool? nested = null;
+            manager.MonitoredItemDetachedCallback = async ct =>
+            {
+                entered.TrySetResult(true);
+                await resume.Task.WaitAsync(ct).ConfigureAwait(false);
+                nested = await manager.AddressSpace.RemoveNodeAsync(child.NodeId, ct).ConfigureAwait(false);
+            };
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            Task deletion = DeleteTestNodeAsync(manager, root.NodeId, service, timeout.Token).AsTask();
+            try
+            {
+                await entered.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                Assert.That(manager.Find(root.NodeId), Is.SameAs(root));
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await manager.AddressSpace.RemoveNodeAsync(child.NodeId, timeout.Token)
+                        .ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            }
+            finally
+            {
+                resume.TrySetResult(true);
+                await deletion.ConfigureAwait(false);
+            }
+            Assert.That(nested, Is.False);
+            Assert.That(manager.DetachedNotificationCount, Is.EqualTo(1));
+            Assert.That(manager.Find(child.NodeId), Is.Null);
+            Assert.That(manager.Find(root.NodeId), Is.Null);
         }
 
         /// <summary>

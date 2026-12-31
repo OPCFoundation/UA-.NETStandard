@@ -2288,10 +2288,10 @@ namespace Opc.Ua.Server
                 return false;
             }
             // A removal callback can dispose a resource that deregisters its children.
-            // Teardown owns every captured node; an ordinary traversal owns its children
-            // once its root has left the index.
+            // Source detach callbacks run before the root leaves the index. Only their own
+            // async flow can join that cleanup; unrelated deletions must still fail admission.
             if (m_deletingNodes.TryGetValue(node, out var pending) &&
-                (pending is not { } owner || !ReferenceEquals(Find(owner.Root.NodeId), owner.Root)))
+                (pending is not { } owner || owner.Subtree.OwnsCleanup))
             {
                 return false;
             }
@@ -2307,7 +2307,7 @@ namespace Opc.Ua.Server
             // publishing a replacement after the original instance is unindexed.
             edit.Dispose();
             IReadOnlyList<MonitoredItemSourceRelease> detachedItems =
-                await ReleaseSourcesForNodeDeletionAsync(subtree.NodeIds, cancellationToken).ConfigureAwait(false);
+                await subtree.ReleaseSourcesAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 try
@@ -2377,7 +2377,7 @@ namespace Opc.Ua.Server
                     {
                         NodeState node = Nodes[i];
                         var children = new List<BaseInstanceState>();
-                        if (!manager.m_deletingNodes.TryAdd(node, (root, children)))
+                        if (!manager.m_deletingNodes.TryAdd(node, (this, children)))
                         {
                             throw new ServiceResultException(StatusCodes.BadInvalidState);
                         }
@@ -2386,8 +2386,16 @@ namespace Opc.Ua.Server
                         {
                             Notifiers.Add(node);
                         }
-                        CaptureChildren(context, node, children, visited);
-                        Nodes.AddRange(children);
+                        // Reserve each node once, but retain every link, including a typed slot
+                        // and an ordinary AddChild entry pointing to the same instance.
+                        node.GetChildren(context, children);
+                        foreach (BaseInstanceState child in children)
+                        {
+                            if (visited.Add(child))
+                            {
+                                Nodes.Add(child);
+                            }
+                        }
                     }
                     m_mutation = Host?.BeginManagedNodeMutation(manager, NodeIds.ToArrayOf());
                 }
@@ -2419,6 +2427,30 @@ namespace Opc.Ua.Server
             public List<NodeState> Notifiers { get; } = [];
 
             /// <summary>
+            /// Whether this call is reentering source cleanup or the traversal already unindexed its root.
+            /// </summary>
+            public bool OwnsCleanup => m_releasingSources.Value ||
+                !ReferenceEquals(m_manager.Find(Nodes[0].NodeId), Nodes[0]);
+
+            /// <summary>
+            /// Marks source callbacks with this reservation, not just a reusable root identifier.
+            /// </summary>
+            public async ValueTask<IReadOnlyList<MonitoredItemSourceRelease>> ReleaseSourcesAsync(
+                CancellationToken cancellationToken)
+            {
+                m_releasingSources.Value = true;
+                try
+                {
+                    return await m_manager.ReleaseSourcesForNodeDeletionAsync(NodeIds, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                finally
+                {
+                    m_releasingSources.Value = false;
+                }
+            }
+
+            /// <summary>
             /// Returns the children captured before any source or deletion callbacks ran.
             /// </summary>
             public List<BaseInstanceState> GetChildren(NodeState node)
@@ -2434,37 +2466,17 @@ namespace Opc.Ua.Server
             public void Validate(ISystemContext context)
             {
                 var current = new List<BaseInstanceState>();
-                var visited = new HashSet<NodeState>(RefEqualityComparer.Default) { Nodes[0] };
                 for (int i = 0; i < Nodes.Count; i++)
                 {
                     NodeState node = Nodes[i];
                     current.Clear();
-                    CaptureChildren(context, node, current, visited);
+                    node.GetChildren(context, current);
                     if (node.NodeId != NodeIds[i] ||
                         !current.SequenceEqual(GetChildren(node), RefEqualityComparer.Default))
                     {
                         throw new ServiceResultException(StatusCodes.BadInvalidState);
                     }
                 }
-            }
-
-            private static void CaptureChildren(
-                ISystemContext context,
-                NodeState node,
-                List<BaseInstanceState> children,
-                HashSet<NodeState> visited)
-            {
-                // A typed property and AddChild can both expose the same instance.
-                node.GetChildren(context, children);
-                int count = 0;
-                for (int i = 0; i < children.Count; i++)
-                {
-                    if (visited.Add(children[i]))
-                    {
-                        children[count++] = children[i];
-                    }
-                }
-                children.RemoveRange(count, children.Count - count);
             }
 
             /// <inheritdoc/>
@@ -2482,6 +2494,7 @@ namespace Opc.Ua.Server
             }
 
             private readonly AsyncCustomNodeManager m_manager;
+            private readonly AsyncLocal<bool> m_releasingSources = new();
             private readonly IDisposable? m_mutation;
             private int m_disposed;
         }
@@ -2789,8 +2802,7 @@ namespace Opc.Ua.Server
                                 DetachChildrenHeldByOtherNodes(systemContext, indexedNode);
                                 using var subtree = new DeletionSubtree(this, systemContext, indexedNode);
                                 IReadOnlyList<MonitoredItemSourceRelease> detachedItems =
-                                    await ReleaseSourcesForNodeDeletionAsync(
-                                        subtree.NodeIds, CancellationToken.None).ConfigureAwait(false);
+                                    await subtree.ReleaseSourcesAsync(CancellationToken.None).ConfigureAwait(false);
                                 try
                                 {
                                     await RemovePredefinedNodeCoreAsync(
@@ -4424,6 +4436,7 @@ namespace Opc.Ua.Server
             // and keep it closed across every asynchronous removal callback.
             using var reservation = new ChildAttachmentReservation(subtree.Nodes);
             subtree.Validate(context);
+            var scheduled = new HashSet<NodeState>(RefEqualityComparer.Default) { subtree.Nodes[0] };
             var pending = new Stack<PredefinedNodeRemoval>();
             pending.Push(new PredefinedNodeRemoval(subtree.Nodes[0]));
             while (pending.Count > 0)
@@ -4449,7 +4462,10 @@ namespace Opc.Ua.Server
                         }
                         for (int ii = children.Count - 1; ii >= 0; ii--)
                         {
-                            pending.Push(new PredefinedNodeRemoval(children[ii]));
+                            if (scheduled.Add(children[ii]))
+                            {
+                                pending.Push(new PredefinedNodeRemoval(children[ii]));
+                            }
                         }
                         continue;
                     }
@@ -14312,7 +14328,7 @@ namespace Opc.Ua.Server
         /// Exact instances closed to new children until their deletion finishes or rolls back.
         /// A null value marks a node owned by whole-address-space teardown rather than a subtree.
         /// </summary>
-        private readonly ConcurrentDictionary<NodeState, (NodeState Root, List<BaseInstanceState> Children)?>
+        private readonly ConcurrentDictionary<NodeState, (DeletionSubtree Subtree, List<BaseInstanceState> Children)?>
             m_deletingNodes = new(RefEqualityComparer.Default);
 
         /// <summary>

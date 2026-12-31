@@ -159,6 +159,11 @@ namespace Opc.Ua.Server.Tests
                 {
                     await Task.Yield();
                     Assert.That(() => child.AddChild(late), Throws.InvalidOperationException);
+                    Assert.That(() => late.AddChild(child), Throws.InvalidOperationException);
+                    Assert.That(() => late.ReplaceChild(manager.SystemContext, child),
+                        Throws.InvalidOperationException);
+                    Assert.That(child.Parent, Is.SameAs(root));
+                    Assert.That(late.FindChild(manager.SystemContext, child.BrowseName), Is.Null);
                     hold = dispatcher.TryAcquireRetainedNodeDependency(manager, late);
                     Assert.That(() => child.ReplaceChild(manager.SystemContext, late),
                         Throws.InvalidOperationException);

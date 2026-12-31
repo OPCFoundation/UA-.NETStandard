@@ -563,6 +563,23 @@ namespace Opc.Ua
         }
 
         /// <inheritdoc/>
+        protected override void RemoveExplicitlyDefinedChild(BaseInstanceState child)
+        {
+            if (ReferenceEquals(m_inputArguments, child))
+            {
+                InputArguments = null;
+            }
+            else if (ReferenceEquals(m_outputArguments, child))
+            {
+                OutputArguments = null;
+            }
+            else
+            {
+                base.RemoveExplicitlyDefinedChild(child);
+            }
+        }
+
+        /// <inheritdoc/>
         protected override BaseInstanceState? FindChild(
             ISystemContext context,
             QualifiedName browseName,
