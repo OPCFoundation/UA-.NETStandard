@@ -6192,6 +6192,7 @@ namespace Opc.Ua.Server.Tests
                     [item],
                     processed,
                     errors).ConfigureAwait(false);
+                Assert.That(processed[0], Is.True);
                 Assert.That(ServiceResult.IsGood(errors[0]), Is.True, errors[0]?.ToString());
             }
 
