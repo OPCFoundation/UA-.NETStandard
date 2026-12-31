@@ -1001,7 +1001,10 @@ profile may apply the software when the upload commits.
 ### WoT document dependency policy
 
 Document processing starts with explicitly supplied text/files and dependencies.
-It does not fetch URLs merely because they occur in a document. Remote
+Relative references resolve against the document that declares them. Literal
+schema values and native payloads do not register references. If two documents
+use the same relative reference for different targets, supply absolute references.
+The server does not fetch URLs merely because they occur in a document. Remote
 dependencies require both explicit opt-in on that invocation
 and an exact host-configured HTTPS origin allowlist. An empty allowlist denies
 all remote retrieval.

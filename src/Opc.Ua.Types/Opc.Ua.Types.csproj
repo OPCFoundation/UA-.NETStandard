@@ -24,6 +24,8 @@
     <InternalsVisibleTo Include="Opc.Ua.Redundancy.Server" />
     <InternalsVisibleTo Include="Opc.Ua.Server" />
     <InternalsVisibleTo Include="Opc.Ua.WotCon.Server" />
+    <!-- The MCP resolver indexes references using the converter's schema and context boundaries. -->
+    <InternalsVisibleTo Include="Opc.Ua.Mcp.WotCon" />
     <InternalsVisibleTo Include="Opc.Ua.Scales.Server" />
     <InternalsVisibleTo Include="Opc.Ua.Scales.Tests" />
     <InternalsVisibleTo Include="Opc.Ua.Types.Tests" />
