@@ -1806,7 +1806,7 @@ namespace Opc.Ua.Server
             Justification = "No wait handle is created; an edit may still be leaving the gate on dispose.")]
         private readonly SemaphoreSlim m_editGate = new(1, 1);
 
-        private readonly object m_definitionLock = new();
+        private readonly Lock m_definitionLock = new();
         private AddressSpaceDefinition? m_definition;
         private bool m_definingAddressSpace;
         private CompiledInstanceHook[]? m_compiledInstanceHooks;
