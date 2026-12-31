@@ -49,6 +49,15 @@ namespace Opc.Ua.Server
             Volatile.Read(ref m_reserved) > m_limit / 2 || m_parent?.IsUnderPressure == true;
 
         /// <summary>
+        /// Whether the budget could hold <paramref name="bytes"/> if nothing else were reserved.
+        /// </summary>
+        /// <param name="bytes">The number of bytes.</param>
+        public bool CanHold(long bytes)
+        {
+            return bytes <= m_limit && m_parent?.CanHold(bytes - m_guaranteed) != false;
+        }
+
+        /// <summary>
         /// Reserves memory.
         /// </summary>
         /// <param name="bytes">The number of bytes to reserve.</param>

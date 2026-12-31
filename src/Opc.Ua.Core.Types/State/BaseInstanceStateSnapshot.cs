@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
+using System.Threading;
 
 namespace Opc.Ua
 {
@@ -40,6 +42,7 @@ namespace Opc.Ua
         {
             m_typeDefinitionId = state.TypeDefinitionId;
             m_snapshot = CreateChildNode(context, state);
+            Volatile.Write(ref m_valueSize, kNotEstimated);
             Handle = state;
             ConditionEventId = default;
             ConditionEvent = null;
@@ -58,6 +61,31 @@ namespace Opc.Ua
         public void SetChildValue(QualifiedName browseName, NodeClass nodeClass, Variant value)
         {
             SetChildValue(m_snapshot, browseName, nodeClass, value);
+            Volatile.Write(ref m_valueSize, kNotEstimated);
+        }
+
+        /// <summary>
+        /// Estimates the memory held by the values of the snapshot. The values are visited
+        /// once, also when the snapshot is queued for many monitored items.
+        /// </summary>
+        internal long EstimateValueSize()
+        {
+            long size = Volatile.Read(ref m_valueSize);
+            if (size == kNotEstimated)
+            {
+                size = Math.Min(RetainedSizeEncoder.kUnknownSize, EstimateValueSize(m_snapshot));
+                Volatile.Write(ref m_valueSize, size);
+            }
+            return size;
+        }
+
+        /// <summary>
+        /// Adds the values of the snapshot to the values that are held already.
+        /// </summary>
+        /// <param name="held">The values that are held already.</param>
+        internal void HoldValues(RetainedValues held)
+        {
+            HoldValues(m_snapshot, held);
         }
 
         /// <summary>
@@ -297,7 +325,34 @@ namespace Opc.Ua
             return Variant.Null;
         }
 
+        private static long EstimateValueSize(ChildNode node)
+        {
+            long size = RetainedSizeEncoder.Estimate(node.Value);
+            if (node.Children != null)
+            {
+                foreach (ChildNode child in node.Children)
+                {
+                    size += EstimateValueSize(child);
+                }
+            }
+            return size;
+        }
+
+        private static void HoldValues(ChildNode node, RetainedValues held)
+        {
+            held.Hold(node.Value);
+            if (node.Children != null)
+            {
+                foreach (ChildNode child in node.Children)
+                {
+                    HoldValues(child, held);
+                }
+            }
+        }
+
+        private const long kNotEstimated = -1;
         private NodeId m_typeDefinitionId;
         private ChildNode m_snapshot = null!;
+        private long m_valueSize = kNotEstimated;
     }
 }

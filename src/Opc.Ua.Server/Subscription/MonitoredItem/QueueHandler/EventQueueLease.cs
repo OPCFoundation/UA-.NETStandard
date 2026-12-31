@@ -37,6 +37,15 @@ namespace Opc.Ua.Server
         /// <summary>
         /// The estimated memory held by a queued event.
         /// </summary>
+        /// <param name="queuedEvent">The event, with its <see cref="QueuedEvent.ValueSize"/>.</param>
+        public static long GetCost(in QueuedEvent queuedEvent)
+        {
+            return GetCost(queuedEvent.EventFields.Count) + queuedEvent.ValueSize;
+        }
+
+        /// <summary>
+        /// The estimated memory held by a queued event with small values.
+        /// </summary>
         /// <param name="fieldCount">The number of event fields.</param>
         public static long GetCost(int fieldCount)
         {
@@ -61,10 +70,6 @@ namespace Opc.Ua.Server
         public void Add(long cost)
         {
             Used += cost;
-            if (cost > m_maxCost)
-            {
-                m_maxCost = cost;
-            }
         }
 
         /// <summary>
@@ -79,31 +84,28 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Charges events that are in the queue already.
         /// </summary>
-        /// <param name="count">The number of queued events.</param>
-        /// <param name="cost">The estimated cost of one of them.</param>
+        /// <param name="total">The cost of the events.</param>
         /// <returns>False when the budget has no room for them; nothing is charged then.</returns>
-        public bool TryAddExisting(int count, long cost)
+        public bool TryAddExisting(long total)
         {
-            long total = count * cost;
             if (!Budget.TryReserve(total))
             {
                 return false;
             }
             m_reserved += total;
             Used += total;
-            m_maxCost = Math.Max(m_maxCost, cost);
             return true;
         }
 
         /// <summary>
         /// Uncharges the events removed when the queue was cut to <paramref name="remaining"/>
-        /// events. Which events were removed is not known, so the ones that stay are charged
-        /// with the highest cost seen.
+        /// events.
         /// </summary>
         /// <param name="remaining">The number of events that are still queued.</param>
-        public void Truncate(int remaining)
+        /// <param name="cost">The cost of these events.</param>
+        public void Truncate(int remaining, long cost)
         {
-            Used = Math.Min(Used, remaining * m_maxCost);
+            Used = cost;
             Settle(remaining);
         }
 
@@ -117,7 +119,6 @@ namespace Opc.Ua.Server
             if (remaining == 0)
             {
                 Used = 0;
-                m_maxCost = 0;
             }
 
             long spare = m_reserved - Used;
@@ -142,7 +143,6 @@ namespace Opc.Ua.Server
             long reserved = m_reserved;
             Used = 0;
             m_reserved = 0;
-            m_maxCost = 0;
             if (reserved > 0)
             {
                 Budget.Release(reserved);
@@ -189,6 +189,5 @@ namespace Opc.Ua.Server
         internal const long kMaxBlock = 64 * 1024;
 
         private long m_reserved;
-        private long m_maxCost;
     }
 }

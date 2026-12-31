@@ -276,6 +276,11 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// The <see cref="Variant.StoredReference"/> of the value, read without the lock.
+        /// </summary>
+        internal object? StoredValueReference => m_value.StoredReference;
+
+        /// <summary>
         /// The value of the variable as a Variant.
         /// </summary>
         /// <value>The wrapped value as a Variant.</value>

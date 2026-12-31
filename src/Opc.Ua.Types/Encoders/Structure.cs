@@ -499,6 +499,24 @@ namespace Opc.Ua.Encoders
         internal List<Field> PropertyList => m_propertyList ?? CreateFields();
 
         /// <summary>
+        /// The list of properties, or <c>null</c> when it was not needed yet.
+        /// </summary>
+        internal List<Field>? CreatedFields => m_propertyList;
+
+        /// <summary>
+        /// The only field in use while <see cref="CreatedFields"/> is <c>null</c>, if any.
+        /// </summary>
+        internal Field? CreatedField => m_single;
+
+        /// <summary>
+        /// Whether this is one of the types of the stack, whose state is in the fields only.
+        /// </summary>
+        internal bool HasStandardFields =>
+            GetType() == typeof(Structure) ||
+            GetType() == typeof(StructureWithOptionalFields) ||
+            GetType() == typeof(Union);
+
+        /// <summary>
         /// The number of fields of the definition.
         /// </summary>
         internal int FieldCount => Definition.Fields.Count;

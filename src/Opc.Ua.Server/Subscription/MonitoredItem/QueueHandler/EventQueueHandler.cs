@@ -170,7 +170,18 @@ namespace Opc.Ua.Server
             if (discarded > 0)
             {
                 RemovePendingTransforms(discarded, discardOldest);
-                m_lease?.Truncate(m_eventQueue.ItemsInQueue);
+                if (m_lease != null)
+                {
+                    // the queue does not tell which events it removed.
+                    int remaining = m_eventQueue.ItemsInQueue;
+                    long cost = 0;
+                    RotateQueue(remaining, fields =>
+                    {
+                        cost += EventQueueLease.GetCost(fields);
+                        return fields;
+                    });
+                    m_lease.Truncate(remaining, cost);
+                }
             }
 
             // shrinking the queue loses events, which is signalled like any other overflow
@@ -303,8 +314,8 @@ namespace Opc.Ua.Server
         /// A durable queue is not charged: its factory decides how much of it is kept in memory.
         /// </summary>
         /// <param name="budget">The budget of the subscription.</param>
-        /// <param name="fieldCount">The number of fields of an event of this queue.</param>
-        internal void UseBudget(EventQueueBudget budget, int fieldCount)
+        /// <param name="context">The system context, used to visit the values of the events.</param>
+        internal void UseBudget(EventQueueBudget budget, ISystemContext context)
         {
             if (m_lease != null || m_eventQueue.IsDurable)
             {
@@ -312,11 +323,37 @@ namespace Opc.Ua.Server
             }
 
             m_lease = new EventQueueLease(budget);
+            m_systemContext = context;
             int queued = m_eventQueue.ItemsInQueue;
             if (queued > 0)
             {
-                ChargeQueuedEvents(queued, EventQueueLease.GetCost(fieldCount));
+                ChargeQueuedEvents(queued);
             }
+        }
+
+        /// <summary>
+        /// Passes every event through the queue once, which keeps the order. An event is
+        /// removed when <paramref name="visit"/> returns <c>null</c>.
+        /// </summary>
+        private void RotateQueue(int queued, Func<QueuedEvent, QueuedEvent?> visit)
+        {
+            for (int ii = 0; ii < queued && m_eventQueue.Dequeue(out QueuedEvent fields); ii++)
+            {
+                if (visit(fields) is { } kept)
+                {
+                    m_eventQueue.Enqueue(kept);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Returns the event with the size of its values.
+        /// </summary>
+        private QueuedEvent Measure(in QueuedEvent fields)
+        {
+            return fields.IsMeasured
+                ? fields
+                : fields.WithValueSize(EventValueSize.Measure(m_systemContext!, fields.Handle, fields.EventFields));
         }
 
         /// <summary>
@@ -324,14 +361,43 @@ namespace Opc.Ua.Server
         /// them the queue overflows: it keeps the newest events with discardOldest TRUE, else
         /// the oldest.
         /// </summary>
-        private void ChargeQueuedEvents(int queued, long cost)
+        private void ChargeQueuedEvents(int queued)
         {
-            int kept = queued;
-            while (kept > 0 && !m_lease!.TryAddExisting(kept, cost))
+            // an event that does not fit in the empty budget takes no other event with it.
+            long total = 0;
+            long[] costs = new long[queued];
+            bool[] lost = new bool[queued];
+            int lostCount = 0;
+            int count = 0;
+            RotateQueue(queued, fields =>
             {
-                kept--;
+                QueuedEvent measured = Measure(fields);
+                long cost = EventQueueLease.GetCost(measured);
+                if (m_lease!.Budget.CanHold(cost))
+                {
+                    total += cost;
+                }
+                else
+                {
+                    lost[count] = true;
+                    lostCount++;
+                }
+                costs[count++] = cost;
+                return measured;
+            });
+
+            int next = m_discardOldest ? 0 : queued - 1;
+            while (lostCount < queued && !m_lease!.TryAddExisting(total))
+            {
+                while (lost[next])
+                {
+                    next += m_discardOldest ? 1 : -1;
+                }
+                lost[next] = true;
+                lostCount++;
+                total -= costs[next];
             }
-            if (kept == queued)
+            if (lostCount == 0)
             {
                 return;
             }
@@ -340,25 +406,70 @@ namespace Opc.Ua.Server
                 m_logger.EventQueueMemoryExhausted(m_eventQueue.MonitoredItemId, m_lease.Budget.Reserved);
             }
 
-            // passes every event through the queue once, which keeps the order.
-            int first = m_discardOldest ? queued - kept : 0;
-            for (int ii = 0; ii < queued && m_eventQueue.Dequeue(out QueuedEvent fields); ii++)
+            int index = 0;
+            RotateQueue(queued, fields =>
             {
-                if (ii >= first && ii < first + kept)
+                if (!lost[index++])
                 {
-                    m_eventQueue.Enqueue(fields);
+                    return fields;
                 }
-                else
+                TrackDiscardedEvent(fields.Handle);
+                return null;
+            });
+            RemovePendingTransforms(lost);
+            if (m_discardOldest)
+            {
+                ReportDiscardedEvents(lostCount);
+            }
+            else
+            {
+                PlaceOverflowEvents(lost);
+            }
+        }
+
+        /// <summary>
+        /// Moves the pending overflow events with the events queued before them, and places one
+        /// wherever events were lost.
+        /// </summary>
+        /// <param name="lost">Which of the events that were queued are lost.</param>
+        private void PlaceOverflowEvents(bool[] lost)
+        {
+            int[] positions = [.. m_overflowPositions];
+            m_overflowPositions.Clear();
+            int next = 0;
+            int kept = 0;
+            for (int ii = 0; ii <= lost.Length; ii++)
+            {
+                for (; next < positions.Length && (positions[next] <= ii || ii == lost.Length); next++)
                 {
-                    TrackDiscardedEvent(fields.Handle);
+                    Place(kept);
+                }
+                if (ii == lost.Length)
+                {
+                    break;
+                }
+                if (!lost[ii])
+                {
+                    kept++;
+                    continue;
+                }
+                m_discardedEventHandler?.Invoke();
+                if (Place(kept))
+                {
+                    m_overflowEventHandler?.Invoke();
                 }
             }
-            RemovePendingTransforms(queued - kept, m_discardOldest);
-            if (!m_discardOldest)
+
+            bool Place(int position)
             {
-                m_overflowPositions.RemoveAll(position => position > kept);
+                if (m_overflowPositions.Count > 0 &&
+                    m_overflowPositions[m_overflowPositions.Count - 1] == position)
+                {
+                    return false;
+                }
+                m_overflowPositions.Add(position);
+                return true;
             }
-            ReportDiscardedEvents(queued - kept);
         }
 
         /// <summary>
@@ -372,9 +483,13 @@ namespace Opc.Ua.Server
 
         /// <summary>
         /// Makes sure that the budget has room for an event with <paramref name="fieldCount"/>
-        /// fields. An exhausted budget is an overflow of this queue (Part 4 5.13.1.5): with
+        /// fields, before they are selected. With discardOldest TRUE this is left to
+        /// <see cref="QueueEvent"/>, because only the size of the values tells whether the
+        /// oldest events have to make room. An exhausted budget is an overflow of this queue (Part 4 5.13.1.5): with
         /// discardOldest TRUE the oldest events make room, and when there are none, or with
-        /// discardOldest FALSE, the incoming event is discarded.
+        /// discardOldest FALSE, the incoming event is discarded. So is an event that does not
+        /// fit in the empty budget, for which no other event makes room. The size of the values is
+        /// charged by <see cref="QueueEvent"/>, once the fields are known.
         /// </summary>
         /// <param name="fieldCount">The number of fields of the incoming event.</param>
         /// <param name="handle">The instance of the incoming event.</param>
@@ -383,6 +498,7 @@ namespace Opc.Ua.Server
         {
             // the event replaces the oldest one of a full queue when it is queued.
             return m_lease == null ||
+                m_discardOldest ||
                 m_eventQueue.ItemsInQueue >= m_eventQueue.QueueSize ||
                 TryReserveMemory(EventQueueLease.GetCost(fieldCount), handle);
         }
@@ -395,7 +511,7 @@ namespace Opc.Ua.Server
                 {
                     m_logger.EventQueueMemoryExhausted(m_eventQueue.MonitoredItemId, m_lease.Budget.Reserved);
                 }
-                if (!m_discardOldest || !DiscardOldestEvent())
+                if (!m_discardOldest || !m_lease.Budget.CanHold(cost) || !DiscardOldestEvent())
                 {
                     TrackDiscardedEvent(handle);
                     ReportDiscardedEvents(1);
@@ -419,7 +535,7 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            m_lease?.Remove(EventQueueLease.GetCost(discarded.EventFields.Count));
+            m_lease?.Remove(EventQueueLease.GetCost(discarded));
             RemovePendingTransforms(1, true);
             TrackDiscardedEvent(discarded.Handle);
             return true;
@@ -456,17 +572,26 @@ namespace Opc.Ua.Server
         /// <exception cref="InvalidOperationException"></exception>
         public virtual void QueueEvent(QueuedEvent fields)
         {
-            // make space in the queue.
-            if (m_eventQueue.ItemsInQueue >= m_eventQueue.QueueSize)
+            bool full = m_eventQueue.ItemsInQueue >= m_eventQueue.QueueSize;
+            if (full && !m_discardOldest)
             {
-                if (!m_discardOldest)
-                {
-                    // the incoming event is lost.
-                    TrackDiscardedEvent(fields.Handle);
-                    ReportDiscardedEvents(1);
-                    throw new InvalidOperationException(
-                        "Queue is full and no discarding of old values is allowed");
-                }
+                // the incoming event is lost.
+                TrackDiscardedEvent(fields.Handle);
+                ReportDiscardedEvents(1);
+                throw new InvalidOperationException(
+                    "Queue is full and no discarding of old values is allowed");
+            }
+
+            long cost = 0;
+            if (m_lease != null)
+            {
+                fields = Measure(fields);
+                cost = EventQueueLease.GetCost(fields);
+            }
+
+            // make space in the queue, unless the incoming event is too large for the budget.
+            if (full && m_lease?.Budget.CanHold(cost) != false)
+            {
                 DiscardOldestEvent();
                 ReportDiscardedEvents(1);
             }
@@ -477,7 +602,6 @@ namespace Opc.Ua.Server
                 return;
             }
 
-            long cost = EventQueueLease.GetCost(fields.EventFields.Count);
             if (TryReserveMemory(cost, fields.Handle))
             {
                 m_eventQueue.Enqueue(fields);
@@ -533,7 +657,7 @@ namespace Opc.Ua.Server
                 m_eventQueue.Dequeue(out QueuedEvent fields))
             {
                 int position = consumed++;
-                m_lease?.Remove(EventQueueLease.GetCost(fields.EventFields.Count));
+                m_lease?.Remove(EventQueueLease.GetCost(fields));
                 QueuedEvent? transformed = ApplyPendingTransform(fields);
                 if (transformed == null)
                 {
@@ -755,6 +879,26 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Accounts for events that were removed anywhere in the queue.
+        /// </summary>
+        /// <param name="removed">Which of the events that were queued are removed.</param>
+        private void RemovePendingTransforms(bool[] removed)
+        {
+            int index = 0;
+            foreach (PendingTransform pending in m_pendingTransforms)
+            {
+                for (int end = Math.Min(index + pending.Count, removed.Length); index < end; index++)
+                {
+                    if (removed[index])
+                    {
+                        pending.Count--;
+                    }
+                }
+            }
+            m_pendingTransforms.RemoveAll(pending => pending.Count == 0);
+        }
+
+        /// <summary>
         /// A transform that applies to a number of the oldest queued events.
         /// </summary>
         private sealed class PendingTransform
@@ -797,6 +941,7 @@ namespace Opc.Ua.Server
         private readonly IEventMonitoredItemQueue m_eventQueue;
         private readonly ILogger m_logger;
         private EventQueueLease? m_lease;
+        private ISystemContext? m_systemContext;
     }
 
     /// <summary>

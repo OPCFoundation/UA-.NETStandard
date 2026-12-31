@@ -406,7 +406,8 @@ namespace Opc.Ua
                  m_text,
                  LocalizedTextFormatAndTranslation.Create(
                      merged,
-                     translation?.TranslationInfo ?? default));
+                     translation?.TranslationInfo ?? default,
+                     countTranslations: true));
         }
 
         /// <summary>
@@ -541,7 +542,7 @@ namespace Opc.Ua
                 translations = copied;
             }
             return new LocalizedText(m_locale, m_text,
-                LocalizedTextFormatAndTranslation.Create(translations!, info));
+                LocalizedTextFormatAndTranslation.Create(translations!, info, countTranslations: true));
         }
 
         /// <summary>
@@ -552,6 +553,40 @@ namespace Opc.Ua
             text = Normalize(m_text);
             return m_locale is null && m_translation is null;
         }
+
+        /// <summary>
+        /// Estimates the memory the text refers to: its strings, and what the decoded
+        /// translations of a "mul" text take once they are used. A dictionary attached by the
+        /// application is not counted, a copy of it is. The <see cref="FormatArguments"/> are
+        /// not included.
+        /// </summary>
+        /// <param name="includeText">Whether to count the string of the text.</param>
+        /// <param name="includeTranslation">Whether to count the translations.</param>
+        internal long EstimateRetainedSize(bool includeText = true, bool includeTranslation = true)
+        {
+            long size = RetainedSizeEncoder.SizeOf(m_locale);
+            LocalizedTextFormatAndTranslation? translation = includeTranslation ? m_translation : null;
+            if (includeText && translation?.CountsText(m_locale, m_text) != true)
+            {
+                size += RetainedSizeEncoder.SizeOf(m_text);
+            }
+            return translation == null ? size : size + translation.EstimateRetainedSize(m_text);
+        }
+
+        /// <summary>
+        /// The arguments to format the text with.
+        /// </summary>
+        internal object[]? FormatArguments => m_translation?.TranslationInfo.Args;
+
+        /// <summary>
+        /// The string of the text, which other texts may share.
+        /// </summary>
+        internal string? StoredText => m_text;
+
+        /// <summary>
+        /// The translations and arguments, which other texts may share.
+        /// </summary>
+        internal object? StoredTranslation => m_translation;
 
         /// <summary>
         /// Canonicalizes empty fields to the absent representation used by OPC UA encodings.
@@ -685,10 +720,12 @@ namespace Opc.Ua
         /// </summary>
         /// <param name="translations"></param>
         /// <param name="translationInfo"></param>
+        /// <param name="countTranslations">Whether the dictionary counts as memory of the text.</param>
         /// <returns></returns>
         public static LocalizedTextFormatAndTranslation? Create(
             IReadOnlyDictionary<string, string> translations,
-            TranslationInfo translationInfo)
+            TranslationInfo translationInfo,
+            bool countTranslations = false)
         {
             if ((translations == null || translations.Count == 0) && translationInfo.IsNull)
             {
@@ -696,7 +733,8 @@ namespace Opc.Ua
             }
             return new LocalizedTextFormatAndTranslation(
                 translations,
-                translationInfo);
+                translationInfo,
+                countTranslations: countTranslations);
         }
 
         /// <summary>
@@ -706,12 +744,15 @@ namespace Opc.Ua
         /// <param name="translations">key = locale, value = text</param>
         /// <param name="translationInfo">The optional translation info></param>
         /// <param name="ownedTranslations">Whether the dictionary has SDK-owned decoding or copying provenance.</param>
+        /// <param name="countTranslations">Whether the dictionary counts as memory of the text,
+        /// as an owned one does.</param>
         /// <exception cref="ArgumentException">Thrown if both arguments are null
         /// or empty.</exception>"
         private LocalizedTextFormatAndTranslation(
             IReadOnlyDictionary<string, string>? translations,
             TranslationInfo translationInfo = default,
-            bool ownedTranslations = false)
+            bool ownedTranslations = false,
+            bool countTranslations = false)
         {
             if (translationInfo.IsNull &&
                 (translations == null || translations.Count == 0))
@@ -728,6 +769,7 @@ namespace Opc.Ua
             };
             Translations = translations;
             HasOwnedTranslations = ownedTranslations;
+            m_countTranslations = ownedTranslations || countTranslations;
         }
 
         /// <summary>
@@ -765,6 +807,99 @@ namespace Opc.Ua
         }
 
         /// <summary>
+        /// Estimates the memory held in addition to <paramref name="text"/>.
+        /// </summary>
+        internal long EstimateRetainedSize(string? text)
+        {
+            long size = RetainedSizeEncoder.kObjectSize;
+            if (m_encodedMulText != null)
+            {
+                return size + GetTranslationsSize(m_encodedMulText);
+            }
+            if (m_countTranslations && Translations != null)
+            {
+                size += GetTranslationsSize(Translations);
+            }
+            if (!ReferenceEquals(TranslationInfo.Text, text) &&
+                !CountsText(TranslationInfo.Locale, TranslationInfo.Text))
+            {
+                size += RetainedSizeEncoder.SizeOf(TranslationInfo.Text);
+            }
+            return size + RetainedSizeEncoder.SizeOf(TranslationInfo.Key);
+        }
+
+        /// <summary>
+        /// Whether the string of a text is the one of a translation that is counted.
+        /// </summary>
+        /// <param name="locale">The locale of the text.</param>
+        /// <param name="text">The text.</param>
+        internal bool CountsText(string? locale, string? text)
+        {
+            return m_countTranslations &&
+                locale != null &&
+                Translations != null &&
+                Translations.TryGetValue(locale, out string? translation) &&
+                ReferenceEquals(translation, text);
+        }
+
+        /// <summary>
+        /// The size of the translations once they are decoded: copies of the strings, and one
+        /// dictionary entry for each JSON array.
+        /// </summary>
+        private long GetTranslationsSize(string encodedMulText)
+        {
+            long size = Volatile.Read(ref m_translationsSize);
+            if (size == 0)
+            {
+                size = RetainedSizeEncoder.SizeOf(encodedMulText);
+                bool quoted = false;
+                for (int i = 0; i < encodedMulText.Length; i++)
+                {
+                    switch (encodedMulText[i])
+                    {
+                        case '"':
+                            quoted = !quoted;
+                            break;
+                        case '\\' when quoted:
+                            i++;
+                            break;
+                        case '[' when !quoted:
+                            size += kTranslationSize;
+                            break;
+                    }
+                }
+                Volatile.Write(ref m_translationsSize, size);
+            }
+            return size;
+        }
+
+        /// <summary>
+        /// The size of the translations, which do not change. It is kept, because visiting an
+        /// <see cref="IReadOnlyDictionary{TKey, TValue}"/> allocates.
+        /// </summary>
+        private long GetTranslationsSize(IReadOnlyDictionary<string, string> translations)
+        {
+            long size = Volatile.Read(ref m_translationsSize);
+            if (size == 0)
+            {
+                size = RetainedSizeEncoder.kObjectSize;
+                foreach (KeyValuePair<string, string> translation in translations)
+                {
+                    size += kTranslationSize +
+                        ((translation.Key.Length + (long)(translation.Value?.Length ?? 0)) * sizeof(char));
+                }
+                Volatile.Write(ref m_translationsSize, size);
+            }
+            return size;
+        }
+
+        /// <summary>
+        /// The memory of a decoded translation without its characters: two string headers and
+        /// an entry of a dictionary that has just grown.
+        /// </summary>
+        private const int kTranslationSize = 128;
+
+        /// <summary>
         /// The information required to format the text.
         /// </summary>
         public TranslationInfo TranslationInfo { get; }
@@ -792,7 +927,8 @@ namespace Opc.Ua
             return new LocalizedTextFormatAndTranslation(
                 Translations,
                 info,
-                ownedTranslations: HasOwnedTranslations);
+                ownedTranslations: HasOwnedTranslations,
+                countTranslations: m_countTranslations);
         }
 
         /// <summary>
@@ -899,7 +1035,7 @@ namespace Opc.Ua
                     }
                     if (filtered.Count > 0)
                     {
-                        localizedText = new LocalizedText(filtered, TranslationInfo);
+                        localizedText = new LocalizedText(Create(filtered, TranslationInfo, countTranslations: true));
                     }
                 }
                 return localizedText.AsMultiLanguage();
@@ -1156,6 +1292,8 @@ namespace Opc.Ua
         private const string kMulLocaleDictionaryKey = "t";
         private static readonly LocalizedTextFormatAndTranslation s_unresolvable = new(string.Empty);
         private readonly string? m_encodedMulText;
+        private readonly bool m_countTranslations;
+        private long m_translationsSize;
         private LocalizedTextFormatAndTranslation? m_resolved;
     }
 

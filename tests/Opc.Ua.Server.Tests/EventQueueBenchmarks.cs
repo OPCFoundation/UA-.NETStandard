@@ -88,6 +88,12 @@ namespace Opc.Ua.Server.Tests
             }
             m_fields = [.. m_events.Select(e => NewFields(e))];
 
+            m_systemContext = server.Object.DefaultSystemContext;
+            AlarmConditionState alarm = m_alarm = new AlarmConditionState(null);
+            alarm.Create(server.Object.DefaultSystemContext, new NodeId(1), new QualifiedName("Alarm"), default, true);
+            alarm.SetEnableState(server.Object.DefaultSystemContext, true);
+            m_snapshots = [.. Enumerable.Range(0, EventsPerPublish).Select(_ => NewSnapshot(server.Object, alarm))];
+
             // queues and publishes once, so the queue of the item is in its steady state.
             QueueAndPublishItem();
             m_handler = (EventQueueHandler)typeof(EventMonitoredItem)
@@ -121,6 +127,36 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// Selects the fields of the snapshots of an alarm, queues and publishes them.
+        /// </summary>
+        [Benchmark]
+        public int QueueAndPublishSnapshot()
+        {
+            foreach (InstanceStateSnapshot e in m_snapshots)
+            {
+                m_item.QueueEvent(e);
+            }
+            m_item.Publish(m_context, m_published, 1000);
+            return Drain();
+        }
+
+        /// <summary>
+        /// Takes the snapshots, then queues and publishes them like
+        /// <see cref="QueueAndPublishSnapshot"/>.
+        /// </summary>
+        [Benchmark]
+        public int QueueAndPublishNewSnapshot()
+        {
+            foreach (InstanceStateSnapshot e in m_snapshots)
+            {
+                e.Initialize(m_systemContext, m_alarm);
+                m_item.QueueEvent(e);
+            }
+            m_item.Publish(m_context, m_published, 1000);
+            return Drain();
+        }
+
+        /// <summary>
         /// Queues and publishes events whose fields were selected already.
         /// </summary>
         [Benchmark]
@@ -132,6 +168,13 @@ namespace Opc.Ua.Server.Tests
             }
             m_handler.Publish(m_context, m_published, 1000);
             return Drain();
+        }
+
+        private static InstanceStateSnapshot NewSnapshot(IServerInternal server, AlarmConditionState alarm)
+        {
+            var snapshot = new InstanceStateSnapshot();
+            snapshot.Initialize(server.DefaultSystemContext, alarm);
+            return snapshot;
         }
 
         private QueuedEvent NewFields(AuditUrlMismatchEventState e)
@@ -160,5 +203,8 @@ namespace Opc.Ua.Server.Tests
         private OperationContext m_context = null!;
         private AuditUrlMismatchEventState[] m_events = null!;
         private QueuedEvent[] m_fields = null!;
+        private InstanceStateSnapshot[] m_snapshots = null!;
+        private AlarmConditionState m_alarm = null!;
+        private ServerSystemContext m_systemContext = null!;
     }
 }

@@ -31,10 +31,16 @@ namespace Opc.Ua.Server
         /// Creates a queued event with the server's record of the admitted occurrence.
         /// </summary>
         internal QueuedEvent(EventFieldList fields, object? handle, object? admissionStamp)
+            : this(fields, handle, admissionStamp, kNotMeasured)
+        {
+        }
+
+        private QueuedEvent(EventFieldList fields, object? handle, object? admissionStamp, long valueSize)
         {
             Fields = fields;
             Handle = handle;
             AdmissionStamp = admissionStamp;
+            m_valueSize = valueSize;
         }
 
         /// <summary>
@@ -75,6 +81,28 @@ namespace Opc.Ua.Server
         internal object? AdmissionStamp { get; }
 
         /// <summary>
+        /// Whether <see cref="ValueSize"/> was determined.
+        /// </summary>
+        internal bool IsMeasured => m_valueSize != kNotMeasured;
+
+        /// <summary>
+        /// The memory held by the values beyond the fixed cost of an event, see
+        /// <see cref="EventValueSize"/>. It travels with the event, so that the memory
+        /// returned when the event leaves the queue is what was charged for it, even if the
+        /// event instance was changed in the meantime.
+        /// </summary>
+        internal long ValueSize => Math.Max(0, m_valueSize);
+
+        /// <summary>
+        /// Returns a copy with the memory held by its values.
+        /// </summary>
+        /// <param name="valueSize">The size determined by <see cref="EventValueSize"/>.</param>
+        internal QueuedEvent WithValueSize(long valueSize)
+        {
+            return new QueuedEvent(Fields, Handle, AdmissionStamp, valueSize);
+        }
+
+        /// <summary>
         /// Returns a copy with another client handle.
         /// </summary>
         /// <param name="clientHandle">The new client handle.</param>
@@ -82,7 +110,7 @@ namespace Opc.Ua.Server
         {
             EventFieldList fields = Fields;
             fields.ClientHandle = clientHandle;
-            return new QueuedEvent(fields, Handle, AdmissionStamp);
+            return new QueuedEvent(fields, Handle, AdmissionStamp, m_valueSize);
         }
 
         /// <summary>
@@ -96,5 +124,8 @@ namespace Opc.Ua.Server
             fields.EventFields = eventFields;
             return new QueuedEvent(fields, Handle);
         }
+
+        private const long kNotMeasured = -1;
+        private readonly long m_valueSize;
     }
 }

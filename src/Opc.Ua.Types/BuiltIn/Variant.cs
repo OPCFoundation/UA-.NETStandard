@@ -956,6 +956,13 @@ namespace Opc.Ua
         internal object? Raw => AsBoxedObject(BoxingBehavior.None);
 
         /// <summary>
+        /// The object that holds the value, or <c>null</c> when it is stored inline. Copies of
+        /// a variant refer to the same object.
+        /// </summary>
+        [JsonIgnore]
+        internal object? StoredReference => m_value;
+
+        /// <summary>
         /// Rejects a retained body before a typed projection can mistake it for a missing value.
         /// </summary>
         internal void RequireTypedValue()

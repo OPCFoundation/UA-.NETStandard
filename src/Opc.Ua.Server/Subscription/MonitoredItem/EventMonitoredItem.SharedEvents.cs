@@ -454,12 +454,34 @@ namespace Opc.Ua.Server
                 return ReferenceEquals(stamp, s_noStamp) ? null : stamp;
             }
 
+            /// <summary>
+            /// Returns the event with the size of its values, which is determined once for the
+            /// group. An event with an item's own copy of the <paramref name="fields"/> is
+            /// returned as it is; the queue of the item measures it.
+            /// </summary>
+            public QueuedEvent WithValueSize(ISystemContext context, QueuedEvent queuedEvent, Variant[] fields)
+            {
+                if (!ReferenceEquals(fields, Volatile.Read(ref m_fields)))
+                {
+                    return queuedEvent;
+                }
+                long size = Volatile.Read(ref m_valueSize);
+                if (size < 0)
+                {
+                    // two items may measure at the same time; both get the same result.
+                    size = EventValueSize.Measure(context, queuedEvent.Handle, queuedEvent.EventFields);
+                    Volatile.Write(ref m_valueSize, size);
+                }
+                return queuedEvent.WithValueSize(size);
+            }
+
             private static readonly object s_noStamp = new();
             private readonly Lock m_lock = new();
             private int m_whereClause;
             private Variant[]? m_fields;
             private bool m_copyPerItem;
             private object? m_stamp;
+            private long m_valueSize = -1;
         }
     }
 }
