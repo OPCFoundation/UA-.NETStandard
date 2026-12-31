@@ -92,5 +92,17 @@ namespace Opc.Ua.Server
     /// </summary>
     /// <param name="Item">The subscription item whose native source was released.</param>
     /// <param name="Revision">The exact released incarnation, unchanged by unbinding.</param>
-    internal readonly record struct MonitoredItemSourceRelease(IMonitoredItem Item, long Revision);
+    internal readonly record struct MonitoredItemSourceRelease(IMonitoredItem Item, long Revision)
+    {
+        /// <summary>
+        /// Whether a failed release or restoration only reports that the subscription deleted the item meanwhile.
+        /// </summary>
+        /// <param name="item">The item whose release or restoration failed.</param>
+        /// <param name="statusCode">The failure.</param>
+        /// <returns>True when the failure only means that the item is gone.</returns>
+        internal static bool IsDeletedBySubscription(IMonitoredItem item, StatusCode statusCode)
+        {
+            return statusCode == StatusCodes.BadMonitoredItemIdInvalid && item.IsRemoved;
+        }
+    }
 }

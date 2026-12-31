@@ -3019,6 +3019,10 @@ namespace Opc.Ua.Server
                         cancellationToken).ConfigureAwait(false);
                     if (ServiceResult.IsBad(result))
                     {
+                        if (MonitoredItemSourceRelease.IsDeletedBySubscription(monitoredItem, result.StatusCode))
+                        {
+                            continue;
+                        }
                         failure = new ServiceResultException(result);
                         break;
                     }
@@ -3078,10 +3082,11 @@ namespace Opc.Ua.Server
             List<Exception>? failures = null;
             for (int ii = monitoredItems.Count - 1; ii >= 0; ii--)
             {
+                MonitoredItemSourceRelease source = monitoredItems[ii];
                 try
                 {
-                    MonitoredItemSourceRelease source = monitoredItems[ii];
-                    if (MonitoredItemBinding.Get(source.Item).SourceRevision != source.Revision)
+                    if (source.Item.IsRemoved ||
+                        MonitoredItemBinding.Get(source.Item).SourceRevision != source.Revision)
                     {
                         continue;
                     }
@@ -3095,6 +3100,11 @@ namespace Opc.Ua.Server
                     {
                         throw new ServiceResultException(result);
                     }
+                }
+                catch (ServiceResultException failure) when (
+                    MonitoredItemSourceRelease.IsDeletedBySubscription(source.Item, failure.StatusCode))
+                {
+                    // Deleted by its subscription meanwhile.
                 }
                 catch (Exception failure) when (failure is not OutOfMemoryException)
                 {

@@ -11369,6 +11369,11 @@ namespace Opc.Ua.Server.Tests
         /// </summary>
         public MonitoringFilter LastValidatedFilter { get; private set; } = null!;
 
+        /// <summary>
+        /// Gets or sets the optional status overriding the result of the monitoring-filter validation.
+        /// </summary>
+        public StatusCode? MonitoringFilterStatusOverride { get; set; }
+
         internal int DetachedNotificationCount => Volatile.Read(ref m_detachedNotificationCount);
 
         /// <summary>
@@ -11581,6 +11586,10 @@ namespace Opc.Ua.Server.Tests
                     filter,
                     cancellationToken).ConfigureAwait(false);
             LastValidatedFilter = result.FilterToUse;
+            if (MonitoringFilterStatusOverride is { } status)
+            {
+                result.StatusCode = status;
+            }
             return result;
         }
 
