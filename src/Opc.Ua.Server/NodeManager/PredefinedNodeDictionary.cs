@@ -334,10 +334,9 @@ namespace Opc.Ua.Server
             TState state,
             Func<GuardedWriter, NodeId, TState, TResult> mutate)
         {
-            var writer = new GuardedWriter(this);
             return m_owner?.Server.TryGetManagedNodeHost() is { } host
-                ? host.NodeIds.Mutate(m_owner, writer, key, state, mutate)
-                : mutate(writer, key, state);
+                ? host.NodeIds.Mutate(m_owner, this, key, state, mutate)
+                : mutate(new GuardedWriter(this), key, state);
         }
 
         private KeyValuePair<NodeId, NodeState>[] CreateSnapshot()
@@ -355,19 +354,29 @@ namespace Opc.Ua.Server
         private readonly ConcurrentDictionary<NodeId, Entry> m_entries = new(new NodeIdComparer());
 
         /// <summary>
-        /// Performs only the index operation. Managed writes already hold the reservation gate and
-        /// must not resolve the host again or call an application factory under that gate.
+        /// Performs only the index operation. Managed writes already hold the reservation gate.
+        /// For a protected key, check the operation's condition before rejecting an actual change.
+        /// Never resolve the host or call an application factory under the gate.
         /// </summary>
-        internal readonly struct GuardedWriter(PredefinedNodeDictionary dictionary)
+        internal readonly struct GuardedWriter(PredefinedNodeDictionary dictionary, bool retained = false)
         {
             /// <summary>
             /// Adds the entry unless another writer indexed the key first.
             /// </summary>
             internal bool TryAdd(NodeId key, NodeState value)
             {
+                var addition = new Entry(value);
+                if (retained)
+                {
+                    if (dictionary.ContainsKey(key))
+                    {
+                        return false;
+                    }
+                    throw RetainedNodeError();
+                }
                 using AsyncCustomNodeManager.AddressSpaceAddition? admission =
                     dictionary.m_owner?.BeginAddressSpaceAddition();
-                return dictionary.m_entries.TryAdd(key, new Entry(value));
+                return dictionary.m_entries.TryAdd(key, addition);
             }
 
             /// <summary>
@@ -375,6 +384,10 @@ namespace Opc.Ua.Server
             /// </summary>
             internal NodeState GetOrAdd(NodeId key, Entry entry)
             {
+                if (retained)
+                {
+                    return dictionary.TryGetValue(key, out NodeState? current) ? current : throw RetainedNodeError();
+                }
                 using AsyncCustomNodeManager.AddressSpaceAddition? admission =
                     dictionary.m_owner?.BeginAddressSpaceAddition();
                 return dictionary.m_entries.GetOrAdd(key, entry).Node;
@@ -385,6 +398,18 @@ namespace Opc.Ua.Server
             /// </summary>
             internal bool TryUpdate(NodeId key, Entry replacement, Entry current)
             {
+                if (retained)
+                {
+                    if (!dictionary.m_entries.TryGetValue(key, out Entry? indexed) ||
+                        !ReferenceEquals(indexed, current))
+                    {
+                        return false;
+                    }
+                    if (!ReferenceEquals(current.Node, replacement.Node))
+                    {
+                        throw RetainedNodeError();
+                    }
+                }
                 using AsyncCustomNodeManager.AddressSpaceAddition? admission =
                     dictionary.m_owner?.BeginAddressSpaceAddition();
                 return dictionary.m_entries.TryUpdate(key, replacement, current);
@@ -395,6 +420,12 @@ namespace Opc.Ua.Server
             /// </summary>
             internal NodeState? AddOrReplace(NodeId key, NodeState value)
             {
+                if (retained &&
+                    (!dictionary.TryGetValue(key, out NodeState? existing) ||
+                        !ReferenceEquals(existing, value)))
+                {
+                    throw RetainedNodeError();
+                }
                 using AsyncCustomNodeManager.AddressSpaceAddition? admission =
                     dictionary.m_owner?.BeginAddressSpaceAddition();
                 var replacement = new Entry(value);
@@ -419,6 +450,10 @@ namespace Opc.Ua.Server
             /// </summary>
             internal NodeState? Remove(NodeId key)
             {
+                if (retained)
+                {
+                    return dictionary.ContainsKey(key) ? throw RetainedNodeError() : null;
+                }
                 return dictionary.m_entries.TryRemove(key, out Entry? removed) ? removed.Node : null;
             }
 
@@ -432,6 +467,10 @@ namespace Opc.Ua.Server
                     if (!ReferenceEquals(entry.Node, value))
                     {
                         return false;
+                    }
+                    if (retained)
+                    {
+                        throw RetainedNodeError();
                     }
                     if (((ICollection<KeyValuePair<NodeId, Entry>>)dictionary.m_entries).Remove(
                         new KeyValuePair<NodeId, Entry>(key, entry)))
@@ -448,6 +487,11 @@ namespace Opc.Ua.Server
             internal void Clear()
             {
                 dictionary.m_entries.Clear();
+            }
+
+            private static ServiceResultException RetainedNodeError()
+            {
+                return new ServiceResultException(StatusCodes.BadInvalidState, NodeIdReservations.RetainedNodeMessage);
             }
         }
 

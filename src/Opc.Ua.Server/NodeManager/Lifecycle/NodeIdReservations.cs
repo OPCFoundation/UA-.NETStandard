@@ -146,7 +146,10 @@ namespace Opc.Ua.Server
             IAsyncNodeManager resource = NodeManagerGenerationRegistry.GetIdentity(manager);
             lock (m_lock)
             {
-                CheckRetainedNode(manager, node.NodeId);
+                if (IsRetainedNode(manager, node.NodeId))
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState, RetainedNodeMessage);
+                }
                 bool allowReplacement = serviceReservation.IsNull;
                 if (uri is not null &&
                     m_claims.TryGetValue(
@@ -198,8 +201,8 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                CheckRetainedNode(owner, node.NodeId);
-                return mutate(new PredefinedNodeDictionary.GuardedWriter(dictionary), node);
+                var writer = new PredefinedNodeDictionary.GuardedWriter(dictionary, IsRetainedNode(owner, node.NodeId));
+                return mutate(writer, node);
             }
         }
 
@@ -211,14 +214,14 @@ namespace Opc.Ua.Server
         /// <typeparam name="TResult">The result of the dictionary operation.</typeparam>
         internal TResult Mutate<TState, TResult>(
             IAsyncNodeManager owner,
-            PredefinedNodeDictionary.GuardedWriter writer,
+            PredefinedNodeDictionary dictionary,
             NodeId key,
             TState state,
             Func<PredefinedNodeDictionary.GuardedWriter, NodeId, TState, TResult> mutate)
         {
             lock (m_lock)
             {
-                CheckRetainedNode(owner, key);
+                var writer = new PredefinedNodeDictionary.GuardedWriter(dictionary, IsRetainedNode(owner, key));
                 return mutate(writer, key, state);
             }
         }
@@ -341,7 +344,7 @@ namespace Opc.Ua.Server
             }
         }
 
-        private void CheckRetainedNode(IAsyncNodeManager owner, NodeId id)
+        private bool IsRetainedNode(IAsyncNodeManager owner, NodeId id)
         {
             // Admission holds the route writer and then this gate. Never take the route writer here.
             foreach (KeyValuePair<NodeManagerGeneration, Dictionary<NodeId, int>> entry in m_retained)
@@ -349,9 +352,10 @@ namespace Opc.Ua.Server
                 if (entry.Value.ContainsKey(id) &&
                     (entry.Key.Represents(owner) || !RoutesResolve(entry.Key, id, owner)))
                 {
-                    throw new ServiceResultException(StatusCodes.BadInvalidState, RetainedNodeMessage);
+                    return true;
                 }
             }
+            return false;
         }
 
         private bool RoutesResolve(NodeManagerGeneration generation, NodeId id, IAsyncNodeManager? indexing = null)
@@ -463,7 +467,11 @@ namespace Opc.Ua.Server
             return (uri, nodeId.WithNamespaceIndex(0));
         }
 
-        private const string RetainedNodeMessage = "A dependent still retains the node.";
+        /// <summary>
+        /// Reason for rejecting a mutation that would invalidate a retained route.
+        /// </summary>
+        internal const string RetainedNodeMessage = "A dependent still retains the node.";
+
         private readonly NodeManagerRoutingTable? m_routes;
 
         private readonly Dictionary<NodeManagerGeneration, Dictionary<NodeId, int>> m_retained =

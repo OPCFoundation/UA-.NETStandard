@@ -300,21 +300,27 @@ to the exact node and manager generation. The server checks NodeId overrides and
 owners before granting a hold. It declines a hold if a custom lookup could intercept the request.
 Installing a custom master lookup while a hold is live fails with `BadResourceUnavailable`.
 Route publication and competing writes, including direct `PredefinedNodes` updates, cannot
-shadow a held node. A failed routing clear leaves the existing holds in place. Final disposal
+shadow a held node. Conditional writes that do not match still return `false`, for example
+`TryAdd` on an existing key or `TryRemove` for a different node instance.
+A failed routing clear leaves the existing holds in place. Final disposal
 cannot retry the clear, so it continues withdrawing historian registrations, releases holds
 and disposes the managers before reporting the collected errors.
 
 Both `DeleteNodes` and editor removal reserve the subtree before releasing monitored-item
 sources. A held descendant blocks removal with `BadInvalidState`. A typed property and an
-explicit child link to the same instance count as one node. From the final topology check
-through the last asynchronous removal callback, `AddChild` and typed child setters reject
-new attachments. Regenerate model classes with the updated source generator to protect their
+explicit child link to the same instance count as one node. Removal detaches both links but
+invokes the removal callback only once. From the final topology check through the last
+asynchronous removal callback, `AddChild`, `ReplaceChild` and typed child setters reject
+new attachments if either endpoint is being removed. Regenerate model classes to protect their
 typed properties. Handwritten properties can use `SetTypedChild(ref field, value)`.
 
 A routed manager excludes additions and reserves the captured nodes before closing hold
 admission for teardown. If it cannot reserve the nodes, it leaves the prior admission state
 unchanged. If a resource callback deregisters a child already owned by teardown or by a
 subtree whose root has left the index, the original traversal finishes that child's removal.
+This also applies when a monitored-item source deregisters the child from its detach callback,
+before the root leaves the index. An independent deletion during that callback still fails with
+`BadInvalidState`.
 
 A manager receives only the operations routed to it. A manager that serves nodes outside the namespaces it registers must register them with `RegisterNamespaceManager` to receive those operations.
 

@@ -36,6 +36,10 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 {
                     Assert.That(hold, Is.Not.Null);
                     nodes[other.NodeId] = other;
+                    Assert.That(nodes.TryRemove(id, out NodeState? missing), Is.False);
+                    Assert.That(missing, Is.Null);
+                    Assert.That(nodes.TryRemove(id, shadow), Is.False);
+                    Assert.That(master.TryRemoveManagedNode(earlier, nodes, shadow), Is.False);
                     AssertRetainedWriteRejected(() => nodes[id] = shadow);
                     AssertRetainedWriteRejected(() => nodes.TryAdd(id, shadow));
                     AssertRetainedWriteRejected(() => nodes.GetOrAdd(id, shadow));
@@ -87,6 +91,12 @@ namespace Opc.Ua.Server.Tests.NodeManager
                     Assert.That(hold, Is.Not.Null);
                     Assert.That(nodes.GetOrAdd(id, replacement), Is.SameAs(node));
                     Assert.That(nodes.GetOrAdd(id, _ => throw new InvalidOperationException()), Is.SameAs(node));
+                    Assert.That(nodes.TryAdd(id, replacement), Is.False);
+                    Assert.That(nodes.TryRemove(id, replacement), Is.False);
+                    Assert.That(nodes.TryUpdate(id, other, replacement), Is.False);
+                    Assert.That(master.TryRemoveManagedNode(owner, nodes, replacement), Is.False);
+                    Assert.That(nodes.TryUpdate(id, node, node), Is.True);
+                    Assert.That(nodes.AddOrUpdate(id, replacement, (_, current) => current), Is.SameAs(node));
                     Assert.That(nodes.TryAdd(other.NodeId, other), Is.True);
                     AssertRetainedWriteRejected(() => nodes[id] = replacement);
                     AssertRetainedWriteRejected(() => nodes.TryUpdate(id, replacement, node));
