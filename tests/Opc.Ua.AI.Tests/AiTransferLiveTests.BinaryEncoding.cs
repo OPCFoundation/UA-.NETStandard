@@ -51,7 +51,7 @@ namespace Opc.Ua.AI.Tests
                     .ConfigureAwait(false);
             }, evaluation, static (session, phase) =>
             {
-                TResult totals = session.ReadDiagnostics(d => (d.CallCount.TotalCount, d.CallCount.ErrorCount,
+                var totals = session.ReadDiagnostics(d => (d.CallCount.TotalCount, d.CallCount.ErrorCount,
                     Writes: d.WriteCount.TotalCount));
                 Assert.That(totals, Is.EqualTo((0u, 0u, 0u)));
                 TestContext.Out.WriteLine($"{phase}: Call, Call errors, Write = {totals}");

@@ -242,7 +242,7 @@ namespace Opc.Ua.OpenUsd.Client
                 if (scope[i] == '/' &&
                     (++depth >= UsdFileSink.MaxPrimPathDepth ||
                         i + 1 == scope.Length ||
-                    scope[i + 1] == '/'))
+                        scope[i + 1] == '/'))
                 {
                     throw new ServiceResultException(StatusCodes.BadConfigurationError);
                 }
@@ -278,7 +278,7 @@ namespace Opc.Ua.OpenUsd.Client
             for (int i = 0; i < bytes.Length; i++)
             {
                 byte b = bytes[i];
-                if (b is >= (byte)'A' and <= (byte)'Z' or >= (byte)'a' and <= (byte)'z' ||
+                if (b is (>= (byte)'A' and <= (byte)'Z') or (>= (byte)'a' and <= (byte)'z') ||
                     (i != 0 && b is >= (byte)'0' and <= (byte)'9'))
                 {
                     encoded.Append((char)b);

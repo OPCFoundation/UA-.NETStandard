@@ -454,7 +454,7 @@ namespace Opc.Ua.Wot
         {
             foreach (char character in fragment)
             {
-                if (character is not (>= 'A' and <= 'Z' or >= 'a' and <= 'z' or >= '0' and <= '9') &&
+                if (character is not ((>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9')) &&
                     "-._~!$&'()*+,;=:@/?%".IndexOf(character, StringComparison.Ordinal) < 0)
                 {
                     return false;

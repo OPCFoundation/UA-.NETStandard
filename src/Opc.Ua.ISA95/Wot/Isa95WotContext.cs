@@ -77,7 +77,7 @@ namespace Opc.Ua.ISA95.Wot
                     (character == '%' &&
                         (index + 2 >= text.Length ||
                             !Uri.IsHexDigit(text[index + 1]) ||
-                        !Uri.IsHexDigit(text[index + 2]))))
+                            !Uri.IsHexDigit(text[index + 2]))))
                 {
                     throw new FormatException($"Invalid IRI '{text}'.");
                 }

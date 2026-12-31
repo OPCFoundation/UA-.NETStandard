@@ -339,7 +339,7 @@ namespace Opc.Ua.XRegistry.Server
                 }
                 if (added is not null &&
                     (head is null ||
-                    blobs.ContainsKey(added.ResourceStoreKey) ||
+                        blobs.ContainsKey(added.ResourceStoreKey) ||
                         versions.Contains(added.Version)))
                 {
                     throw new InvalidDataException("A staged payload cannot reuse a retained blob key or Version.");

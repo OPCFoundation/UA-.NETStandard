@@ -74,7 +74,7 @@ namespace Opc.Ua.XRegistry.Server
                 if (!relocation &&
                     (m_logicalResources.ContainsKey(new ResourceIdentityKey(group.NodeId,
                         request.ResourceId)) ||
-                    HasChildNamed(collection, request.ResourceId)))
+                        HasChildNamed(collection, request.ResourceId)))
                 {
                     return XRegistryProxyAdmissionResult.Denied(StatusCodes.BadBrowseNameDuplicated);
                 }

@@ -410,8 +410,8 @@ namespace Opc.Ua.ISA95.Wot
                 if (!root &&
                     (local == "mapping" ||
                         (active &&
-                        local is "subject" or "roleId" or "id" or "partOf" or "implementedBy" or "path" or
-                            "definedBy" or "assignedSince" or "otherValue")))
+                            local is "subject" or "roleId" or "id" or "partOf" or "implementedBy" or "path" or
+                                "definedBy" or "assignedSince" or "otherValue")))
                 {
                     throw new FormatException($"'{member.Name}' is not allowed here.");
                 }

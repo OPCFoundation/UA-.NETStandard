@@ -548,7 +548,7 @@ namespace Opc.Ua.OpenUsd.Client
                 (stem.Length == 4 &&
                     (stem.StartsWith("COM", StringComparison.Ordinal) ||
                         stem.StartsWith("LPT", StringComparison.Ordinal)) &&
-                    (stem[3] is >= '1' and <= '9' or '\u00B9' or '\u00B2' or '\u00B3'));
+                    (stem[3] is (>= '1' and <= '9') or '\u00B9' or '\u00B2' or '\u00B3'));
         }
 
         private async Task RequireCurrentClosureAsync(RemotePeer peer, ClosureSnapshot snapshot, CancellationToken ct)

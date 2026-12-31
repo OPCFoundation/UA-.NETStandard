@@ -562,7 +562,7 @@ namespace Opc.Ua.Wot
                 (hasTerm &&
                     (!TryExpandSemanticIdentity(member.Name, scope, source.DocumentHref, true,
                         out string expanded) ||
-                    expanded != namespaceIri + member.Name[(prefix.Length + 1)..])))
+                        expanded != namespaceIri + member.Name[(prefix.Length + 1)..])))
             {
                 AddError(diagnostics, WotDiagnosticCode.ProjectionContextConflict,
                     "A vendor annotation would change meaning in the selected affordance's context.", pointer);
