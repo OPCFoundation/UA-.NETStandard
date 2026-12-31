@@ -99,10 +99,12 @@ namespace Opc.Ua.AI.Server
                 {
                     if (Primary.Provider is not IInlineFallbackPrimary ||
                         Fallback is not { Provider: IInlineFallbackTarget } alternate ||
-                        string.IsNullOrWhiteSpace(jurisdiction) || jurisdiction != jurisdiction.Trim() ||
+                        string.IsNullOrWhiteSpace(jurisdiction) ||
+                        jurisdiction != jurisdiction.Trim() ||
                         string.Equals(jurisdiction, "unknown", StringComparison.OrdinalIgnoreCase) ||
                         string.Equals(jurisdiction, "on-premises", StringComparison.OrdinalIgnoreCase) ||
-                        !IsLocalExactBinding(Primary, jurisdiction) || !IsLocalExactBinding(alternate, jurisdiction) ||
+                        !IsLocalExactBinding(Primary, jurisdiction) ||
+                        !IsLocalExactBinding(alternate, jurisdiction) ||
                         (!Primary.Options.RetainsInput && alternate.Options.RetainsInput) ||
                         alternate.Options.MaxInlinePayloadSize < Primary.Options.MaxInlinePayloadSize)
                     {
@@ -210,8 +212,10 @@ namespace Opc.Ua.AI.Server
 
         private static bool IsLocalExactBinding(AIInferenceBinding binding, string jurisdiction)
         {
-            return binding.Options.Site == InferenceSite.OnServer && binding.Provider.Site == InferenceSite.OnServer &&
-                !binding.Options.EgressPermitted && binding.Options.MaxInlinePayloadSize != 0 &&
+            return binding.Options.Site == InferenceSite.OnServer &&
+                binding.Provider.Site == InferenceSite.OnServer &&
+                !binding.Options.EgressPermitted &&
+                binding.Options.MaxInlinePayloadSize != 0 &&
                 string.Equals(binding.Options.DataJurisdiction, jurisdiction, StringComparison.Ordinal);
         }
 

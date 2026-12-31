@@ -629,7 +629,9 @@ namespace Opc.Ua.Server
             /// </summary>
             private readonly NodeManagerOperationContext? m_context;
 
-            /// <summary>The admission counter stripe the operation exits from.</summary>
+            /// <summary>
+            /// The admission counter stripe the operation exits from.
+            /// </summary>
             private readonly int m_slot;
         }
 
@@ -2419,9 +2421,11 @@ namespace Opc.Ua.Server
             /// <summary>
             /// Returns the children captured before any source or deletion callbacks ran.
             /// </summary>
-            public List<BaseInstanceState> GetChildren(NodeState node) =>
-                m_manager.m_deletingNodes[node]?.Children ??
-                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            public List<BaseInstanceState> GetChildren(NodeState node)
+            {
+                return m_manager.m_deletingNodes[node]?.Children ??
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
 
             /// <summary>
             /// Direct NodeState changes can bypass the editor. Reject a changed subtree
@@ -2547,13 +2551,13 @@ namespace Opc.Ua.Server
 
             ServerSystemContext systemContext = SystemContext.Copy(context);
 
-            var parentNodeId = ExpandedNodeId.ToNodeId(item.ParentNodeId, Server.NamespaceUris);
+            NodeId parentNodeId = ExpandedNodeId.ToNodeId(item.ParentNodeId, Server.NamespaceUris);
             if (parentNodeId.IsNull)
             {
                 return (new ServiceResult(StatusCodes.BadParentNodeIdInvalid), NodeId.Null);
             }
 
-            var typeDefinitionId = ExpandedNodeId.ToNodeId(item.TypeDefinition, Server.NamespaceUris);
+            NodeId typeDefinitionId = ExpandedNodeId.ToNodeId(item.TypeDefinition, Server.NamespaceUris);
             ServiceResult typeDefinitionResult = await ValidateAddNodesTypeDefinitionAsync(
                 context,
                 item.NodeClass, typeDefinitionId, cancellationToken).ConfigureAwait(false);
@@ -4481,7 +4485,10 @@ namespace Opc.Ua.Server
                 }
             }
 
-            public void Dispose() => Release(m_nodes.Count);
+            public void Dispose()
+            {
+                Release(m_nodes.Count);
+            }
 
             private void Release(int count)
             {
@@ -6414,8 +6421,10 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             long limit)
         {
-            if (context.FitsOptionalResults && variable?.OmitValueOnResponseOverflow == true &&
-                ServiceResult.IsGoodOrUncertain(error) && StatusCode.IsNotBad(value.StatusCode) &&
+            if (context.FitsOptionalResults &&
+                variable?.OmitValueOnResponseOverflow == true &&
+                ServiceResult.IsGoodOrUncertain(error) &&
+                StatusCode.IsNotBad(value.StatusCode) &&
                 !value.WrappedValue.IsNull)
             {
                 DataValue translated = NodeManagerServiceDispatcher.TranslateValue(Server, context, value);
@@ -6466,7 +6475,8 @@ namespace Opc.Ua.Server
                         continue;
                     }
                     long reservation = -1;
-                    if (gap && responseBytesLeft >= 0 &&
+                    if (gap &&
+                        responseBytesLeft >= 0 &&
                         read.Access.Node is BaseVariableState { OmitValueOnResponseOverflow: true } variable)
                     {
                         reservation = ReadAheadSize(variable);
@@ -6495,7 +6505,7 @@ namespace Opc.Ua.Server
                 catch (Exception e) when (e is not OperationCanceledException ||
                     !cancellationToken.IsCancellationRequested)
                 {
-                    var error = ServiceResult.Create(
+                    ServiceResult error = ServiceResult.Create(
                         e, StatusCodes.BadUnexpectedError, "Failed to read the external values.");
                     for (int jj = 0; jj < batch.Length; jj++)
                     {
@@ -6672,7 +6682,8 @@ namespace Opc.Ua.Server
         /// </summary>
         internal bool CanExcludeRetainedNode(NodeId id)
         {
-            return this is not Fluent.FluentNodeManagerBase && UsesDefaultHandleLookup() &&
+            return this is not Fluent.FluentNodeManagerBase &&
+                UsesDefaultHandleLookup() &&
                 FindNodeWithDefaultLookup(id) is null;
         }
 
@@ -7239,7 +7250,7 @@ namespace Opc.Ua.Server
                 }
                 catch (Exception e)
                 {
-                    var error = ServiceResult.Create(
+                    ServiceResult error = ServiceResult.Create(
                         e, StatusCodes.BadUnexpectedError, "Failed to write the external values.");
                     for (int jj = 0; jj < batch.Length; jj++)
                     {
@@ -9506,7 +9517,8 @@ namespace Opc.Ua.Server
                     }
                 }
                 if (method.OnResponseBudgetFallback is { } fallback &&
-                    ServiceResult.IsGoodOrUncertain(error) && !result.OutputArguments.IsEmpty &&
+                    ServiceResult.IsGoodOrUncertain(error) &&
+                    !result.OutputArguments.IsEmpty &&
                     context.FitsOptionalResults)
                 {
                     MethodCallResultBuilder.RetainOutputs(
@@ -11212,25 +11224,39 @@ namespace Opc.Ua.Server
             public ValidateMonitoringFilterResult FilterValidation { get; }
             public MonitoringFilterResult? FilterResult { get; }
 
-            /// <summary>Whether the created item holds a component-cache reference (pushed items).</summary>
+            /// <summary>
+            /// Whether the created item holds a component-cache reference (pushed items).
+            /// </summary>
             public bool ComponentCacheReferenceAdded { get; set; }
 
-            /// <summary>The operation of a batched request; default for a single item.</summary>
+            /// <summary>
+            /// The operation of a batched request; default for a single item.
+            /// </summary>
             public MonitoredItemCreateOperation Operation { get; set; }
 
-            /// <summary>The created item, or <c>null</c> until it is created or when creation failed.</summary>
+            /// <summary>
+            /// The created item, or <c>null</c> until it is created or when creation failed.
+            /// </summary>
             public ISampledDataChangeMonitoredItem? Item { get; set; }
 
-            /// <summary>The operation result.</summary>
+            /// <summary>
+            /// The operation result.
+            /// </summary>
             public ServiceResult Error { get; set; }
 
-            /// <summary>The initial value failed creation: the item is deleted at commit.</summary>
+            /// <summary>
+            /// The initial value failed creation: the item is deleted at commit.
+            /// </summary>
             public bool FailCreation { get; set; }
 
-            /// <summary>The item was committed and belongs to the subscription.</summary>
+            /// <summary>
+            /// The item was committed and belongs to the subscription.
+            /// </summary>
             public bool Committed { get; set; }
 
-            /// <summary>The uncommitted item was deleted.</summary>
+            /// <summary>
+            /// The uncommitted item was deleted.
+            /// </summary>
             public bool Deleted { get; set; }
         }
 
@@ -14183,7 +14209,9 @@ namespace Opc.Ua.Server
         private readonly List<LocalReference> m_removedExternalReferences = [];
         private volatile bool m_disposed;
 
-        /// <summary>Whether new roots skip existing event subscriptions.</summary>
+        /// <summary>
+        /// Whether new roots skip existing event subscriptions.
+        /// </summary>
         private bool m_suppressExistingEventSubscriptions;
 
         /// <summary>
@@ -14230,7 +14258,9 @@ namespace Opc.Ua.Server
         /// </summary>
         private const int kLockedOperationSlot = -1;
 
-        /// <summary>The admitted operation inherited by nested callbacks.</summary>
+        /// <summary>
+        /// The admitted operation inherited by nested callbacks.
+        /// </summary>
         // Ambient (keep): re-entrant calls from overrides and NodeState callbacks join the admitted operation; the
         // API has no token.
         private readonly AsyncLocal<NodeManagerOperationContext?> m_operationContext = new();

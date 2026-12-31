@@ -906,8 +906,10 @@ namespace Opc.Ua.Server
 
         private readonly Lock m_lock = new();
         private readonly List<RetainedNodeMutation> m_activeNodeMutations = [];
+
         private readonly HashSet<NodeManagerGeneration> m_closedDependencyAdmissions =
             new(RefEqualityComparer.Default);
+
         private RoutingSnapshot m_snapshot = RoutingSnapshot.Empty;
         private long m_revision;
 
@@ -1655,22 +1657,34 @@ namespace Opc.Ua.Server
                 return resources;
             }
 
-            /// <summary>The generations routed by this view, for membership checks.</summary>
+            /// <summary>
+            /// The generations routed by this view, for membership checks.
+            /// </summary>
             private readonly HashSet<NodeManagerGeneration> m_generations;
 
-            /// <summary>The generations hidden from Clients in this view.</summary>
+            /// <summary>
+            /// The generations hidden from Clients in this view.
+            /// </summary>
             private readonly HashSet<NodeManagerGeneration> m_hidden;
 
-            /// <summary>The visible resources and their unique generation, or null when ambiguous.</summary>
+            /// <summary>
+            /// The visible resources and their unique generation, or null when ambiguous.
+            /// </summary>
             private readonly Dictionary<IAsyncNodeManager, NodeManagerGeneration?> m_visibleResources;
 
-            /// <summary>The resources and their unique generation including hidden owners, or null when ambiguous.</summary>
+            /// <summary>
+            /// The resources and their unique generation including hidden owners, or null when ambiguous.
+            /// </summary>
             private readonly Dictionary<IAsyncNodeManager, NodeManagerGeneration?> m_resources;
 
-            /// <summary>The generations whose readiness was pending when this view was built.</summary>
+            /// <summary>
+            /// The generations whose readiness was pending when this view was built.
+            /// </summary>
             private readonly NodeManagerGeneration[] m_pendingReadiness;
 
-            /// <summary>The frozen reference images for this routing view.</summary>
+            /// <summary>
+            /// The frozen reference images for this routing view.
+            /// </summary>
             private Dictionary<NodeState, ArrayOf<IReference>> m_referenceImages =
                 new(RefEqualityComparer.Default);
         }
@@ -2203,7 +2217,9 @@ namespace Opc.Ua.Server
 
             private readonly NodeManagerRoutingTable m_owner;
 
-            /// <summary>The serving image, advanced only by permitted mutations under this exact reservation.</summary>
+            /// <summary>
+            /// The serving image, advanced only by permitted mutations under this exact reservation.
+            /// </summary>
             private RoutingSnapshot m_previous;
 
             /// <summary>
@@ -2216,14 +2232,18 @@ namespace Opc.Ua.Server
             /// </summary>
             private readonly HashSet<int> m_reservedNamespaces;
 
-            /// <summary>Generations whose lifetime or visibility changes in the prepared transaction.</summary>
+            /// <summary>
+            /// Generations whose lifetime or visibility changes in the prepared transaction.
+            /// </summary>
             private readonly HashSet<NodeManagerGeneration> m_changingGenerations;
             private IDisposable? m_protection;
             private bool m_published;
             private bool m_disposed;
             private bool m_historianRegistrationsChanged;
 
-            /// <summary>Signals completion only when another cleanup actually encounters this reservation.</summary>
+            /// <summary>
+            /// Signals completion only when another cleanup actually encounters this reservation.
+            /// </summary>
             private TaskCompletionSource<bool>? m_released;
         }
     }

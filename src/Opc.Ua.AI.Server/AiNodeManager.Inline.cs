@@ -62,7 +62,9 @@ namespace Opc.Ua.AI.Server
             }
 
             uint limit = binding.Options.MaxInlinePayloadSize;
-            if (ExceedsInlineLimit(binding, payload) || !double.IsFinite(timeout) || timeout < 0 ||
+            if (ExceedsInlineLimit(binding, payload) ||
+                !double.IsFinite(timeout) ||
+                timeout < 0 ||
                 !HasUniqueParameterKeys(context.NamespaceUris, parameters))
             {
                 return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadInvalidArgument };
@@ -160,7 +162,8 @@ namespace Opc.Ua.AI.Server
             RetainedInferenceModel model,
             CancellationToken ct)
         {
-            if (m_modelAdoptions is null || m_definition.RetainedModelConsumer is not { } consumer ||
+            if (m_modelAdoptions is null ||
+                m_definition.RetainedModelConsumer is not { } consumer ||
                 context is not ServerSystemContext { OperationContext: { } operation } ||
                 !HasCurrentInlineIdentity(operation) ||
                 Server.TryGetManagedNodeHost() is not { } host ||
@@ -194,7 +197,8 @@ namespace Opc.Ua.AI.Server
                     context, deployment, method.NodeId, ct).ConfigureAwait(false);
                 CheckInlineOperation(operation, ct);
                 if (!ServiceResult.IsGood(authorization) ||
-                    !IsCurrentInlineSession(operation) || !IsOwner(context, owner) ||
+                    !IsCurrentInlineSession(operation) ||
+                    !IsOwner(context, owner) ||
                     !ReferenceEquals(deployment.Invoke, method) ||
                     !ReferenceEquals(FindPredefinedNode<MethodState>(method.NodeId), method) ||
                     !ReferenceEquals(FindPredefinedNode<DeploymentState>(deployment.NodeId), deployment))
@@ -269,7 +273,10 @@ namespace Opc.Ua.AI.Server
                 ModelState? node = primary ? m_primaryModel : m_fallbackModel;
                 DeploymentState? deployment = primary ? m_primary : m_fallback;
                 AIInferenceBinding? binding = primary ? m_definition.Primary : m_definition.Fallback;
-                if (node is null || deployment is null || binding is null || node.NodeId != outcome.ModelUsed ||
+                if (node is null ||
+                    deployment is null ||
+                    binding is null ||
+                    node.NodeId != outcome.ModelUsed ||
                     !ReferenceEquals(FindPredefinedNode<ModelState>(node.NodeId), node) ||
                     (!string.Equals(outcome.Result.ModelUsed, binding.Model.Name, StringComparison.Ordinal) &&
                         !binding.Options.AcceptedModelAliases.Contains(outcome.Result.ModelUsed)))
@@ -330,12 +337,19 @@ namespace Opc.Ua.AI.Server
         private static bool IsCompleteInlineResult(
             InvokeMethodStateResult result, InferenceAnsweringTarget? target, string deploymentId, uint limit)
         {
-            if (result.ServiceResult is not { } operation || !StatusCode.IsGood(operation.StatusCode) ||
-                result.ResultTimestamp.IsNull || result.ResultIsHeld ||
-                result.Usage is null || result.SafetyAssessment.IsNull ||
-                result.ResponsePayload.IsNull || result.ResponseContentType is null ||
-                result.ResponsePayload.Length > limit || result.TransferRequired || !result.Transfer.IsNull ||
-                !double.IsFinite(result.RetryAfter) || result.RetryAfter < 0 ||
+            if (result.ServiceResult is not { } operation ||
+                !StatusCode.IsGood(operation.StatusCode) ||
+                result.ResultTimestamp.IsNull ||
+                result.ResultIsHeld ||
+                result.Usage is null ||
+                result.SafetyAssessment.IsNull ||
+                result.ResponsePayload.IsNull ||
+                result.ResponseContentType is null ||
+                result.ResponsePayload.Length > limit ||
+                result.TransferRequired ||
+                !result.Transfer.IsNull ||
+                !double.IsFinite(result.RetryAfter) ||
+                result.RetryAfter < 0 ||
                 (result.FinishReason == FinishReasonEnum.Error &&
                     (result.ResponsePayload.Length != 0 || result.ResponseContentType.Length != 0)))
             {
@@ -343,7 +357,8 @@ namespace Opc.Ua.AI.Server
             }
 
             return target is null
-                ? result.FinishReason is (FinishReasonEnum.Error or FinishReasonEnum.Cancelled or FinishReasonEnum.Filtered)
+                ? result.FinishReason is
+                    FinishReasonEnum.Error or FinishReasonEnum.Cancelled or FinishReasonEnum.Filtered
                 : string.Equals(target.DeploymentId, deploymentId, StringComparison.Ordinal);
         }
 

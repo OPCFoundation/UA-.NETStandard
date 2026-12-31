@@ -165,7 +165,8 @@ namespace Opc.Ua.AI.Server
         /// <inheritdoc/>
         public async ValueTask PrepareForShutdownAsync()
         {
-            if (m_modelAdoptions is null || m_definition.RetainedModelConsumer is not { } consumer ||
+            if (m_modelAdoptions is null ||
+                m_definition.RetainedModelConsumer is not { } consumer ||
                 Server.TryGetManagedNodeHost()?.CloseRetainedNodeDependencyAdmission(
                     this, allowExistingHolds: true) != true)
             {

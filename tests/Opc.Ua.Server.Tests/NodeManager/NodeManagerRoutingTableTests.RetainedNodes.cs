@@ -7,6 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using Moq.Language;
 using NUnit.Framework;
 using Opc.Ua.Server.Historian;
 
@@ -279,7 +280,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             var withdrawalFailure = new InvalidOperationException("Historian withdrawal failed.");
             List<Exception> expected = [withdrawalFailure];
             var historian = new Mock<IHistorianProviderRegistry>();
-            var withdrawals = historian.As<IHistorianOwnedProviderRegistry>()
+            ISetupSequentialAction withdrawals = historian.As<IHistorianOwnedProviderRegistry>()
                 .SetupSequence(value => value.RemoveOwnedRegistrations(It.IsAny<object>()))
                 .Throws(withdrawalFailure);
             if (failDetach)
@@ -429,7 +430,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 .Returns(historian);
             var namespaces = new NamespaceTable();
             var serverUris = new StringTable();
-            var telemetry = new Mock<ITelemetryContext>().Object;
+            ITelemetryContext telemetry = new Mock<ITelemetryContext>().Object;
             var factory = (EncodeableFactory)EncodeableFactory.Create();
             server.SetupGet(value => value.NamespaceUris).Returns(namespaces);
             server.SetupGet(value => value.ServerUris).Returns(serverUris);

@@ -103,8 +103,8 @@ namespace Microsoft.Extensions.DependencyInjection
             {
                 InferenceBackendKind.ChatClient => new ChatClientInferenceBackend(
                     services.GetService<IChatClientFactory>()?.CreateChatClient(backendName, options)
-                        ?? throw new InvalidOperationException(
-                            "No chat client provider is available for AI inference."),
+                    ?? throw new InvalidOperationException(
+                        "No chat client provider is available for AI inference."),
                     options.Site,
                     [.. options.Models]),
                 InferenceBackendKind.RestChatCompletions => new RestChatCompletionsBackend(

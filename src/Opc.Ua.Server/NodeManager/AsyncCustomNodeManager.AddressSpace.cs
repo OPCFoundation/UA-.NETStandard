@@ -649,7 +649,10 @@ namespace Opc.Ua.Server
         internal readonly struct AddressSpaceAddition(AsyncCustomNodeManager manager) : IDisposable
         {
             /// <inheritdoc/>
-            public void Dispose() => manager.m_addressSpaceAdditions.Exit();
+            public void Dispose()
+            {
+                manager.m_addressSpaceAdditions.Exit();
+            }
         }
 
         private void ThrowIfReentrantEdit()

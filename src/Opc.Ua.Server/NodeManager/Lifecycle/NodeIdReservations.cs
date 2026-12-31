@@ -155,7 +155,8 @@ namespace Opc.Ua.Server
                     bool found = false;
                     foreach (Claim claim in owners)
                     {
-                        if (ReferenceEquals(claim.Node, node) && ReferenceEquals(claim.Resource, resource) &&
+                        if (ReferenceEquals(claim.Node, node) &&
+                            ReferenceEquals(claim.Resource, resource) &&
                             claim.Generation.Gate.State is
                                 NodeManagerGenerationState.Prepared or NodeManagerGenerationState.Live)
                         {
@@ -248,7 +249,8 @@ namespace Opc.Ua.Server
         {
             lock (m_lock)
             {
-                if (m_handleLookup is not null || !RoutesResolve(generation, node.NodeId) ||
+                if (m_handleLookup is not null ||
+                    !RoutesResolve(generation, node.NodeId) ||
                     !ReferenceEquals(resolve(), node) ||
                     (generation.NodeManager is AsyncCustomNodeManager manager &&
                         !ReferenceEquals(manager.FindNodeWithDefaultLookup(node.NodeId), node)))
@@ -307,7 +309,7 @@ namespace Opc.Ua.Server
             }
             lock (m_lock)
             {
-                foreach (var entry in m_retained)
+                foreach (KeyValuePair<NodeManagerGeneration, Dictionary<NodeId, int>> entry in m_retained)
                 {
                     foreach (NodeId id in entry.Value.Keys)
                     {
@@ -342,7 +344,7 @@ namespace Opc.Ua.Server
         private void CheckRetainedNode(IAsyncNodeManager owner, NodeId id)
         {
             // Admission holds the route writer and then this gate. Never take the route writer here.
-            foreach (var entry in m_retained)
+            foreach (KeyValuePair<NodeManagerGeneration, Dictionary<NodeId, int>> entry in m_retained)
             {
                 if (entry.Value.ContainsKey(id) &&
                     (entry.Key.Represents(owner) || !RoutesResolve(entry.Key, id, owner)))
@@ -463,8 +465,10 @@ namespace Opc.Ua.Server
 
         private const string RetainedNodeMessage = "A dependent still retains the node.";
         private readonly NodeManagerRoutingTable? m_routes;
+
         private readonly Dictionary<NodeManagerGeneration, Dictionary<NodeId, int>> m_retained =
             new(RefEqualityComparer.Default);
+
         private readonly List<RouteProtection> m_pendingRoutes = [];
         private INodeManagerHandleLookup? m_handleLookup;
         private int m_leaseCount;

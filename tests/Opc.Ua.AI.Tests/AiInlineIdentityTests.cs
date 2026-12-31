@@ -29,7 +29,7 @@ namespace Opc.Ua.AI.Tests
             {
                 digest[0] = 0xa1;
             }
-            ByteString expectedDigest = ByteString.From(digest.AsSpan());
+            var expectedDigest = ByteString.From(digest.AsSpan());
             string version = withDigest ? "v1" : string.Empty;
             var actor = new InlineActor { Target = CreateTarget("primary", version, digest) };
             using AINodeManager manager = await CreateAsync(actor).ConfigureAwait(false);
@@ -352,7 +352,7 @@ namespace Opc.Ua.AI.Tests
                 new InferenceBackends(actor), new AIOptions(), options, null, consumer.Object)).ConfigureAwait(false);
             // Isolate caller eligibility from the custom-master fallback. Only the eligible
             // SignAndEncrypt session runs against the harness's custom IMasterNodeManager.
-            Mock<IServerInternal> server = Mock.Get(manager.SystemContext.Server);
+            var server = Mock.Get(manager.SystemContext.Server);
             server.Setup(value => value.MainNodeManagerFactory.CreateServerNodeManager())
                 .Returns(Mock.Of<IServerNodeManager>());
             await using MasterNodeManager? master = mode == MessageSecurityMode.SignAndEncrypt
@@ -455,7 +455,10 @@ namespace Opc.Ua.AI.Tests
             public NodeId ConfiguredModelId { get; private set; }
             public Func<InferenceAnsweringTarget?, CancellationToken, Task>? AfterCapture { get; set; }
 
-            public ServiceResult ValidateInlineRequest(InlineInferenceRequest request) => ServiceResult.Good;
+            public ServiceResult ValidateInlineRequest(InlineInferenceRequest request)
+            {
+                return ServiceResult.Good;
+            }
 
             public async ValueTask<InlineInferenceExecution> InvokeInlineAsync(
                 InlineInferenceRequest request, CancellationToken cancellationToken)
@@ -483,15 +486,21 @@ namespace Opc.Ua.AI.Tests
                 }, target);
             }
 
-            public ValueTask<InferenceResult> InvokeAsync(InferenceRequest request, CancellationToken ct) =>
+            public ValueTask<InferenceResult> InvokeAsync(InferenceRequest request, CancellationToken ct)
+            {
                 throw new AssertionException("Exact inline invocation must not dispatch through the legacy port.");
+            }
 
             public ValueTask<IReadOnlyList<BackendModel>> ListModelsAsync(
-                string? filter, uint maxResults, CancellationToken ct) =>
-                ValueTask.FromResult<IReadOnlyList<BackendModel>>([]);
+                string? filter, uint maxResults, CancellationToken ct)
+            {
+                return ValueTask.FromResult<IReadOnlyList<BackendModel>>([]);
+            }
 
-            public ValueTask<BackendProbe> ProbeAsync(CancellationToken ct) =>
-                ValueTask.FromResult(new BackendProbe { Reachable = true });
+            public ValueTask<BackendProbe> ProbeAsync(CancellationToken ct)
+            {
+                return ValueTask.FromResult(new BackendProbe { Reachable = true });
+            }
         }
     }
 }

@@ -133,8 +133,10 @@ namespace Opc.Ua.Server.Tests
         }
 
         private const int NodeCount = 10000;
+
         private readonly AsyncCustomNodeManagerTests m_fixture =
             new(AsyncCustomNodeManagerTests.AsyncCustomNodeManagerType.MonitoredNodeMonitoredItemManager);
+
         private readonly NodeState[] m_nodes = new NodeState[NodeCount];
         private IAsyncNodeManager m_manager = null!;
         private MasterNodeManager m_dispatcher = null!;

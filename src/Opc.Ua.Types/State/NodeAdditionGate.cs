@@ -32,17 +32,26 @@ namespace Opc.Ua
         /// <summary>
         /// Finishes one admitted addition.
         /// </summary>
-        internal void Exit() => Interlocked.Decrement(ref m_active);
+        internal void Exit()
+        {
+            Interlocked.Decrement(ref m_active);
+        }
 
         /// <summary>
         /// Reserves removal only when no addition or other removal is in progress.
         /// </summary>
-        internal bool TryClose() => Interlocked.CompareExchange(ref m_active, -1, 0) == 0;
+        internal bool TryClose()
+        {
+            return Interlocked.CompareExchange(ref m_active, -1, 0) == 0;
+        }
 
         /// <summary>
         /// Admits additions again after removal or a failed reservation.
         /// </summary>
-        internal void Reopen() => Volatile.Write(ref m_active, 0);
+        internal void Reopen()
+        {
+            Volatile.Write(ref m_active, 0);
+        }
 
         private int m_active;
     }

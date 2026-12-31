@@ -6653,12 +6653,18 @@ namespace Opc.Ua
         /// <summary>
         /// Excludes direct child additions while a manager validates and removes a captured subtree.
         /// </summary>
-        internal bool TrySuspendChildAttachments() => m_childAttachments.TryClose();
+        internal bool TrySuspendChildAttachments()
+        {
+            return m_childAttachments.TryClose();
+        }
 
         /// <summary>
         /// Releases the manager's reservation after removal or failed validation.
         /// </summary>
-        internal void ResumeChildAttachments() => m_childAttachments.Reopen();
+        internal void ResumeChildAttachments()
+        {
+            m_childAttachments.Reopen();
+        }
 
         private readonly struct ChildAttachment : IDisposable
         {
@@ -6671,7 +6677,10 @@ namespace Opc.Ua
                 m_parent = parent;
             }
 
-            public void Dispose() => m_parent.m_childAttachments.Exit();
+            public void Dispose()
+            {
+                m_parent.m_childAttachments.Exit();
+            }
 
             private readonly NodeState m_parent;
         }
@@ -8054,7 +8063,9 @@ namespace Opc.Ua
         /// </summary>
         private int m_asynchronousChangeMaskNotifications;
 
-        /// <summary>Lazily published; see <see cref="GetOrCreateNotifiersLock"/>.</summary>
+        /// <summary>
+        /// Lazily published; see <see cref="GetOrCreateNotifiersLock"/>.
+        /// </summary>
         private Lock? m_notifiersLock;
 
         private readonly Lock m_referencesLock = new();
@@ -8071,7 +8082,9 @@ namespace Opc.Ua
         private Lock? m_childrenLock;
         private NodeAdditionGate m_childAttachments;
 
-        /// <summary>Lazily published; see <see cref="GetOrCreateBrowseLock"/>.</summary>
+        /// <summary>
+        /// Lazily published; see <see cref="GetOrCreateBrowseLock"/>.
+        /// </summary>
         private Lock? m_browseLock;
 
         private NodeId m_nodeId;

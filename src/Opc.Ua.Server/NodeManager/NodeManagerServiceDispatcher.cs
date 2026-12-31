@@ -1571,7 +1571,8 @@ namespace Opc.Ua.Server
         internal static DataValue TranslateValue(IServerInternal server, OperationContext context, in DataValue value)
         {
             ArrayOf<string> preferredLocales = context.PreferredLocales;
-            if (preferredLocales.Count == 0 || !ResourceManager.CanTranslateValue(value.WrappedValue) ||
+            if (preferredLocales.Count == 0 ||
+                !ResourceManager.CanTranslateValue(value.WrappedValue) ||
                 server.ResourceManager is not { } resourceManager)
             {
                 return value;
@@ -2006,11 +2007,13 @@ namespace Opc.Ua.Server
                             for (int i = 0; i < count; i++)
                             {
                                 if ((inlineCosts == null || inlineCosts[i] == 0) &&
-                                    partition.IsRouted(i) && nodesToRead[i].AttributeId == Attributes.Value &&
+                                    partition.IsRouted(i) &&
+                                    nodesToRead[i].AttributeId == Attributes.Value &&
                                     (nodes[i] ?? handles[i]?.Node) is BaseVariableState
                                     { OmitValueOnResponseOverflow: true } &&
                                     ServiceResult.IsGoodOrUncertain(errors[i]) &&
-                                    StatusCode.IsNotBad(values[i].StatusCode) && !values[i].WrappedValue.IsNull)
+                                    StatusCode.IsNotBad(values[i].StatusCode) &&
+                                    !values[i].WrappedValue.IsNull)
                                 {
                                     // Measure after applying any status code supplied by the owner.
                                     (inlineCosts ??= new long[count])[i] = long.MaxValue;
@@ -3184,7 +3187,8 @@ namespace Opc.Ua.Server
                     }
                     if (responseLimit >= 0 &&
                         ((partition.IsRouted(ii) && methods[ii]?.OnResponseBudgetFallback != null) ||
-                        !results[ii].InputArgumentResults.IsEmpty || !results[ii].InputArgumentDiagnosticInfos.IsEmpty))
+                            !results[ii].InputArgumentResults.IsEmpty ||
+                            !results[ii].InputArgumentDiagnosticInfos.IsEmpty))
                     {
                         requiresSizing = true;
                     }
