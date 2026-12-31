@@ -424,7 +424,9 @@ interface cannot create holds. The server checks that requests resolve to the or
 and the exact published `ModelType` instance. Reusing its NodeId does not transfer that identity.
 
 While a hold is live, the server rejects node replacement or deletion, manager removal or
-handoff, and namespace withdrawal before changing the route. Disposing the last hold permits
+handoff, and namespace withdrawal before changing the route. A rejected teardown leaves the
+local dataset bound to its current owner. If a consumer throws during abort notification,
+the server logs the failure and preserves the original Call outcome. Disposing the last hold permits
 withdrawal. During ordered server shutdown the serving producer closes admission, drains pending
 adoptions and calls `RetireRetainedInferenceModelsAsync` before withdrawal so the consumer can
 retire its dependent results and release their holds. A staged replacement candidate never

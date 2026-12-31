@@ -4,9 +4,11 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
 using Opc.Ua.AI.Client;
@@ -15,6 +17,7 @@ using Opc.Ua.AI.Server;
 using Opc.Ua.Client;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Hosting;
+using Opc.Ua.Tests;
 using ISession = Opc.Ua.Client.ISession;
 
 namespace Opc.Ua.AI.Tests
@@ -138,19 +141,26 @@ namespace Opc.Ua.AI.Tests
         /// <summary>
         /// The Invoke timeout also bounds the consumer on the ordinary Fail policy.
         /// </summary>
-        [Test]
+        [TestCase(false)]
+        [TestCase(true)]
         [Category("Integration")]
-        public Task InlineFallbackRetainedModelPlainInvokeTimeoutAbortsAdoptionAsync()
+        public async Task InlineFallbackRetainedModelPlainInvokeTimeoutAbortsAdoptionAsync(bool throwOnAbort)
         {
             var clock = new HoldLastClock();
-            var consumer = new RecordingRetainedModelConsumer { AfterAcquisition = () => clock.Advance(5_000) };
+            using var logs = new RecordingLoggerProvider(LogLevel.Warning);
+            using ILoggerFactory loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(logs));
+            var consumer = new RecordingRetainedModelConsumer
+            {
+                AfterAcquisition = () => clock.Advance(5_000),
+                ThrowOnAbort = throwOnAbort
+            };
             var backend = new Mock<IInlineInferenceBackend>();
             backend.SetupGet(p => p.Site).Returns(InferenceSite.OnServer);
             backend.Setup(p => p.ValidateInlineRequest(It.IsAny<InlineInferenceRequest>()))
                 .Returns(ServiceResult.Good);
             backend.Setup(p => p.InvokeInlineAsync(It.IsAny<InlineInferenceRequest>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(CreateFallbackAnswer(FinishReasonEnum.Stop, HoldLastActor.CreateTarget("primary", 1)));
-            return WithOwnedAiSessionsAsync(async (session, _, server, telemetry, ct) =>
+            await WithOwnedAiSessionsAsync(async (session, _, server, telemetry, ct) =>
             {
                 var client = new AIClient(session, telemetry);
                 NodeId id = (await client.DiscoverDeploymentsAsync(ct).ConfigureAwait(false))[0];
@@ -170,6 +180,49 @@ namespace Opc.Ua.AI.Tests
             {
                 services.AddSingleton(new InferenceBackends(backend.Object));
                 services.AddSingleton<TimeProvider>(clock);
+                services.AddSingleton<IRetainedInferenceModelConsumer>(consumer);
+                services.AddSingleton(loggerFactory.CreateLogger<AINodeManager>());
+            }).ConfigureAwait(false);
+            Assert.That(logs.Records.Count(record =>
+                record.EventId.Name == "RetainedModelAbortFailed" &&
+                record.Exception is InvalidOperationException), Is.EqualTo(throwOnAbort ? 1 : 0));
+        }
+
+        /// <summary>
+        /// Refusing teardown while a consumer holds the model must leave the published dataset readable.
+        /// </summary>
+        [Test]
+        [Category("Integration")]
+        public Task RetainedModelRejectedTeardownPreservesDatasetOwnerAsync()
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(k_datasetArtifact);
+            AILocalDatasetPublication publication =
+                DatasetPublication(ByteString.From(bytes), ByteString.From(ComputeFixtureSha256(bytes)));
+            var consumer = new RecordingRetainedModelConsumer();
+            return WithFallbackAsync(async (owner, _, _, fixture, _, _, ct) =>
+            {
+                NodeId folder = await fixture.Client.Operations.ResolveChildAsync(
+                    fixture.Client.AIRootId, BrowseNames.Datasets, ct).ConfigureAwait(false);
+                ArrayOf<ReferenceDescription> datasets = await BrowseLocalDatasetFolderAsync(owner, folder, ct)
+                    .ConfigureAwait(false);
+                Assert.That(datasets.Count, Is.EqualTo(1));
+                var dataset = ExpandedNodeId.ToNodeId(datasets[0].NodeId, owner.NamespaceUris);
+                NodeId version = await fixture.Client.Operations.ResolveChildAsync(dataset, BrowseNames.Version, ct)
+                    .ConfigureAwait(false);
+                Assert.That(await owner.ReadValueAsync<string>(version, ct).ConfigureAwait(false),
+                    Is.EqualTo("run-01"));
+                await fixture.PrimaryClient.InvokeAsync(s_holdLastBody, k_holdLastMedia,
+                    HoldLastParameters(), 9_000, cancellationToken: ct).ConfigureAwait(false);
+                using IRetainedInferenceModelHold? hold = consumer.Hold;
+                Assert.That(hold, Is.Not.Null);
+                ServiceResultException error = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await fixture.Manager.DeleteAddressSpaceAsync(ct).ConfigureAwait(false));
+                Assert.That(error.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                Assert.That(await owner.ReadValueAsync<string>(version, ct).ConfigureAwait(false),
+                    Is.EqualTo("run-01"));
+            }, optIn: true, services =>
+            {
+                services.AddSingleton(publication);
                 services.AddSingleton<IRetainedInferenceModelConsumer>(consumer);
             });
         }
@@ -708,7 +761,7 @@ namespace Opc.Ua.AI.Tests
                 {
                     return default;
                 }
-                if (!invocation.TryAcquireHold(Outcomes.Add, out IRetainedInferenceModelHold? hold))
+                if (!invocation.TryAcquireHold(Complete, out IRetainedInferenceModelHold? hold))
                 {
                     throw new InvalidOperationException("The exact invocation could not retain its ModelType.");
                 }
@@ -720,6 +773,8 @@ namespace Opc.Ua.AI.Tests
             public Action? AfterAcquisition { get; set; }
 
             public bool Decline { get; set; }
+
+            public bool ThrowOnAbort { get; init; }
 
             public List<bool> Outcomes { get; } = [];
 
@@ -739,6 +794,15 @@ namespace Opc.Ua.AI.Tests
             }
 
             public int RetireCalls { get; private set; }
+
+            private void Complete(bool accepted)
+            {
+                Outcomes.Add(accepted);
+                if (!accepted && ThrowOnAbort)
+                {
+                    throw new InvalidOperationException("Consumer rejected abort notification.");
+                }
+            }
         }
 
         private sealed class AbortingRetainedModelConsumer : IRetainedInferenceModelConsumer

@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.Server;
 
@@ -175,6 +176,7 @@ namespace Opc.Ua.AI.Server
                 throw new ServiceResultException(StatusCodes.BadInvalidState);
             var adoption = new RetainedModelAdoption(
                 m_modelAdoptions,
+                m_logger,
                 model,
                 () =>
                 {
@@ -392,13 +394,15 @@ namespace Opc.Ua.AI.Server
         /// </summary>
         private sealed class RetainedModelAdoption : IDisposable
         {
-            public RetainedModelAdoption(GenerationGate gate, RetainedInferenceModel model, Func<Action?> acquire)
+            public RetainedModelAdoption(
+                GenerationGate gate, ILogger logger, RetainedInferenceModel model, Func<Action?> acquire)
             {
                 if (!gate.TryEnter(out GenerationGate.Lease? lease) || lease is null)
                 {
                     throw new ServiceResultException(StatusCodes.BadInvalidState);
                 }
                 m_lease = lease;
+                m_logger = logger;
                 Invocation = new RetainedInferenceModelInvocation(model, acquire);
             }
 
@@ -421,7 +425,14 @@ namespace Opc.Ua.AI.Server
             {
                 if (!m_deferred)
                 {
-                    CompleteResponse(accepted: false);
+                    try
+                    {
+                        CompleteResponse(accepted: false);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        m_logger.RetainedModelAbortFailed(ex);
+                    }
                 }
             }
 
@@ -442,6 +453,7 @@ namespace Opc.Ua.AI.Server
             }
 
             private readonly GenerationGate.Lease m_lease;
+            private readonly ILogger m_logger;
             private HeldInlineReceipt? m_receipt;
             private bool m_deferred;
         }
@@ -449,5 +461,18 @@ namespace Opc.Ua.AI.Server
         private readonly Dictionary<(NodeId, InferenceAnsweringTarget), RetainedInferenceModel> m_answeringModels = [];
         private readonly Dictionary<NodeId, RetainedInferenceModel> m_retainedModels = [];
         private long m_answeringModelSequence;
+    }
+
+    /// <summary>
+    /// Reports retained-model consumer notification failures.
+    /// </summary>
+    internal static partial class AINodeManagerLog
+    {
+        /// <summary>
+        /// A failed abort notification must not replace the original Invoke outcome.
+        /// </summary>
+        [LoggerMessage(EventId = AIServerEventIds.AINodeManager, Level = LogLevel.Warning,
+            Message = "The retained model consumer failed to process an aborted adoption.")]
+        public static partial void RetainedModelAbortFailed(this ILogger logger, Exception exception);
     }
 }
