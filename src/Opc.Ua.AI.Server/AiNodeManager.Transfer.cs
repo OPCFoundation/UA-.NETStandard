@@ -4,6 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Net.Http;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -26,9 +28,8 @@ namespace Opc.Ua.AI.Server
         /// because OPC UA already has one.
         /// </para>
         /// <para>
-        /// A transfer expires. A caller that opens one and abandons it would
-        /// otherwise hold Server memory until restart, and inference payloads are
-        /// exactly the size that makes that matter.
+        /// An abandoned exchange expires even if no new transfer is opened.
+        /// A later admission reclaims its buffers.
         /// </para>
         /// </remarks>
         private async ValueTask<BeginTransferMethodStateResult> BeginTransferAsync(
@@ -36,8 +37,6 @@ namespace Opc.Ua.AI.Server
             MethodState invocationMethod,
             NodeId objectId,
             string contentType,
-            ulong requestSize,
-            IReadOnlyDictionary<string, string>? parameters,
             CancellationToken ct)
         {
             ct.ThrowIfCancellationRequested();
@@ -53,17 +52,11 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
-            if (requestSize > m_options.MaxTransferSize)
+            ServiceResult access = await AuthorizeDeploymentAsync(context, deployment, invocationMethod.NodeId, ct)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
             {
-                // Refused before a byte is accepted. A Server that takes the whole
-                // payload and then declines has already paid the cost it was trying
-                // to avoid.
-                return new BeginTransferMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadRequestTooLarge,
-                    Transfer = NodeId.Null,
-                    Accepted = false
-                };
+                return new BeginTransferMethodStateResult { ServiceResult = access, Accepted = false };
             }
 
             InferenceOwner? owner = CaptureOwner(context, sessionBound: true);
@@ -87,7 +80,7 @@ namespace Opc.Ua.AI.Server
                 {
                     return new BeginTransferMethodStateResult
                     {
-                        ServiceResult = StatusCodes.BadTooManyOperations,
+                        ServiceResult = ServiceResult.Good,
                         Transfer = NodeId.Null,
                         Accepted = false
                     };
@@ -105,8 +98,7 @@ namespace Opc.Ua.AI.Server
                 Child<PropertyState<TransferStateEnum>>(node, BrowseNames.State).Value =
                     TransferStateEnum.Building;
                 Child<PropertyState<string>>(node, BrowseNames.ContentType).Value = contentType;
-                Child<PropertyState<DateTimeUtc>>(node, BrowseNames.ExpiresAt).Value =
-                    DateTime.UtcNow.Add(m_options.TransferExpiry);
+                Child<PropertyState<NodeId>>(node, BrowseNames.SubmittingSessionId).Value = owner.SessionId;
 
                 var entry = new TransferEntry
                 {
@@ -114,27 +106,42 @@ namespace Opc.Ua.AI.Server
                     DeploymentId = deployment.NodeId,
                     InvocationMethodId = invocationMethod.NodeId,
                     Owner = owner,
-                    ContentType = contentType,
-                    Parameters = parameters ?? new Dictionary<string, string>(),
-                    ExpiresAt = DateTime.UtcNow.Add(m_options.TransferExpiry)
+                    ContentType = contentType
                 };
 
+                SetTransferDeadline(entry, Context.TimeProvider.GetUtcNow().UtcDateTime);
                 WireTransfer(entry);
 
-                // Every member this transfer will ever carry is materialised now,
-                // before the node is indexed. A child created afterwards exists on
-                // the NodeState and is invisible over the wire, which reads as a
-                // result that silently lost its ModelUsed rather than as an error.
-                Child<PropertyState<string>>(node, BrowseNames.ResponseContentType);
-                Child<PropertyState<NodeId>>(node, BrowseNames.ModelUsed);
-                Child<PropertyState<UsageDataType>>(node, BrowseNames.Usage);
-                Child<PropertyState<FinishReasonEnum>>(node, BrowseNames.FinishReason);
-                Child<PropertyState<LocalizedText>>(node, BrowseNames.LastError);
+                // Generated instances can already contain result members. Apply the live
+                // declarations before publishing, even if Child did not have to create them.
+                BaseVariableState[] results =
+                [
+                    Child<PropertyState<string>>(node, BrowseNames.ResponseContentType),
+                    Child<PropertyState<NodeId>>(node, BrowseNames.ModelUsed),
+                    Child<PropertyState<ModelIdentitySnapshotDataType>>(node, BrowseNames.ModelUsedIdentity),
+                    Child<PropertyState<bool>>(node, BrowseNames.ResultIsHeld),
+                    Child<PropertyState<DateTimeUtc>>(node, BrowseNames.ResultTimestamp),
+                    Child<PropertyState<UsageDataType>>(node, BrowseNames.Usage),
+                    Child<PropertyState<FinishReasonEnum>>(node, BrowseNames.FinishReason),
+                    Child<PropertyState<ArrayOf<SafetyAssessmentDataType>>>(node, BrowseNames.SafetyAssessment),
+                    Child<PropertyState<LocalizedText>>(node, BrowseNames.LastError)
+                ];
+                foreach (BaseVariableState result in results)
+                {
+                    if (FindChildDeclaration(node, result.BrowseName) is not BaseVariableState declaration)
+                    {
+                        throw new InvalidOperationException(
+                            $"The transfer result {result.BrowseName} has no declaration.");
+                    }
+                    CopyDeclarationAttributes(result, declaration);
+                }
 
                 ProtectOwnedTree(node, owner);
                 m_transfers[node.NodeId] = entry;
                 Child<FolderState>(m_root!, BrowseNames.Jobs).AddChild(node);
                 AddressSpace.AddNode(node, new AddNodeOptions { EmitModelChange = false });
+                entry.ExpiryTimer = Context.TimeProvider.CreateTimer(
+                    _ => CheckTransferDeadline(entry), null, m_options.TransferExpiry, Timeout.InfiniteTimeSpan);
             }
 
             return new BeginTransferMethodStateResult
@@ -146,14 +153,27 @@ namespace Opc.Ua.AI.Server
         }
 
         /// <summary>
-        /// Attaches the file handlers and the Execute method to a transfer.
+        /// Attaches the file handlers and the Execute and Abort methods to a transfer.
         /// </summary>
         private void WireTransfer(TransferEntry entry)
         {
             FileState request = Child<FileState>(entry.Node, BrowseNames.Request);
             FileState response = Child<FileState>(entry.Node, BrowseNames.Response);
 
-            m_files.Attach(request, entry.Request, writable: true, context => IsOwner(context, entry.Owner));
+            m_files.Attach(request, entry.Request, writable: true, context => IsOwner(context, entry.Owner), () =>
+            {
+                lock (m_sync)
+                {
+                    if (m_transfers.TryGetValue(entry.Node.NodeId, out TransferEntry? live) &&
+                        ReferenceEquals(live, entry) &&
+                        !ExpireIdleTransfer(entry, Context.TimeProvider.GetUtcNow().UtcDateTime) &&
+                        entry.Node.State!.Value == TransferStateEnum.Building)
+                    {
+                        m_files.Seal(request);
+                        SetTransferState(entry, TransferStateEnum.Ready);
+                    }
+                }
+            });
             m_files.Attach(response, entry.Response, writable: false, context => IsOwner(context, entry.Owner));
             m_files.Own(entry.Node, request, response);
 
@@ -161,11 +181,9 @@ namespace Opc.Ua.AI.Server
                 (context, method, objectId) =>
                     ExecuteTransferAsync(context.SystemContext, objectId, context.CancellationToken);
 
-            // Materialised rather than looked up. FindChild does not create, so an
-            // optional Method reached that way is silently absent: the sample would
-            // claim to support Abort and publish nothing.
-            Child<MethodState>(entry.Node, BrowseNames.Abort).OnCall = (context, call) =>
-                DiscardTransferAsync(context.SystemContext, call.ObjectId, context.CancellationToken);
+            Child<AbortMethodState>(entry.Node, BrowseNames.Abort).OnCall =
+                (context, method, objectId) =>
+                    AbortTransferAsync(context.SystemContext, objectId, context.CancellationToken);
         }
 
         /// <summary>
@@ -250,12 +268,23 @@ namespace Opc.Ua.AI.Server
                     };
                 }
 
+                DateTime now = Context.TimeProvider.GetUtcNow().UtcDateTime;
+                if (ExpireIdleTransfer(entry, now) || entry.Node.State!.Value != TransferStateEnum.Ready)
+                {
+                    return new ExecuteMethodStateResult
+                    {
+                        ServiceResult = ServiceResult.Good,
+                        Accepted = false
+                    };
+                }
+
                 // Snapshotted through the file manager, which is what actually
                 // serialises against a concurrent Write. Reading the MemoryStream
                 // directly under m_sync would look careful and guarantee nothing:
                 // the two locks do not exclude one another.
                 payload = m_files.Snapshot(Child<FileState>(entry.Node, BrowseNames.Request));
 
+                SetTransferDeadline(entry, now);
                 SetTransferState(entry, TransferStateEnum.Executing);
             }
 
@@ -263,40 +292,55 @@ namespace Opc.Ua.AI.Server
             try
             {
                 outcome = await RunWithFallbackAsync(
+                    context,
+                    entry.InvocationMethodId,
                     deployment,
                     payload,
                     entry.ContentType,
-                    entry.Parameters,
+                    new Dictionary<string, string>(),
                     m_options.TransferInferenceTimeout.TotalMilliseconds,
                     ct).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is ArgumentException or JsonException)
+            catch (Exception ex) when (ex is ArgumentException or JsonException or InvalidOperationException or
+                TimeoutException or OperationCanceledException or IOException or HttpRequestException or
+                ServiceResultException)
             {
                 lock (m_sync)
                 {
                     if (m_transfers.TryGetValue(objectId, out TransferEntry? live) &&
                         ReferenceEquals(live, entry))
                     {
-                        Child<PropertyState<LocalizedText>>(entry.Node, BrowseNames.LastError).Value =
-                            new LocalizedText(ex.Message);
-                        SetTransferState(entry, TransferStateEnum.Failed);
+                        (StatusCode code, FailureCategoryEnum category) = ex switch
+                        {
+                            TimeoutException or OperationCanceledException =>
+                                (StatusCodes.BadTimeout, FailureCategoryEnum.TimedOut),
+                            HttpRequestException =>
+                                (StatusCodes.BadCommunicationError, FailureCategoryEnum.ConnectionFailed),
+                            EndOfStreamException =>
+                                (StatusCodes.BadUnexpectedError, FailureCategoryEnum.TransferTruncated),
+                            IOException => (StatusCodes.BadUnexpectedError, FailureCategoryEnum.ReadFailed),
+                            ServiceResultException failure when
+                                failure.StatusCode == StatusCodes.BadResourceUnavailable =>
+                                (StatusCodes.BadResourceUnavailable, FailureCategoryEnum.StorageUnavailable),
+                            ServiceResultException failure when
+                                failure.StatusCode == StatusCodes.BadSecurityChecksFailed =>
+                                (StatusCodes.BadSecurityChecksFailed, FailureCategoryEnum.PolicyRejected),
+                            _ => (StatusCodes.BadUnexpectedError, FailureCategoryEnum.ExecutionFailed)
+                        };
+                        FailTransfer(entry, code, category);
                     }
                 }
 
                 return new ExecuteMethodStateResult
                 {
-                    ServiceResult = StatusCodes.BadInvalidArgument,
-                    Accepted = false
+                    ServiceResult = ServiceResult.Good,
+                    Accepted = true
                 };
             }
 
             lock (m_sync)
             {
-                // The inference took a while, and Abort and expiry both remove the
-                // entry and dispose its buffers. Writing the result into a transfer
-                // that is no longer live would throw ObjectDisposedException out of
-                // a Method call - so the answer is dropped instead, which is what a
-                // caller that aborted was asking for.
+                // The manager may have shut down while the backend was running.
                 if (!m_transfers.TryGetValue(objectId, out TransferEntry? live) ||
                     !ReferenceEquals(live, entry))
                 {
@@ -307,33 +351,28 @@ namespace Opc.Ua.AI.Server
                     };
                 }
 
-                if (!outcome.Result.Ok)
+                RetainedInferenceModel? answeringModel = outcome.ModelUsed.IsNull
+                    ? null : RetainConfiguredAnswer(outcome);
+                if (!outcome.Result.Ok || answeringModel == null)
                 {
-                    Child<PropertyState<LocalizedText>>(entry.Node, BrowseNames.LastError)
-                        .Value = new LocalizedText(outcome.Result.Message ?? "Inference failed.");
-                    SetTransferState(entry, TransferStateEnum.Failed);
-
-                    return new ExecuteMethodStateResult
-                    {
-                        ServiceResult = ServiceResult.Good,
-                        Accepted = false
-                    };
+                    bool denied = outcome.ModelUsed.IsNull;
+                    FailTransfer(entry, denied ? StatusCodes.BadSecurityChecksFailed : StatusCodes.BadUnexpectedError,
+                        denied ? FailureCategoryEnum.PolicyRejected : FailureCategoryEnum.ExecutionFailed,
+                        answeringModel, ToUsage(outcome.Result));
                 }
-
-                m_files.Replace(
-                    Child<FileState>(entry.Node, BrowseNames.Response),
-                    outcome.Result.Payload.Span);
-
-                Child<PropertyState<string>>(entry.Node, BrowseNames.ResponseContentType)
-                    .Value = outcome.Result.ContentType;
-                Child<PropertyState<NodeId>>(entry.Node, BrowseNames.ModelUsed).Value =
-                    outcome.ModelUsed;
-                Child<PropertyState<UsageDataType>>(entry.Node, BrowseNames.Usage).Value =
-                    ToUsage(outcome.Result);
-                Child<PropertyState<FinishReasonEnum>>(entry.Node, BrowseNames.FinishReason)
-                    .Value = ToFinishReason(outcome.Result.Finish);
-
-                SetTransferState(entry, TransferStateEnum.Completed);
+                else if ((ulong)outcome.Result.Payload.Length > m_options.MaxTransferSize)
+                {
+                    FailTransfer(entry, StatusCodes.BadResourceUnavailable, FailureCategoryEnum.StorageUnavailable,
+                        answeringModel, ToUsage(outcome.Result));
+                }
+                else
+                {
+                    m_files.Replace(entry.Node.Response!, outcome.Result.Payload.Span);
+                    entry.Node.ResponseContentType!.Value = outcome.Result.ContentType;
+                    SetTransferOutcome(entry, answeringModel, ToUsage(outcome.Result),
+                        ToFinishReason(outcome.Result.Finish));
+                    SetTransferState(entry, TransferStateEnum.Completed);
+                }
             }
 
             return new ExecuteMethodStateResult
@@ -343,68 +382,162 @@ namespace Opc.Ua.AI.Server
             };
         }
 
+        private void FailTransfer(
+            TransferEntry entry,
+            StatusCode code,
+            FailureCategoryEnum category,
+            RetainedInferenceModel? model = null,
+            UsageDataType? usage = null)
+        {
+            var status = Child<PropertyState<StatusCode>>(entry.Node, BrowseNames.FailureStatusCode);
+            var cause = Child<PropertyState<FailureCategoryEnum>>(entry.Node, BrowseNames.FailureCategory);
+            status.Value = code;
+            cause.Value = category;
+            AddressSpace.AddNode(status, new AddNodeOptions { EmitModelChange = false });
+            AddressSpace.AddNode(cause, new AddNodeOptions { EmitModelChange = false });
+            entry.Node.LastError!.Value = new LocalizedText($"Inference transfer failed: {category}.");
+            entry.Node.ResponseContentType!.Value = string.Empty;
+            SetTransferOutcome(entry, model, usage ?? new UsageDataType(), FinishReasonEnum.Error);
+            SetTransferState(entry, TransferStateEnum.Failed);
+        }
+
+        private void SetTransferOutcome(
+            TransferEntry entry,
+            RetainedInferenceModel? model,
+            UsageDataType usage,
+            FinishReasonEnum reason)
+        {
+            entry.Node.ModelUsed!.Value = model?.ModelNodeId ?? NodeId.Null;
+            entry.Node.ModelUsedIdentity!.Value = SnapshotIdentity(model);
+            entry.Node.Usage!.Value = usage;
+            entry.Node.FinishReason!.Value = reason;
+            entry.Node.SafetyAssessment!.Value = [];
+            entry.Node.ResultIsHeld!.Value = false;
+            entry.Node.ResultTimestamp!.Value = Context.TimeProvider.GetUtcNow().UtcDateTime;
+        }
+
         private void SetTransferState(TransferEntry entry, TransferStateEnum state)
         {
+            if (state is TransferStateEnum.Cancelled or TransferStateEnum.Completed or
+                TransferStateEnum.Failed or TransferStateEnum.Expired)
+            {
+                entry.ExpiryTimer?.Dispose();
+                entry.ExpiryTimer = null;
+                if (state != TransferStateEnum.Expired)
+                {
+                    SetTransferDeadline(entry, Context.TimeProvider.GetUtcNow().UtcDateTime);
+                }
+            }
             PropertyState<TransferStateEnum> node = Child<PropertyState<TransferStateEnum>>(entry.Node, BrowseNames.State);
             node.Value = state;
             entry.Node.ClearChangeMasks(SystemContext, true);
         }
 
         /// <summary>
-        /// Removes a transfer and the memory it was holding.
+        /// Keeps the published expiry and the reclamation deadline identical.
         /// </summary>
-        /// <remarks>
-        /// The dictionary entry goes under the lock and the node goes afterwards.
-        /// Removing the entry first is what makes this safe to call twice: a second
-        /// caller finds nothing and returns, rather than racing the first one to
-        /// delete the same node.
-        /// </remarks>
-        private async ValueTask<ServiceResult> DiscardTransferAsync(
+        private void SetTransferDeadline(TransferEntry entry, DateTime now)
+        {
+            entry.ExpiresAt = now.Add(m_options.TransferExpiry);
+            Child<PropertyState<DateTimeUtc>>(entry.Node, BrowseNames.ExpiresAt).Value = entry.ExpiresAt;
+        }
+
+        private void CheckTransferDeadline(TransferEntry entry)
+        {
+            lock (m_sync)
+            {
+                if (entry.ExpiryTimer == null ||
+                    !m_transfers.TryGetValue(entry.Node.NodeId, out TransferEntry? live) ||
+                    !ReferenceEquals(live, entry))
+                {
+                    return;
+                }
+                DateTime now = Context.TimeProvider.GetUtcNow().UtcDateTime;
+                if (ExpireIdleTransfer(entry, now))
+                {
+                    return;
+                }
+                if (entry.Node.State!.Value == TransferStateEnum.Executing)
+                {
+                    SetTransferDeadline(entry, now);
+                    entry.Node.ClearChangeMasks(SystemContext, true);
+                }
+                entry.ExpiryTimer.Change(entry.ExpiresAt - now, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        private bool ExpireIdleTransfer(TransferEntry entry, DateTime now)
+        {
+            if (entry.ExpiresAt > now ||
+                entry.Node.State!.Value is not (TransferStateEnum.Building or TransferStateEnum.Ready))
+            {
+                return false;
+            }
+            m_files.Seal(entry.Node.Request!);
+            SetTransferState(entry, TransferStateEnum.Expired);
+            return true;
+        }
+
+        private ValueTask<AbortMethodStateResult> AbortTransferAsync(
             ISystemContext context,
             NodeId transferId,
             CancellationToken ct)
         {
-            TransferEntry? entry;
-
+            ct.ThrowIfCancellationRequested();
             lock (m_sync)
             {
-                if (!m_transfers.TryGetValue(transferId, out entry))
+                if (!m_transfers.TryGetValue(transferId, out TransferEntry? entry))
                 {
-                    return ServiceResult.Good;
+                    return ValueTask.FromResult(new AbortMethodStateResult { ServiceResult = ServiceResult.Good });
                 }
                 if (!IsOwner(context, entry.Owner))
                 {
-                    return StatusCodes.BadUserAccessDenied;
+                    return ValueTask.FromResult(new AbortMethodStateResult
+                    {
+                        ServiceResult = StatusCodes.BadUserAccessDenied
+                    });
                 }
-
-                m_transfers.Remove(transferId);
-                m_files.Detach(entry.Node);
+                ExpireIdleTransfer(entry, Context.TimeProvider.GetUtcNow().UtcDateTime);
+                if (entry.Node.State!.Value == TransferStateEnum.Executing)
+                {
+                    return ValueTask.FromResult(new AbortMethodStateResult
+                    {
+                        ServiceResult = StatusCodes.BadNotSupported
+                    });
+                }
+                bool accepted = entry.Node.State.Value is TransferStateEnum.Building or TransferStateEnum.Ready;
+                if (accepted)
+                {
+                    m_files.Seal(entry.Node.Request!);
+                    SetTransferState(entry, TransferStateEnum.Cancelled);
+                }
+                return ValueTask.FromResult(new AbortMethodStateResult
+                {
+                    ServiceResult = ServiceResult.Good,
+                    Accepted = accepted
+                });
             }
-
-            await AddressSpace.RemoveNodeAsync(transferId, ct).ConfigureAwait(false);
-            entry.Dispose();
-            return ServiceResult.Good;
         }
 
         /// <summary>
         /// Drops transfers nobody came back for.
         /// </summary>
         /// <remarks>
-        /// Called when a new transfer is opened rather than on a timer. Reclaiming
-        /// under the pressure that makes it necessary costs nothing when there is no
-        /// pressure, and a timer that ran every minute forever would.
+        /// Idle exchanges expire independently. Reclaim terminal nodes only on admission pressure.
         /// </remarks>
         private async ValueTask ExpireTransfersAsync(CancellationToken ct)
         {
-            DateTime now = DateTime.UtcNow;
+            ct.ThrowIfCancellationRequested();
+            DateTime now = Context.TimeProvider.GetUtcNow().UtcDateTime;
             List<TransferEntry>? expired = null;
 
             lock (m_sync)
             {
                 foreach (KeyValuePair<NodeId, TransferEntry> pair in m_transfers)
                 {
-                    if (pair.Value.ExpiresAt <= now)
+                    if (pair.Value.ExpiresAt <= now && pair.Value.Node.State!.Value != TransferStateEnum.Executing)
                     {
+                        ExpireIdleTransfer(pair.Value, now);
                         (expired ??= []).Add(pair.Value);
                     }
                 }
@@ -417,15 +550,16 @@ namespace Opc.Ua.AI.Server
                 foreach (TransferEntry entry in expired)
                 {
                     m_transfers.Remove(entry.Node.NodeId);
+                    m_root!.Jobs!.RemoveChild(entry.Node);
                     m_files.Detach(entry.Node);
+                    entry.Dispose();
                 }
             }
 
             foreach (TransferEntry entry in expired)
             {
-                await AddressSpace.RemoveNodeAsync(entry.Node.NodeId, ct)
+                await AddressSpace.RemoveNodeAsync(entry.Node.NodeId, CancellationToken.None)
                     .ConfigureAwait(false);
-                entry.Dispose();
             }
         }
     }

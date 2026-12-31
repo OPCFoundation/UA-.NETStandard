@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -22,13 +23,12 @@ namespace Opc.Ua.RobotIntent.Server
     /// work is tracked on a Part 10 program instance the client watches.
     /// </para>
     /// <para>
-    /// Intents execute SERIALLY here. That satisfies every BlockingMode constraint by
-    /// construction: the specification forbids beginning a Single or Hard intent while
-    /// another executes and merely permits None and Soft to overlap, so a serial host
-    /// is conformant. Parallelism would be an optimisation, not a correction.
+    /// Direct intents and ordinary missions execute serially. Parallel mission steps
+    /// may overlap only when their blocking modes and independently claimed executor
+    /// resources permit it.
     /// </para>
     /// </remarks>
-    public sealed class IntentControllerHost : IDisposable, IAsyncDisposable
+    public sealed partial class IntentControllerHost : IDisposable, IAsyncDisposable
     {
         /// <summary>
         /// Creates a host over an already-materialised controller node.
@@ -38,17 +38,24 @@ namespace Opc.Ua.RobotIntent.Server
         /// <param name="addNode">Adds a per-invocation node to the address space.</param>
         /// <param name="options">Host options; defaults are used when null.</param>
         /// <param name="removeNode">Removes a node again, when the host can delete.</param>
-        public IntentControllerHost(
+        /// <param name="timeProvider">Server clock for measuring elapsed retention time.</param>
+        internal IntentControllerHost(
             IntentControllerState controller,
             IIntentExecutor executor,
             Func<NodeState, CancellationToken, ValueTask> addNode,
             IntentControllerHostOptions? options = null,
-            Func<NodeState, CancellationToken, ValueTask>? removeNode = null)
+            Func<NodeState, CancellationToken, ValueTask>? removeNode = null,
+            TimeProvider? timeProvider = null)
         {
             Controller = controller ?? throw new ArgumentNullException(nameof(controller));
             m_executor = executor ?? throw new ArgumentNullException(nameof(executor));
             m_addNode = addNode ?? throw new ArgumentNullException(nameof(addNode));
             m_options = options ?? new IntentControllerHostOptions();
+            m_minimumRetentionMs = m_options.MinimumResultRetentionDuration;
+            m_maxOperations = m_options.MaxHeldOperations;
+            m_maxMissions = m_options.MaxHeldMissions;
+            IntentControllerHostOptions.ValidateRetention(m_minimumRetentionMs, m_maxOperations, m_maxMissions);
+            m_timeProvider = timeProvider ?? TimeProvider.System;
             m_removeNode = removeNode;
         }
 
@@ -88,7 +95,7 @@ namespace Opc.Ua.RobotIntent.Server
 
         internal bool IsShutdownDeferred => Volatile.Read(ref m_shutdownDeferred) != 0;
 
-        internal bool ResourcesDisposed => Volatile.Read(ref m_resourcesDisposed) != 0;
+        internal bool ResourcesDisposed => Volatile.Read(ref m_resourceState) == 2;
 
         internal Func<string, CancellationToken, ValueTask>? BeforeExecuteAsync { get; set; }
 
@@ -114,7 +121,13 @@ namespace Opc.Ua.RobotIntent.Server
                 return;
             }
             m_logger = context.Telemetry.CreateLogger<IntentControllerHost>();
+            m_hostContext = context;
             m_namespaceUris = context.NamespaceUris;
+            ISystemContext serverScope = context is global::Opc.Ua.Server.ServerSystemContext provider
+                ? provider.Server.DefaultSystemContext ?? context
+                : context;
+            m_identifiers = s_serverIdentifiers.GetValue(serverScope, static _ => new IntentIdentifiers());
+            SetValue(Controller.MinimumResultRetentionDuration, m_minimumRetentionMs);
             m_intentsFolder = EnsureFolder(context, Controller.Intents, BrowseNames.Intents);
             if (m_options.MissionsSupported)
             {
@@ -187,6 +200,10 @@ namespace Opc.Ua.RobotIntent.Server
             }
             if (m_options.SafetyStatusReader != null)
             {
+                if (CheckSubmitIntentAuthority(sessionId) is { } refusal)
+                {
+                    return refusal;
+                }
                 return IntentAdmission.Refused(
                     IntentFailureEnum.NotPermittedInMode,
                     "A current safety snapshot is required before admission.");
@@ -196,10 +213,10 @@ namespace Opc.Ua.RobotIntent.Server
         }
 
         /// <summary>
-        /// Admits one intent after refreshing the safety status, per OPC UA - Robot Intent clause 10.4.
+        /// Checks command authority before refreshing safety status and rechecks it before admission.
         /// </summary>
         /// <exception cref="ArgumentNullException"><paramref name="context"/> is <c>null</c>.</exception>
-        public async ValueTask<IntentAdmission> SubmitIntentAsync(
+        public ValueTask<IntentAdmission> SubmitIntentAsync(
             ISystemContext context,
             NodeId? sessionId,
             IntentDataType? intent,
@@ -210,12 +227,45 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
+            return SubmitIntentWithSafetyAsync(
+                context, sessionId, ClientNameOf(context), intent, missionId, cancellationToken);
+        }
+
+        private async ValueTask<IntentAdmission> SubmitIntentWithSafetyAsync(
+            ISystemContext context,
+            NodeId? sessionId,
+            string clientName,
+            IntentDataType? intent,
+            string missionId,
+            CancellationToken cancellationToken)
+        {
+            if (CheckSubmitIntentAuthority(sessionId) is { } refusal)
+            {
+                return refusal;
+            }
             if (intent != null && !m_disposed)
             {
                 await RefreshSafetyStateAsync(context, cancellationToken).ConfigureAwait(false);
             }
-            return SubmitCore(
-                context, sessionId, ClientNameOf(context), intent, missionId);
+            // Authority may have changed while the provider was awaited.
+            return SubmitCore(context, sessionId, clientName, intent, missionId);
+        }
+
+        private IntentAdmission? CheckSubmitIntentAuthority(NodeId? sessionId)
+        {
+            lock (m_lock)
+            {
+                return m_options.RequireControlAuthority && !HasAuthority(sessionId)
+                    ? SubmitIntentAuthorityRefusal()
+                    : null;
+            }
+        }
+
+        private static IntentAdmission SubmitIntentAuthorityRefusal()
+        {
+            return IntentAdmission.Refused(
+                IntentFailureEnum.ControlNotOwned,
+                "The calling Session does not hold command authority.");
         }
 
         /// <summary>
@@ -242,8 +292,8 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return false;
             }
-            IntentExecution? execution = null;
-            IntentEntry? activeEntry = null;
+            IntentExecution? execution;
+            IntentEntry activeEntry;
             lock (m_lock)
             {
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
@@ -259,11 +309,12 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     return false;
                 }
-                if (entry == m_current)
+                if (!m_active.Contains(entry))
                 {
-                    execution = entry.Execution;
-                    activeEntry = entry;
+                    return CancelLocked(context, entry, IntentFailureEnum.None, stopMode);
                 }
+                execution = entry.Execution;
+                activeEntry = entry;
             }
             if (execution != null && !m_executor.CanCancel(execution))
             {
@@ -278,7 +329,7 @@ namespace Opc.Ua.RobotIntent.Server
                 if (!m_intents.TryGetValue(intentId ?? string.Empty, out IntentEntry? entry) ||
                     IntentOutcome.IsTerminal(entry.State) ||
                     !CapabilityPermitsCancelLocked(entry.Intent) ||
-                    (activeEntry != null && !ReferenceEquals(entry, activeEntry)))
+                    !ReferenceEquals(entry, activeEntry))
                 {
                     return false;
                 }
@@ -303,48 +354,48 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return 0;
             }
-            IntentEntry? activeEntry;
-            IntentExecution? execution;
             lock (m_lock)
             {
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
                 {
                     return 0;
                 }
-                activeEntry = m_current;
-                execution = activeEntry != null &&
-                    !IntentOutcome.IsTerminal(activeEntry.State) &&
-                    CapabilityPermitsCancelLocked(activeEntry.Intent)
-                    ? activeEntry.Execution
-                    : null;
-            }
-            bool activeCanCancel = execution == null || m_executor.CanCancel(execution);
-            lock (m_lock)
-            {
+                HashSet<IntentEntry> confirmed = ConfirmCancellationLocked(missionId: null);
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
                 {
                     return 0;
                 }
                 uint count = 0;
+                var acceptedMissions = new List<MissionEntry>();
+                foreach (MissionEntry mission in m_missions.Values)
+                {
+                    if (!IntentOutcome.IsTerminal(mission.State) &&
+                        !m_intents.Values.Any(intent =>
+                            intent.MissionId == mission.MissionId &&
+                            !IntentOutcome.IsTerminal(intent.State) &&
+                            !CanCancelForRequestLocked(intent, confirmed)))
+                    {
+                        mission.CancellationRequested = true;
+                        acceptedMissions.Add(mission);
+                    }
+                }
                 foreach (IntentEntry entry in m_intents.Values.ToList())
                 {
                     if (!IntentOutcome.IsTerminal(entry.State) &&
-                        CapabilityPermitsCancelLocked(entry.Intent) &&
-                        (!ReferenceEquals(entry, activeEntry) || activeCanCancel) &&
+                        (!m_missions.TryGetValue(entry.MissionId, out MissionEntry? mission) ||
+                            mission.CancellationRequested ||
+                            IntentOutcome.IsTerminal(mission.State)) &&
+                        CanCancelForRequestLocked(entry, confirmed) &&
                         CancelLocked(context, entry, IntentFailureEnum.None, stopMode))
                     {
                         count++;
                     }
                 }
-                foreach (MissionEntry mission in m_missions.Values.ToList())
+                foreach (MissionEntry mission in acceptedMissions)
                 {
-                    if (!IntentOutcome.IsTerminal(mission.State) &&
-                        MissionCancellationAcceptedLocked(mission))
-                    {
-                        FinishMissionLocked(context, mission, ExecutionStateEnum.Cancelled);
-                    }
+                    FinishCancelledMissionLocked(context, mission);
                 }
-                return count;
+                return count + (uint)acceptedMissions.Count;
             }
         }
 
@@ -374,6 +425,13 @@ namespace Opc.Ua.RobotIntent.Server
                     return true;
                 }
                 m_paused = true;
+                foreach (MissionEntry mission in m_missions.Values)
+                {
+                    if (mission.State == ExecutionStateEnum.WaitingForRelease)
+                    {
+                        SetMissionStateLocked(context, mission, ExecutionStateEnum.Suspended);
+                    }
+                }
                 PublishControllerState(context);
                 return true;
             }
@@ -404,6 +462,13 @@ namespace Opc.Ua.RobotIntent.Server
                     return false;
                 }
                 m_paused = false;
+                foreach (MissionEntry mission in m_missions.Values.ToList())
+                {
+                    if (mission.State == ExecutionStateEnum.Suspended && !mission.CancellationRequested)
+                    {
+                        StartNextStepLocked(context, mission, sessionId);
+                    }
+                }
                 PublishControllerState(context);
                 m_pump.Release();
                 return true;
@@ -429,10 +494,6 @@ namespace Opc.Ua.RobotIntent.Server
                 return IntentAdmission.Refused(IntentFailureEnum.NotPermittedInMode,
                     "The intent controller host is shutting down.");
             }
-            IntentDataType? intent;
-            string missionId;
-            string retryIntentId;
-            string baseIntentId;
             lock (m_lock)
             {
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
@@ -455,27 +516,23 @@ namespace Opc.Ua.RobotIntent.Server
                     return IntentAdmission.Refused(IntentFailureEnum.CapabilityNotSupported,
                         "The declared capability does not support Retry for this intent type.");
                 }
-                if (entry.State != ExecutionStateEnum.Retriable)
+                if (entry.State != ExecutionStateEnum.Retriable ||
+                    entry.IsMissionStep ||
+                    entry.HasSuccessor ||
+                    entry.RemovalPending)
                 {
                     return IntentAdmission.Refused(IntentFailureEnum.ParameterInvalid,
-                        "No intent with that identifier terminated Retriable.");
+                        "The predecessor is not an available standalone retry opportunity.");
                 }
-                intent = entry.Intent;
-                missionId = entry.MissionId;
-                baseIntentId = entry.BaseIntentId;
-                retryIntentId = NextRetryIntentIdLocked(baseIntentId);
+                return SubmitCore(
+                    context,
+                    sessionId,
+                    ClientNameOf(context),
+                    CloneIntent(entry.Intent),
+                    string.Empty,
+                    baseIntentId: entry.BaseIntentId,
+                    predecessor: entry);
             }
-
-            IntentDataType retryIntent = CloneIntent(intent!);
-            retryIntent.IntentId = retryIntentId;
-            return SubmitCore(
-                context,
-                sessionId,
-                ClientNameOf(context),
-                retryIntent,
-                missionId,
-                retryIntentId,
-                baseIntentId);
         }
 
         /// <summary>
@@ -779,17 +836,16 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 throw new ArgumentNullException(nameof(context));
             }
-            if (m_disposed)
-            {
-                return MissionAdmission.Refused(IntentFailureEnum.NotPermittedInMode,
-                    "The intent controller host is shutting down.");
-            }
-
             // Decided under the same acquisition that acts on it, for the reason given
             // in SubmitCore: authority and mode can both change between a check that
             // released the lock and the admission that follows it.
             lock (m_lock)
             {
+                if (m_disposed)
+                {
+                    return MissionAdmission.Refused(IntentFailureEnum.NotPermittedInMode,
+                        "The intent controller host is shutting down.");
+                }
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.ControlNotOwned,
@@ -817,14 +873,17 @@ namespace Opc.Ua.RobotIntent.Server
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
                         "A mission must carry at least one step.");
                 }
-                if (MissionExceedsSafeSpeedLocked(mission))
+                if (MissionExceedsSafeSpeedLocked(mission.Steps))
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.SafetyLimitExceeded,
                         FormattableString.Invariant(
                             $"The requested speed exceeds the enforced safe limit of {m_safety.SafeSpeedLimit} m/s."));
                 }
 
-                Check capability = ValidateMissionCapabilitiesLocked(context, mission);
+                ArrayOf<MissionTransitionDataType> transitions = m_options.MissionBranchingSupported
+                    ? mission.Transitions
+                    : [];
+                Check capability = ValidateMissionCapabilitiesLocked(context, mission.Steps, transitions);
                 if (!capability.Ok)
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.CapabilityNotSupported,
@@ -836,13 +895,14 @@ namespace Opc.Ua.RobotIntent.Server
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
                         ordering.Message ?? "The mission steps are not valid.");
                 }
-                Check graph = MissionRules.ValidateTransitions(mission.Steps, mission.Transitions);
+                Check graph = MissionRules.ValidateTransitions(mission.Steps, transitions, m_namespaceUris,
+                    out Dictionary<int, int> recoveryOwners);
                 if (!graph.Ok)
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
                         graph.Message ?? "The mission graph is not valid.");
                 }
-                Check parameters = ValidateMissionParametersLocked(mission);
+                Check parameters = ValidateMissionParametersLocked(mission.Steps);
                 if (!parameters.Ok)
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
@@ -852,14 +912,16 @@ namespace Opc.Ua.RobotIntent.Server
                 string id = mission.MissionId ?? string.Empty;
                 if (string.IsNullOrEmpty(id))
                 {
-                    id = FormattableString.Invariant(
-                        $"mission-{Interlocked.Increment(ref m_nextId)}");
+                    do
+                    {
+                        id = FormattableString.Invariant($"mission-{Interlocked.Increment(ref m_nextId)}");
+                    }
+                    while (m_missions.ContainsKey(id));
                 }
-                else if (m_missions.TryGetValue(id, out MissionEntry? existing) &&
-                    !IntentOutcome.IsTerminal(existing.State))
+                else if (m_missions.ContainsKey(id))
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.ParameterInvalid,
-                        $"MissionId '{id}' is already outstanding.");
+                        $"MissionId '{id}' is already held by this controller.");
                 }
 
                 Check intentIds = PreflightStepIntentIdsLocked(mission, id);
@@ -869,19 +931,38 @@ namespace Opc.Ua.RobotIntent.Server
                         intentIds.Message ?? "A step IntentId is invalid.");
                 }
 
-                if (mission.Steps[0]?.Intent is { BufferMode: not BufferModeEnum.Aborting } &&
+                int firstIndex = transitions.IsEmpty
+                    ? MissionRules.NextNormalIndex(0, mission.Steps.Count, recoveryOwners)
+                    : 0;
+                if (mission.Steps[firstIndex].Intent is { BufferMode: not BufferModeEnum.Aborting } &&
                     m_queue.Count >= m_options.MaxQueueDepth)
                 {
                     return MissionAdmission.Refused(IntentFailureEnum.QueueFull,
                         "The queue is at MaxQueueDepth.");
                 }
 
-                var entry = new MissionEntry(id, mission, Interlocked.Increment(ref m_nextId));
-                m_missions[id] = entry;
+                uint retryLimit = m_options.MaxStepRetries;
+                long slots = RequiredOperationSlots(mission.Steps, 0, retryLimit);
+                EnsureResultCapacityLocked(slots, newMission: true);
+                mission.MissionId = id;
+                mission.Transitions = transitions;
+                for (int ii = 0; ii < mission.Steps.Count; ii++)
+                {
+                    MissionRules.SetStatus(mission.Steps, ii, ExecutionStateEnum.Accepted, NodeId.Null);
+                }
+                var entry = new MissionEntry(id, mission, recoveryOwners)
+                {
+                    ReservedSlots = slots,
+                    RetryLimit = retryLimit,
+                    NextIndex = firstIndex,
+                    Parallel = HasParallelDivergence(transitions) ? new ParallelMission() : null
+                };
+                m_missions.Add(id, entry);
+                m_reservedSlots += slots;
                 CreateMissionNode(context, entry);
-                m_missionHistory.Add(entry.Node!.NodeId, entry);
                 SetMissionStateLocked(context, entry, ExecutionStateEnum.Executing);
                 StartNextStepLocked(context, entry, sessionId);
+                PublishStorageReadinessLocked();
                 return MissionAdmission.Admitted(id, entry.Node!.NodeId);
             }
         }
@@ -900,7 +981,8 @@ namespace Opc.Ua.RobotIntent.Server
             NodeId? sessionId,
             string missionId,
             uint missionUpdateId,
-            ArrayOf<MissionStepDataType> steps)
+            ArrayOf<MissionStepDataType> steps,
+            ArrayOf<MissionTransitionDataType> transitions = default)
         {
             if (context == null)
             {
@@ -935,7 +1017,6 @@ namespace Opc.Ua.RobotIntent.Server
                     return new MissionUpdateOutcome(MissionUpdateResultEnum.Outdated,
                         "MissionUpdateId must be greater than the mission's current value.");
                 }
-
                 uint released = MissionRules.ReleasedCount(entry.Mission.Steps);
                 Check conflict = MissionRules.ValidateBasePreserved(entry.Mission.Steps, steps);
                 if (!conflict.Ok)
@@ -949,24 +1030,106 @@ namespace Opc.Ua.RobotIntent.Server
                     return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
                         ordering.Message ?? "The replacement steps are not valid.");
                 }
-                Check graph = MissionRules.ValidateTransitions(steps, entry.Mission.Transitions);
+                var baseIds = new HashSet<string>(StringComparer.Ordinal);
+                for (int ii = 0; ii < released; ii++)
+                {
+                    baseIds.Add(steps[ii].StepId ?? string.Empty);
+                }
+                ArrayOf<MissionTransitionDataType> currentTransitions = entry.Mission.Transitions;
+                ArrayOf<MissionTransitionDataType> protectedTransitions =
+                    MissionRules.ProtectedTransitions(currentTransitions, baseIds);
+                bool branching = m_options.MissionBranchingSupported;
+                bool revisesGraph = false;
+                if (branching)
+                {
+                    ArrayOf<MissionTransitionDataType> proposedProtected =
+                        MissionRules.ProtectedTransitions(transitions, baseIds);
+                    if (!MissionRules.TransitionsEqual(protectedTransitions, proposedProtected))
+                    {
+                        return new MissionUpdateOutcome(MissionUpdateResultEnum.BaseConflict,
+                            "The update would change a transition that touches the released base.");
+                    }
+                    revisesGraph = !MissionRules.TransitionsEqual(currentTransitions, transitions);
+                }
+                else
+                {
+                    Check references = MissionRules.ValidateTransitionReferences(steps, protectedTransitions);
+                    if (!references.Ok)
+                    {
+                        return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
+                            references.Message ?? "The update would invalidate a preserved transition.");
+                    }
+                }
+                Check graph = MissionRules.ValidateTransitions(
+                    steps, branching ? transitions : default, m_namespaceUris,
+                    out Dictionary<int, int> recoveryOwners);
                 if (!graph.Ok)
                 {
                     return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
                         graph.Message ?? "The mission graph is not valid.");
                 }
+                for (int ii = 0; ii < released; ii++)
+                {
+                    if (entry.RecoveryOwners.ContainsKey(ii) != recoveryOwners.ContainsKey(ii))
+                    {
+                        return new MissionUpdateOutcome(MissionUpdateResultEnum.BaseConflict,
+                            $"The update would change the recovery role of released step '{steps[ii].StepId}'.");
+                    }
+                }
+                if (branching && HasParallelDivergence(transitions) != (entry.Parallel is not null))
+                {
+                    return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
+                        "A horizon update cannot change the mission's execution mode.");
+                }
 
+                var horizon = new List<MissionStepDataType>(steps.Count - (int)released);
+                for (int ii = (int)released; ii < steps.Count; ii++)
+                {
+                    if (steps[ii].Clone() is not MissionStepDataType step)
+                    {
+                        throw new InvalidOperationException("The generated mission step did not clone correctly.");
+                    }
+                    step.Status = ExecutionStateEnum.Accepted;
+                    step.Operation = NodeId.Null;
+                    horizon.Add(step);
+                }
+                ArrayOf<MissionStepDataType> replacement = [.. horizon];
+                if (MissionExceedsSafeSpeedLocked(replacement))
+                {
+                    return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
+                        FormattableString.Invariant(
+                            $"The requested speed exceeds the enforced safe limit of {m_safety.SafeSpeedLimit} m/s."));
+                }
+                Check capability = ValidateMissionCapabilitiesLocked(
+                    context, replacement, entry.Parallel is not null ? transitions : default);
+                if (!capability.Ok)
+                {
+                    return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
+                        capability.Message ?? "An updated step requires an unsupported capability.");
+                }
+                Check parameters = ValidateMissionParametersLocked(replacement);
+                if (!parameters.Ok)
+                {
+                    return new MissionUpdateOutcome(MissionUpdateResultEnum.Rejected,
+                        parameters.Message ?? "An updated step contains an invalid intent.");
+                }
+
+                var merged = new List<MissionStepDataType>(steps.Count);
                 var reservedIds = new HashSet<string>(StringComparer.Ordinal);
                 for (int ii = 0; ii < released; ii++)
                 {
-                    string baseId = entry.GetBaseIntentId(entry.Mission.Steps[ii], ii);
+                    MissionStepDataType step = entry.Mission.Steps[ii];
+                    merged.Add(step);
+                    string baseId = entry.GetBaseIntentId(step, ii);
                     if (!string.IsNullOrEmpty(baseId))
                     {
                         reservedIds.Add(baseId);
                     }
                 }
+                merged.AddRange(horizon);
+                ArrayOf<MissionStepDataType> candidate = [.. merged];
                 Check intentIds = PreflightStepIntentIdsLocked(
-                    steps,
+                    candidate,
                     entry.MissionId,
                     (int)released,
                     reservedIds);
@@ -977,18 +1140,59 @@ namespace Opc.Ua.RobotIntent.Server
                         intentIds.Message ?? "A horizon step IntentId is invalid.");
                 }
 
-                var merged = new List<MissionStepDataType>(steps.Count);
-                for (int ii = 0; ii < released; ii++)
+                int resumeIndex = entry.NextIndex;
+                bool deferred = entry.State is ExecutionStateEnum.WaitingForRelease or ExecutionStateEnum.Suspended;
+                if (deferred)
                 {
-                    merged.Add(entry.Mission.Steps[ii]);
+                    if ((entry.RecoveryTargetId ?? entry.PendingBranchTargetId) is { } selectedStepId)
+                    {
+                        resumeIndex = MissionRules.IndexOfStep(candidate, selectedStepId);
+                        if (resumeIndex < 0)
+                        {
+                            return new MissionUpdateOutcome(MissionUpdateResultEnum.BaseConflict,
+                                $"The update would remove selected step '{selectedStepId}'.");
+                        }
+                    }
+                    else if (!branching || currentTransitions.IsEmpty)
+                    {
+                        int start = Math.Min(resumeIndex, (int)released);
+                        resumeIndex = MissionRules.NextNormalIndex(start, steps.Count, recoveryOwners);
+                    }
                 }
-                for (int ii = (int)released; ii < steps.Count; ii++)
+
+                long additionalSlots = IntentOutcome.IsTerminal(entry.State)
+                    ? 0
+                    : RequiredOperationSlots(candidate, (int)released, entry.RetryLimit) -
+                        RequiredOperationSlots(entry.Mission.Steps, (int)released, entry.RetryLimit);
+                EnsureResultCapacityLocked(additionalSlots);
+                if (revisesGraph)
                 {
-                    merged.Add(steps[ii]);
+                    var replacementTransitions = new List<MissionTransitionDataType>(transitions.Count);
+                    foreach (MissionTransitionDataType edge in transitions)
+                    {
+                        if (edge.Clone() is not MissionTransitionDataType copy)
+                        {
+                            throw new InvalidOperationException(
+                                "The generated mission transition did not clone correctly.");
+                        }
+                        replacementTransitions.Add(copy);
+                    }
+                    entry.Mission.Transitions = [.. replacementTransitions];
                 }
-                entry.ReplaceSteps([.. merged], (int)released);
+                entry.ReservedSlots += additionalSlots;
+                m_reservedSlots += additionalSlots;
+                entry.ReplaceSteps(candidate, (int)released, recoveryOwners);
                 entry.Mission.MissionUpdateId = missionUpdateId;
-                PublishMissionLocked(context, entry);
+                entry.NextIndex = resumeIndex;
+                if ((deferred || entry.Parallel is not null) && !m_paused)
+                {
+                    StartNextStepLocked(context, entry, sessionId);
+                }
+                else
+                {
+                    PublishMissionLocked(context, entry);
+                }
+                PublishStorageReadinessLocked();
                 return new MissionUpdateOutcome(MissionUpdateResultEnum.Accepted, null);
             }
         }
@@ -1011,8 +1215,6 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return false;
             }
-            IntentEntry? activeEntry;
-            IntentExecution? execution;
             lock (m_lock)
             {
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
@@ -1024,22 +1226,13 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     return false;
                 }
-                activeEntry = m_current;
-                execution = activeEntry != null &&
-                    activeEntry.MissionId == entry.MissionId &&
-                    !IntentOutcome.IsTerminal(activeEntry.State) &&
-                    CapabilityPermitsCancelLocked(activeEntry.Intent)
-                    ? activeEntry.Execution
-                    : null;
-            }
-            bool activeCanCancel = execution == null || m_executor.CanCancel(execution);
-            lock (m_lock)
-            {
+                HashSet<IntentEntry> confirmed = ConfirmCancellationLocked(entry.MissionId);
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
                 {
                     return false;
                 }
-                if (!m_missions.TryGetValue(missionId ?? string.Empty, out MissionEntry? entry) ||
+                if (!m_missions.TryGetValue(entry.MissionId, out MissionEntry? current) ||
+                    !ReferenceEquals(entry, current) ||
                     IntentOutcome.IsTerminal(entry.State))
                 {
                     return false;
@@ -1048,12 +1241,12 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     if (intent.MissionId == entry.MissionId &&
                         !IntentOutcome.IsTerminal(intent.State) &&
-                        (!CapabilityPermitsCancelLocked(intent.Intent) ||
-                            (ReferenceEquals(intent, activeEntry) && !activeCanCancel)))
+                        !CanCancelForRequestLocked(intent, confirmed))
                     {
                         return false;
                     }
                 }
+                entry.CancellationRequested = true;
                 foreach (IntentEntry intent in m_intents.Values.ToList())
                 {
                     if (intent.MissionId == entry.MissionId &&
@@ -1062,7 +1255,7 @@ namespace Opc.Ua.RobotIntent.Server
                         CancelLocked(context, intent, IntentFailureEnum.None, stopMode);
                     }
                 }
-                FinishMissionLocked(context, entry, ExecutionStateEnum.Cancelled);
+                FinishCancelledMissionLocked(context, entry);
                 return true;
             }
         }
@@ -1114,6 +1307,7 @@ namespace Opc.Ua.RobotIntent.Server
                 ExecutionStateEnum.Failed => StateHalted,
                 ExecutionStateEnum.Cancelled => StateHalted,
                 ExecutionStateEnum.Retriable => StateHalted,
+                ExecutionStateEnum.WaitingForRelease => StateRunning,
                 _ => throw new ArgumentOutOfRangeException(nameof(state), state,
                     "ExecutionStateEnum has no clause 6.3 pairing.")
             };
@@ -1126,24 +1320,14 @@ namespace Opc.Ua.RobotIntent.Server
             IntentDataType? intent,
             string missionId,
             string? admittedIntentId = null,
-            string? baseIntentId = null)
+            string? baseIntentId = null,
+            ArrayOf<string> parallelResources = default,
+            MissionEntry? mission = null,
+            IntentEntry? predecessor = null)
         {
             if (context == null)
             {
                 throw new ArgumentNullException(nameof(context));
-            }
-
-            if (intent == null)
-            {
-                var refused = IntentAdmission.Refused(
-                    IntentFailureEnum.ParameterInvalid, "No intent was supplied.");
-                m_logger?.IntentAdmissionRefused(string.Empty, refused.Failure, refused.Message ?? string.Empty);
-                return refused;
-            }
-            if (m_disposed)
-            {
-                return IntentAdmission.Refused(IntentFailureEnum.NotPermittedInMode,
-                    "The intent controller host is shutting down.");
             }
 
             // Everything below depends on state another thread can change: the safety
@@ -1154,10 +1338,21 @@ namespace Opc.Ua.RobotIntent.Server
             // the Server had already been told to refuse.
             lock (m_lock)
             {
+                if (m_disposed)
+                {
+                    return IntentAdmission.Refused(IntentFailureEnum.NotPermittedInMode,
+                        "The intent controller host is shutting down.");
+                }
                 if (m_options.RequireControlAuthority && !HasAuthority(sessionId))
                 {
-                    return IntentAdmission.Refused(IntentFailureEnum.ControlNotOwned,
-                        "The calling Session does not hold command authority.");
+                    return SubmitIntentAuthorityRefusal();
+                }
+                if (intent == null)
+                {
+                    IntentAdmission refused = IntentAdmission.Refused(
+                        IntentFailureEnum.ParameterInvalid, "No intent was supplied.");
+                    m_logger?.IntentAdmissionRefused(string.Empty, refused.Failure, refused.Message ?? string.Empty);
+                    return refused;
                 }
                 if (!IsSubmissionPermittedInMode())
                 {
@@ -1227,12 +1422,7 @@ namespace Opc.Ua.RobotIntent.Server
                 }
 
                 string id = admittedIntentId ?? intent.IntentId ?? string.Empty;
-                if (string.IsNullOrEmpty(id))
-                {
-                    id = FormattableString.Invariant(
-                        $"intent-{Interlocked.Increment(ref m_nextId)}");
-                }
-                else if (m_intents.ContainsKey(id))
+                if (predecessor == null && id.Length != 0 && m_identifiers.IsReserved(id))
                 {
                     return IntentAdmission.Refused(IntentFailureEnum.ParameterInvalid,
                         $"IntentId '{id}' is already retained by another operation.");
@@ -1245,6 +1435,37 @@ namespace Opc.Ua.RobotIntent.Server
                         "The queue is at MaxQueueDepth.");
                 }
 
+                if (mission == null || mission.ReservedSlots == 0)
+                {
+                    EnsureResultCapacityLocked(1);
+                }
+                if (predecessor != null)
+                {
+                    id = ReserveRetryId(predecessor);
+                    intent.IntentId = id;
+                    predecessor.HasSuccessor = true;
+                }
+                else if (id.Length == 0)
+                {
+                    intent = CloneIntent(intent);
+                    do
+                    {
+                        id = FormattableString.Invariant($"intent-{Interlocked.Increment(ref m_nextId)}");
+                    }
+                    while (!m_identifiers.TryReserve(id));
+                    intent.IntentId = id;
+                }
+                else if (!m_identifiers.TryReserve(id))
+                {
+                    // A different controller may have admitted it since validation.
+                    return IntentAdmission.Refused(IntentFailureEnum.ParameterInvalid,
+                        $"IntentId '{id}' is already retained by another operation.");
+                }
+                if (mission is { ReservedSlots: > 0 })
+                {
+                    mission.ReservedSlots--;
+                    m_reservedSlots--;
+                }
                 var entry = new IntentEntry(
                     id,
                     baseIntentId ?? id,
@@ -1252,11 +1473,14 @@ namespace Opc.Ua.RobotIntent.Server
                     missionId,
                     Interlocked.Increment(ref m_nextAdmissionSequence))
                 {
+                    IsMissionStep = mission != null,
+                    PreviousIntentId = predecessor?.IntentId ?? string.Empty,
                     CreateSessionId = sessionId ?? NodeId.Null,
                     CreateClientName = clientName,
-                    InvocationCreationTime = DateTime.UtcNow
+                    InvocationCreationTime = DateTime.UtcNow,
+                    ParallelResources = parallelResources
                 };
-                m_intents[id] = entry;
+                m_intents.Add(id, entry);
                 CreateOperationNode(context, entry);
                 InitializeProgramDiagnostic(context, entry, "SubmitIntent", sessionId);
                 m_logger?.IntentAdmitted(id, intent.GetType().Name);
@@ -1264,16 +1488,19 @@ namespace Opc.Ua.RobotIntent.Server
                 if (intent.BufferMode == BufferModeEnum.Aborting)
                 {
                     SupersedeQueuedLocked(context, SupersededStopMode);
-                    if (m_current is { } current &&
-                        !IntentOutcome.IsTerminal(current.State))
+                    foreach (IntentEntry current in m_active.ToArray())
                     {
-                        SetExecutionStateLocked(context, current, ExecutionStateEnum.Cancelling);
-                        current.RequestCancel(IntentFailureEnum.Superseded, SupersededStopMode);
+                        if (!IntentOutcome.IsTerminal(current.State))
+                        {
+                            SetExecutionStateLocked(context, current, ExecutionStateEnum.Cancelling);
+                            current.RequestCancel(IntentFailureEnum.Superseded, SupersededStopMode);
+                        }
                     }
                 }
                 m_queue.AddLast(entry);
                 SetExecutionStateLocked(context, entry, ExecutionStateEnum.Accepted);
                 RenumberQueueLocked(context);
+                PublishStorageReadinessLocked();
                 m_pump.Release();
                 return IntentAdmission.Admitted(id, entry.Node!.NodeId);
             }
@@ -1285,7 +1512,7 @@ namespace Opc.Ua.RobotIntent.Server
             IntentFailureEnum reason,
             StopModeEnum stopMode)
         {
-            if (entry == m_current)
+            if (m_active.Contains(entry))
             {
                 SetExecutionStateLocked(context, entry, ExecutionStateEnum.Cancelling);
                 entry.RequestCancel(reason, stopMode);
@@ -1443,26 +1670,26 @@ namespace Opc.Ua.RobotIntent.Server
             return false;
         }
 
-        private Check ValidateMissionCapabilitiesLocked(ISystemContext context, MissionDataType mission)
+        private Check ValidateMissionCapabilitiesLocked(
+            ISystemContext context,
+            ArrayOf<MissionStepDataType> steps,
+            ArrayOf<MissionTransitionDataType> transitions)
         {
-            if (!mission.Transitions.IsNull)
+            bool parallel = HasParallelDivergence(transitions);
+            if (parallel && m_executor is not IParallelIntentExecutor { MaxConcurrentIntents: > 1 })
             {
-                for (int ii = 0; ii < mission.Transitions.Count; ii++)
-                {
-                    MissionTransitionDataType transition = mission.Transitions[ii];
-                    if (transition?.DivergenceKind == DivergenceKindEnum.Parallel)
-                    {
-                        return Check.Fail(
-                            "Parallel mission divergence is not supported by this serial host.");
-                    }
-                }
+                return Check.Fail("The executor cannot establish resource independence for parallel missions.");
             }
-            for (int ii = 0; ii < mission.Steps.Count; ii++)
+            for (int ii = 0; ii < steps.Count; ii++)
             {
-                IntentDataType? intent = mission.Steps[ii]?.Intent;
-                if (intent == null)
+                MissionStepDataType step = steps[ii];
+                if (step?.Intent is not { } intent)
                 {
                     continue;
+                }
+                if (parallel && intent.BufferMode != BufferModeEnum.Buffered)
+                {
+                    return Check.Fail($"Parallel mission step '{step.StepId}' requires Buffered mode.");
                 }
                 if (intent is MotionIntentDataType &&
                     AnyChannelHeldLocked(context) &&
@@ -1485,6 +1712,10 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     return Check.Fail($"BlockingMode {intent.BlockingMode} is not accepted for this intent type.");
                 }
+                if (step.ErrorPolicy == ErrorPolicyEnum.Retry && !capability.RetrySupported)
+                {
+                    return Check.Fail($"Step '{step.StepId}' requires retry support for {intent.GetType().Name}.");
+                }
                 if (ReferencesUnsupportedFastenJoint(intent))
                 {
                     return Check.Fail(UnsupportedFastenJointMessage);
@@ -1493,11 +1724,11 @@ namespace Opc.Ua.RobotIntent.Server
             return Check.Pass;
         }
 
-        private bool MissionExceedsSafeSpeedLocked(MissionDataType mission)
+        private bool MissionExceedsSafeSpeedLocked(ArrayOf<MissionStepDataType> steps)
         {
-            for (int ii = 0; ii < mission.Steps.Count; ii++)
+            for (int ii = 0; ii < steps.Count; ii++)
             {
-                if (mission.Steps[ii]?.Intent is { } intent && ExceedsSafeSpeedLocked(intent))
+                if (steps[ii]?.Intent is { } intent && ExceedsSafeSpeedLocked(intent))
                 {
                     return true;
                 }
@@ -1505,11 +1736,11 @@ namespace Opc.Ua.RobotIntent.Server
             return false;
         }
 
-        private Check ValidateMissionParametersLocked(MissionDataType mission)
+        private Check ValidateMissionParametersLocked(ArrayOf<MissionStepDataType> steps)
         {
-            for (int ii = 0; ii < mission.Steps.Count; ii++)
+            for (int ii = 0; ii < steps.Count; ii++)
             {
-                IntentDataType? intent = mission.Steps[ii]?.Intent;
+                IntentDataType? intent = steps[ii]?.Intent;
                 if (intent == null)
                 {
                     continue;
@@ -1529,18 +1760,45 @@ namespace Opc.Ua.RobotIntent.Server
             return Check.Pass;
         }
 
-        private bool MissionCancellationAcceptedLocked(MissionEntry mission)
+        private HashSet<IntentEntry> ConfirmCancellationLocked(string? missionId)
         {
-            foreach (IntentEntry intent in m_intents.Values)
+            var checkedIntents = new HashSet<IntentEntry>();
+            var confirmed = new HashSet<IntentEntry>();
+            while (true)
             {
-                if (intent.MissionId == mission.MissionId &&
+                // Dispatch can proceed during CanCancel. Check each new operation once,
+                // including refusals, and commit the decision under the same lock.
+                IntentEntry[] active = m_active.Where(intent =>
+                    (missionId is null || intent.MissionId == missionId) &&
                     !IntentOutcome.IsTerminal(intent.State) &&
-                    !intent.CancelRequested)
+                    CapabilityPermitsCancelLocked(intent.Intent) &&
+                    checkedIntents.Add(intent)).ToArray();
+                if (active.Length == 0)
                 {
-                    return false;
+                    return confirmed;
+                }
+                m_lock.Exit();
+                try
+                {
+                    foreach (IntentEntry intent in active)
+                    {
+                        if (intent.Execution is { } execution && m_executor.CanCancel(execution))
+                        {
+                            confirmed.Add(intent);
+                        }
+                    }
+                }
+                finally
+                {
+                    m_lock.Enter();
                 }
             }
-            return true;
+        }
+
+        private bool CanCancelForRequestLocked(IntentEntry intent, HashSet<IntentEntry> confirmed)
+        {
+            return CapabilityPermitsCancelLocked(intent.Intent) &&
+                (!m_active.Contains(intent) || confirmed.Contains(intent));
         }
 
         private void ClampMotionConstraints(IntentDataType intent)
@@ -1740,67 +1998,132 @@ namespace Opc.Ua.RobotIntent.Server
 
         private async Task PumpAsync(ISystemContext context, CancellationToken shutdown)
         {
-            while (!shutdown.IsCancellationRequested)
+            var running = new List<Task>();
+            Task? signal = null;
+            try
             {
-                try
-                {
-                    await m_pump.WaitAsync(shutdown).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-
                 while (!shutdown.IsCancellationRequested)
                 {
-                    IntentEntry? next;
-                    lock (m_lock)
+                    for (int i = running.Count - 1; i >= 0; i--)
                     {
-                        if (m_paused || m_queue.First == null)
+                        if (running[i].IsCompleted)
                         {
-                            m_current = null;
-                            PublishControllerState(context);
-                            break;
+                            await running[i].ConfigureAwait(false);
+                            running.RemoveAt(i);
                         }
-                        next = m_queue.First.Value;
-                        m_queue.RemoveFirst();
-                        var progress = new ProgressSink(this, context, next);
-                        next.Execution = new IntentExecution(
-                            next.IntentId,
-                            next.Intent,
-                            progress,
-                            Controller.NodeId,
-                            Controller.BrowseName.Name ?? string.Empty)
-                        {
-                            MissionId = next.MissionId
-                        };
-                        if (next.CancelRequested)
-                        {
-                            next.Execution.AcceptCancellation(next.AcceptedStopMode);
-                        }
-                        m_current = next;
-                        SetExecutionStateLocked(context, next, ExecutionStateEnum.Executing);
-                        RenumberQueueLocked(context);
-                        PublishControllerState(context);
                     }
-#pragma warning disable CA1031 // the pump must remain observable even if host completion faults
-                    try
+                    if (!shutdown.IsCancellationRequested &&
+                        TakeNextIntent(context) is { } next)
                     {
-                        await RunOneAsync(context, next!).ConfigureAwait(false);
-                    }
-                    catch (Exception ex)
-                    {
-                        m_logger?.IntentPumpFault(ex);
-                        lock (m_lock)
+                        Task operation = RunOneAsync(context, next);
+                        if (operation.IsCompleted)
                         {
-                            m_pumpFaulted = true;
-                            PublishControllerState(context);
+                            await operation.ConfigureAwait(false);
                         }
-                        return;
+                        else
+                        {
+                            running.Add(operation);
+                        }
+                        continue;
                     }
-#pragma warning restore CA1031
+                    signal ??= m_pump.WaitAsync(shutdown);
+                    Task ready = running.Count == 0
+                        ? signal
+                        : await Task.WhenAny(running.Append(signal)).ConfigureAwait(false);
+                    if (ReferenceEquals(ready, signal))
+                    {
+                        await signal.ConfigureAwait(false);
+                        signal = null;
+                    }
                 }
             }
+            catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+            {
+                // The shutdown path has requested cancellation and still owns the running work.
+            }
+#pragma warning disable CA1031 // the pump must remain observable even if host completion faults
+            catch (Exception ex)
+            {
+                m_logger?.IntentPumpFault(ex);
+                lock (m_lock)
+                {
+                    m_pumpFaulted = true;
+                    PublishControllerState(context);
+                }
+            }
+#pragma warning restore CA1031
+            finally
+            {
+                await Task.WhenAll(running).ConfigureAwait(false);
+            }
+        }
+
+        private IntentEntry? TakeNextIntent(ISystemContext context)
+        {
+            lock (m_lock)
+            {
+                if (m_paused ||
+                    m_pumpFaulted ||
+                    m_queue.First?.Value is not { } next ||
+                    !CanExecuteAlongsideActiveLocked(next))
+                {
+                    PublishControllerState(context);
+                    return null;
+                }
+                m_queue.RemoveFirst();
+                var progress = new ProgressSink(this, context, next);
+                next.Execution = new IntentExecution(
+                    next.IntentId, next.Intent, progress, Controller.NodeId, Controller.BrowseName.Name ?? string.Empty)
+                {
+                    MissionId = next.MissionId
+                };
+                if (next.CancelRequested)
+                {
+                    next.Execution.AcceptCancellation(next.AcceptedStopMode);
+                }
+                m_active.Add(next);
+                SetExecutionStateLocked(context, next, ExecutionStateEnum.Executing);
+                RenumberQueueLocked(context);
+                PublishControllerState(context);
+                return next;
+            }
+        }
+
+        private bool CanExecuteAlongsideActiveLocked(IntentEntry next)
+        {
+            if (m_active.Count == 0)
+            {
+                return true;
+            }
+            if (next.ParallelResources.IsEmpty ||
+                string.IsNullOrEmpty(next.MissionId) ||
+                m_executor is not IParallelIntentExecutor parallel ||
+                m_active.Count >= parallel.MaxConcurrentIntents)
+            {
+                return false;
+            }
+            foreach (IntentEntry executing in m_active)
+            {
+                if (executing.MissionId != next.MissionId || executing.ParallelResources.IsEmpty)
+                {
+                    return false;
+                }
+                if ((executing.Intent.BlockingMode == BlockingModeEnum.Soft &&
+                    next.Intent is MotionIntentDataType) ||
+                    (next.Intent.BlockingMode == BlockingModeEnum.Soft &&
+                        executing.Intent is MotionIntentDataType))
+                {
+                    return false;
+                }
+                foreach (string resource in next.ParallelResources)
+                {
+                    if (executing.ParallelResources.Contains(resource))
+                    {
+                        return false;
+                    }
+                }
+            }
+            return true;
         }
 
         private async Task RunOneAsync(ISystemContext context, IntentEntry entry)
@@ -1856,13 +2179,15 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 lock (m_lock)
                 {
-                    entry.ExecutionCompleted = true;
                     if (!IntentOutcome.IsTerminal(entry.State))
                     {
                         CompleteLocked(context, entry, outcome);
                     }
-                    m_current = null;
-                    PruneTerminalOperationsLocked();
+                    m_active.Remove(entry);
+                    if (entry.Retired)
+                    {
+                        entry.Dispose();
+                    }
                     PublishControllerState(context);
                 }
             }
@@ -1876,7 +2201,7 @@ namespace Opc.Ua.RobotIntent.Server
                     {
                         CompleteLocked(context, entry, IntentOutcome.Fail(IntentFailureEnum.Other, ex.Message));
                     }
-                    m_current = null;
+                    m_active.Remove(entry);
                     PublishControllerState(context);
                 }
             }
@@ -2127,7 +2452,7 @@ namespace Opc.Ua.RobotIntent.Server
                         return Check.Fail(
                             $"IntentId '{suppliedId}' appears on more than one step.");
                     }
-                    if (m_intents.ContainsKey(suppliedId))
+                    if (m_identifiers.IsReserved(suppliedId))
                     {
                         return Check.Fail(
                             $"IntentId '{suppliedId}' collides with a retained operation.");
@@ -2166,7 +2491,7 @@ namespace Opc.Ua.RobotIntent.Server
             string baseIntentId,
             HashSet<string> assigned)
         {
-            if (!assigned.Contains(baseIntentId) && !m_intents.ContainsKey(baseIntentId))
+            if (!assigned.Contains(baseIntentId) && !m_identifiers.IsReserved(baseIntentId))
             {
                 return baseIntentId;
             }
@@ -2174,19 +2499,19 @@ namespace Opc.Ua.RobotIntent.Server
             for (int run = 2; ; run++)
             {
                 string candidate = FormattableString.Invariant($"{baseIntentId}#run-{run}");
-                if (!assigned.Contains(candidate) && !m_intents.ContainsKey(candidate))
+                if (!assigned.Contains(candidate) && !m_identifiers.IsReserved(candidate))
                 {
                     return candidate;
                 }
             }
         }
 
-        private string NextRetryIntentIdLocked(string baseIntentId)
+        private string ReserveRetryId(IntentEntry predecessor)
         {
             for (int attempt = 2; ; attempt++)
             {
-                string candidate = FormattableString.Invariant($"{baseIntentId}#attempt-{attempt}");
-                if (!m_intents.ContainsKey(candidate))
+                string candidate = FormattableString.Invariant($"{predecessor.BaseIntentId}#attempt-{attempt}");
+                if (m_identifiers.TryReserve(candidate, predecessor.IntentId))
                 {
                     return candidate;
                 }
@@ -2208,12 +2533,27 @@ namespace Opc.Ua.RobotIntent.Server
             MissionEntry mission,
             NodeId? sessionId)
         {
+            if (mission.Parallel is not null)
+            {
+                return StartParallelStepsLocked(context, mission, sessionId);
+            }
             MissionStepDataType? step =
                 MissionRules.NextPending(mission.Mission.Steps, mission.NextIndex);
             if (step == null)
             {
                 FinishMissionLocked(context, mission, ExecutionStateEnum.Succeeded);
                 return MissionAdvanceResult.Exhausted;
+            }
+
+            if (!step.Released)
+            {
+                mission.CurrentStepId = string.Empty;
+                mission.CurrentIntentId = string.Empty;
+                PublishMissionLocked(context, mission);
+                SetMissionStateLocked(context, mission, m_paused
+                    ? ExecutionStateEnum.Suspended
+                    : ExecutionStateEnum.WaitingForRelease);
+                return MissionAdvanceResult.Deferred;
             }
 
             mission.CurrentStepId = step.StepId ?? string.Empty;
@@ -2225,17 +2565,22 @@ namespace Opc.Ua.RobotIntent.Server
                     mission,
                     ExecutionStateEnum.Failed,
                     IntentFailureEnum.ParameterInvalid,
-                    $"Mission step '{mission.CurrentStepId}' has no intent.");
+                    $"Mission step '{mission.CurrentStepId}' has no intent.",
+                    causedByStep: true);
                 return MissionAdvanceResult.Refused;
             }
 
             string baseId = mission.GetBaseIntentId(step, mission.NextIndex);
             int attempt = mission.IncrementAttempt(mission.CurrentStepId);
-            string admittedId = attempt == 1
-                ? baseId
-                : FormattableString.Invariant($"{baseId}#attempt-{attempt}");
-            mission.CurrentIntentId = admittedId;
-            stepIntent.IntentId = admittedId;
+            IntentEntry? predecessor = null;
+            if (attempt > 1 && !TryGetStepPredecessor(step, out predecessor))
+            {
+                FinishMissionLocked(context, mission, ExecutionStateEnum.Failed,
+                    IntentFailureEnum.ParameterInvalid, "The retry predecessor is no longer available.",
+                    causedByStep: true);
+                return MissionAdvanceResult.Refused;
+            }
+            mission.CurrentIntentId = predecessor?.IntentId ?? baseId;
             IntentDataType admittedIntent = CloneIntent(stepIntent);
 
             IntentAdmission admission = SubmitCore(
@@ -2244,8 +2589,10 @@ namespace Opc.Ua.RobotIntent.Server
                 ClientNameOf(context),
                 admittedIntent,
                 mission.MissionId,
-                admittedId,
-                baseId);
+                baseId,
+                baseId,
+                mission: mission,
+                predecessor: predecessor);
             if (!admission.Accepted)
             {
                 FinishMissionLocked(
@@ -2253,10 +2600,16 @@ namespace Opc.Ua.RobotIntent.Server
                     mission,
                     ExecutionStateEnum.Failed,
                     admission.Failure,
-                    admission.Message ?? "A mission step was refused.");
+                    admission.Message ?? "A mission step was refused.",
+                    causedByStep: true);
                 return MissionAdvanceResult.Refused;
             }
 
+            mission.PendingBranchTargetId = null;
+            if (mission.State is ExecutionStateEnum.WaitingForRelease or ExecutionStateEnum.Suspended)
+            {
+                SetMissionStateLocked(context, mission, ExecutionStateEnum.Executing);
+            }
             mission.CurrentIntentId = admission.IntentId;
             stepIntent.IntentId = admission.IntentId;
             if (m_intents.TryGetValue(admission.IntentId, out IntentEntry? entry))
@@ -2279,6 +2632,11 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return;
             }
+            if (mission.Parallel is not null)
+            {
+                AdvanceParallelMissionLocked(context, mission, entry, outcome);
+                return;
+            }
             if (mission.CurrentIntentId != entry.IntentId)
             {
                 return;
@@ -2286,21 +2644,26 @@ namespace Opc.Ua.RobotIntent.Server
 
             MissionRules.SetStatus(mission.Mission.Steps, mission.NextIndex, outcome.State,
                 entry.Node?.NodeId);
+            PublishMissionLocked(context, mission);
+
+            if (mission.Compensation is { } compensation)
+            {
+                compensation.Operation = entry.Node?.NodeId ?? NodeId.Null;
+                compensation.Result = outcome;
+                FinishMissionLocked(context, mission, ExecutionStateEnum.Failed);
+                return;
+            }
+
+            if (mission.CancellationRequested)
+            {
+                FinishCancelledMissionLocked(context, mission);
+                return;
+            }
 
             if (outcome.State == ExecutionStateEnum.Succeeded)
             {
-                if (mission.Compensating)
-                {
-                    // The compensation ran; the mission still ends, because that is
-                    // what distinguishes Compensate from Fallback.
-                    FinishMissionLocked(
-                        context, mission, ExecutionStateEnum.Failed,
-                        IntentFailureEnum.Other,
-                        "Compensation completed; the mission is still failed.");
-                    return;
-                }
                 mission.RetriesUsed = 0;
-                if (AdvanceToNextStepLocked(context, mission) == MissionAdvanceResult.Exhausted)
+                if (AdvanceToNextStepLocked(context, mission, entry, outcome) == MissionAdvanceResult.Exhausted)
                 {
                     FinishMissionLocked(context, mission, ExecutionStateEnum.Succeeded);
                 }
@@ -2309,11 +2672,11 @@ namespace Opc.Ua.RobotIntent.Server
 
             if (outcome.State == ExecutionStateEnum.Cancelled)
             {
-                FinishMissionLocked(context, mission, ExecutionStateEnum.Cancelled);
+                FinishMissionLocked(context, mission, ExecutionStateEnum.Cancelled, causedByStep: true);
                 return;
             }
 
-            ApplyErrorPolicyLocked(context, mission, outcome);
+            ApplyErrorPolicyLocked(context, mission, entry, outcome);
         }
 
         /// <summary>
@@ -2324,8 +2687,10 @@ namespace Opc.Ua.RobotIntent.Server
         /// decides; otherwise the steps run in order, which is what a mission without
         /// transitions has always done.
         /// </remarks>
-        private MissionAdvanceResult AdvanceToNextStepLocked(ISystemContext context, MissionEntry mission)
+        private MissionAdvanceResult AdvanceToNextStepLocked(
+            ISystemContext context, MissionEntry mission, IntentEntry source, IntentOutcome outcome)
         {
+            mission.RecoveryTargetId = null;
             ArrayOf<MissionTransitionDataType> transitions = mission.Mission.Transitions;
             bool graphed = m_options.MissionBranchingSupported &&
                 !transitions.IsNull &&
@@ -2334,13 +2699,22 @@ namespace Opc.Ua.RobotIntent.Server
             if (graphed)
             {
                 string fromStepId = mission.CurrentStepId;
-                MissionTransitionSelection selection = SelectTransitionUnlocked(transitions, fromStepId);
+                var completion = new MissionCompletionRecord(outcome.State, outcome.Failure, source.IntentId,
+                    ExpandedNodeId.ToNodeId(source.Intent.TypeId, m_namespaceUris), source.Node?.NodeId ?? NodeId.Null);
+                MissionTransitionSelection selection = SelectTransitionUnlocked(transitions, fromStepId, completion);
                 if (IntentOutcome.IsTerminal(mission.State) ||
                     !string.Equals(mission.CurrentStepId, fromStepId, StringComparison.Ordinal))
                 {
                     return MissionAdvanceResult.Refused;
                 }
-                if (selection.Transition == null)
+                if (selection.EvaluationError is { } error)
+                {
+                    FinishMissionLocked(context, mission, ExecutionStateEnum.Failed,
+                        IntentFailureEnum.ConditionEvaluationFailed,
+                        $"Condition from step '{fromStepId}' failed: {error}");
+                    return MissionAdvanceResult.Refused;
+                }
+                if (selection.Transitions.IsEmpty)
                 {
                     if (selection.HasOutgoingTransitions)
                     {
@@ -2356,9 +2730,16 @@ namespace Opc.Ua.RobotIntent.Server
                     }
                     return MissionAdvanceResult.Refused;
                 }
+                if (selection.Transitions.Count != 1)
+                {
+                    FinishMissionLocked(context, mission, ExecutionStateEnum.Failed,
+                        IntentFailureEnum.CapabilityNotSupported, "The mission requires parallel dispatch.");
+                    return MissionAdvanceResult.Refused;
+                }
+                MissionTransitionDataType transition = selection.Transitions[0];
                 int next = MissionRules.IndexOfStep(
                     mission.Mission.Steps,
-                    selection.Transition.ToStepId ?? string.Empty);
+                    transition.ToStepId ?? string.Empty);
                 if (next < 0)
                 {
                     FinishMissionLocked(
@@ -2369,22 +2750,27 @@ namespace Opc.Ua.RobotIntent.Server
                     return MissionAdvanceResult.Refused;
                 }
                 mission.NextIndex = next;
+                mission.PendingBranchTargetId = transition.ToStepId ?? string.Empty;
             }
             else
             {
-                mission.NextIndex++;
+                mission.NextIndex = MissionRules.NextNormalIndex(
+                    mission.NextIndex + 1, mission.Mission.Steps.Count, mission.RecoveryOwners);
             }
             return StartNextStepLocked(context, mission, ControlOwner);
         }
 
         private MissionTransitionSelection SelectTransitionUnlocked(
             ArrayOf<MissionTransitionDataType> transitions,
-            string fromStepId)
+            string fromStepId,
+            MissionCompletionRecord completion)
         {
+            NamespaceTable namespaceUris = m_namespaceUris;
             m_lock.Exit();
             try
             {
-                return MissionRules.SelectTransition(transitions, fromStepId, m_options.EvaluateCondition);
+                return MissionRules.SelectTransitions(transitions, fromStepId, condition =>
+                    MissionConditionProfile.Evaluate(condition, namespaceUris, completion));
             }
             finally
             {
@@ -2398,6 +2784,7 @@ namespace Opc.Ua.RobotIntent.Server
         private void ApplyErrorPolicyLocked(
             ISystemContext context,
             MissionEntry mission,
+            IntentEntry source,
             IntentOutcome stepOutcome)
         {
             MissionStepDataType? step =
@@ -2407,7 +2794,8 @@ namespace Opc.Ua.RobotIntent.Server
             switch (policy)
             {
                 case ErrorPolicyEnum.Retry:
-                    if (mission.RetriesUsed < m_options.MaxStepRetries)
+                    bool retriable = stepOutcome.State == ExecutionStateEnum.Retriable;
+                    if (retriable && mission.RetriesUsed < mission.RetryLimit)
                     {
                         mission.RetriesUsed++;
                         StartNextStepLocked(context, mission, ControlOwner);
@@ -2416,29 +2804,38 @@ namespace Opc.Ua.RobotIntent.Server
                     FinishMissionLocked(
                         context, mission, ExecutionStateEnum.Failed,
                         stepOutcome.Failure,
-                        stepOutcome.Message ?? "Retries exhausted.");
+                        stepOutcome.Message ??
+                        (retriable ? "Retries exhausted." : "The mission step is not retriable."),
+                        causedByStep: true);
                     return;
                 case ErrorPolicyEnum.Skip:
                     mission.RetriesUsed = 0;
-                    if (AdvanceToNextStepLocked(context, mission) == MissionAdvanceResult.Exhausted)
+                    if (AdvanceToNextStepLocked(context, mission, source, stepOutcome) ==
+                        MissionAdvanceResult.Exhausted)
                     {
                         FinishMissionLocked(context, mission, ExecutionStateEnum.Succeeded);
                     }
                     return;
                 case ErrorPolicyEnum.Fallback:
                 case ErrorPolicyEnum.Compensate:
-                    int target = MissionRules.IndexOfStep(
-                        mission.Mission.Steps, step?.FallbackStepId ?? string.Empty);
+                    string targetId = step?.FallbackStepId ?? string.Empty;
+                    int target = MissionRules.IndexOfStep(mission.Mission.Steps, targetId);
                     if (target < 0)
                     {
                         FinishMissionLocked(
                             context, mission, ExecutionStateEnum.Failed,
                             stepOutcome.Failure,
-                            stepOutcome.Message ?? "Fallback step not found.");
+                            stepOutcome.Message ?? "Fallback step not found.",
+                            causedByStep: true);
                         return;
                     }
                     mission.RetriesUsed = 0;
-                    mission.Compensating = policy == ErrorPolicyEnum.Compensate;
+                    if (policy == ErrorPolicyEnum.Compensate)
+                    {
+                        mission.Compensation = new MissionCompensation(
+                            targetId, mission.CurrentStepId, source.Node?.NodeId ?? NodeId.Null, stepOutcome);
+                    }
+                    mission.RecoveryTargetId = targetId;
                     mission.NextIndex = target;
                     StartNextStepLocked(context, mission, ControlOwner);
                     return;
@@ -2446,9 +2843,29 @@ namespace Opc.Ua.RobotIntent.Server
                     FinishMissionLocked(
                         context, mission, ExecutionStateEnum.Failed,
                         stepOutcome.Failure,
-                        stepOutcome.Message ?? "The step failed.");
+                        stepOutcome.Message ?? "The step failed.",
+                        causedByStep: true);
                     return;
             }
+        }
+
+        private void FinishCancelledMissionLocked(ISystemContext context, MissionEntry mission)
+        {
+            if (IntentOutcome.IsTerminal(mission.State))
+            {
+                return;
+            }
+            mission.CancellationRequested = true;
+            if (m_intents.Values.Any(intent =>
+                intent.MissionId == mission.MissionId && !IntentOutcome.IsTerminal(intent.State)))
+            {
+                if (mission.State is not (ExecutionStateEnum.Suspended or ExecutionStateEnum.Cancelling))
+                {
+                    SetMissionStateLocked(context, mission, ExecutionStateEnum.Cancelling);
+                }
+                return;
+            }
+            FinishMissionLocked(context, mission, ExecutionStateEnum.Cancelled);
         }
 
         private void FinishMissionLocked(
@@ -2456,11 +2873,34 @@ namespace Opc.Ua.RobotIntent.Server
             MissionEntry mission,
             ExecutionStateEnum state,
             IntentFailureEnum failure = IntentFailureEnum.None,
-            string failureMessage = "")
+            string failureMessage = "",
+            bool causedByStep = false)
         {
             if (IntentOutcome.IsTerminal(mission.State))
             {
                 return;
+            }
+            // A long recovery can outlive the retained operation that caused it.
+            NodeId currentOperation = mission.Parallel?.End is { } end
+                ? end.Operation
+                : m_intents.TryGetValue(mission.CurrentIntentId, out IntentEntry? entry)
+                    ? entry.Node?.NodeId ?? NodeId.Null
+                    : NodeId.Null;
+            string failedStepId = causedByStep ? mission.CurrentStepId : string.Empty;
+            NodeId failedOperation = string.IsNullOrEmpty(failedStepId) ? NodeId.Null : currentOperation;
+            if (mission.Compensation is { } compensation)
+            {
+                compensation.Result ??= new IntentOutcome
+                {
+                    State = state,
+                    Failure = failure,
+                    Message = failureMessage
+                };
+                state = ExecutionStateEnum.Failed;
+                failure = compensation.Cause.Failure;
+                failureMessage = compensation.Cause.Message ?? string.Empty;
+                failedStepId = compensation.FailedStepId;
+                failedOperation = compensation.FailedOperation;
             }
             if (state == ExecutionStateEnum.Failed && failure == IntentFailureEnum.None)
             {
@@ -2480,17 +2920,17 @@ namespace Opc.Ua.RobotIntent.Server
                 mission.Mission.Steps[mission.NextIndex] is { } currentStep &&
                 !IntentOutcome.IsTerminal(currentStep.Status))
             {
-                NodeId? operation = m_intents.TryGetValue(mission.CurrentIntentId, out IntentEntry? entry)
-                    ? entry.Node?.NodeId
-                    : null;
-                MissionRules.SetStatus(mission.Mission.Steps, mission.NextIndex, state, operation);
+                MissionRules.SetStatus(mission.Mission.Steps, mission.NextIndex, state,
+                    currentOperation.IsNull ? null : currentOperation);
             }
             mission.CurrentStepId = string.Empty;
             mission.CurrentIntentId = string.Empty;
-            PublishMissionFinalResultLocked(context, mission);
+            m_reservedSlots -= mission.ReservedSlots;
+            mission.ReservedSlots = 0;
+            PublishMissionFinalResultLocked(context, mission, state, failedStepId, failedOperation);
             PublishMissionLocked(context, mission);
             SetMissionStateLocked(context, mission, state);
-            PruneTerminalMissionsLocked();
+            PublishStorageReadinessLocked();
         }
 
         private void CreateOperationNode(ISystemContext context, IntentEntry entry)
@@ -2503,7 +2943,7 @@ namespace Opc.Ua.RobotIntent.Server
                 BrowseName = new QualifiedName(entry.IntentId, Controller.BrowseName.NamespaceIndex),
                 DisplayName = new LocalizedText(entry.IntentId),
                 SymbolicName = entry.IntentId,
-                ReferenceTypeId = global::Opc.Ua.ReferenceTypeIds.HasComponent,
+                ReferenceTypeId = global::Opc.Ua.ReferenceTypeIds.Organizes,
                 TypeDefinitionId = ExpandedNodeId.ToNodeId(
                     ObjectTypeIds.IntentOperationType, context.NamespaceUris),
                 EventNotifier = global::Opc.Ua.EventNotifiers.SubscribeToEvents
@@ -2513,10 +2953,12 @@ namespace Opc.Ua.RobotIntent.Server
                 .AddQueuePosition(context)
                 .AddCurrentPose(context);
             EnsureFinalResultVariable(context, node).Value = Variant.Null;
-            node.AddReference(global::Opc.Ua.ReferenceTypeIds.HasComponent, true, folder.NodeId);
-            folder.AddReference(global::Opc.Ua.ReferenceTypeIds.HasComponent, false, node.NodeId);
+            node.AddReference(global::Opc.Ua.ReferenceTypeIds.Organizes, true, folder.NodeId);
+            folder.AddReference(global::Opc.Ua.ReferenceTypeIds.Organizes, false, node.NodeId);
 
             SetValue(node.IntentId, entry.IntentId);
+            SetValue(node.PreviousIntentId, entry.PreviousIntentId);
+            SetValue(node.SubmittingSessionId, entry.IsMissionStep ? NodeId.Null : entry.CreateSessionId);
             SetValue(node.Intent, entry.Intent);
             SetValue(node.MissionId, entry.MissionId);
             SetValue(node.Progress, -1.0);
@@ -2552,16 +2994,7 @@ namespace Opc.Ua.RobotIntent.Server
                 EventNotifier = global::Opc.Ua.EventNotifiers.SubscribeToEvents
             };
             node.Create(context, node.NodeId, node.BrowseName, node.DisplayName, false);
-            EnsureFinalResultVariable(
-                context,
-                node,
-                nameof(IntentResultDataType.Failure),
-                DataTypeIds.IntentFailureEnum).Value = Variant.From((int)IntentFailureEnum.None);
-            EnsureFinalResultVariable(
-                context,
-                node,
-                nameof(IntentResultDataType.Message),
-                global::Opc.Ua.DataTypeIds.LocalizedText).Value = Variant.From(LocalizedText.Null);
+            EnsureMissionFinalResultVariable(context, node).Value = Variant.Null;
             node.AddReference(global::Opc.Ua.ReferenceTypeIds.HasComponent, true, folder.NodeId);
             folder.AddReference(global::Opc.Ua.ReferenceTypeIds.HasComponent, false, node.NodeId);
 
@@ -2591,14 +3024,30 @@ namespace Opc.Ua.RobotIntent.Server
             ExecutionStateEnum state)
         {
             if (string.IsNullOrEmpty(entry.MissionId) ||
-                !m_missions.TryGetValue(entry.MissionId, out MissionEntry? mission) ||
-                mission.CurrentIntentId != entry.IntentId)
+                !m_missions.TryGetValue(entry.MissionId, out MissionEntry? mission))
             {
                 return;
             }
+            int stepIndex;
+            if (mission.Parallel is { } parallel)
+            {
+                if (!parallel.Operations.TryGetValue(entry.IntentId, out string? stepId))
+                {
+                    return;
+                }
+                stepIndex = MissionRules.IndexOfStep(mission.Mission.Steps, stepId);
+            }
+            else
+            {
+                if (mission.CurrentIntentId != entry.IntentId)
+                {
+                    return;
+                }
+                stepIndex = mission.NextIndex;
+            }
             MissionRules.SetStatus(
                 mission.Mission.Steps,
-                mission.NextIndex,
+                stepIndex,
                 state,
                 entry.Node?.NodeId);
             PublishMissionLocked(context, mission);
@@ -2616,13 +3065,13 @@ namespace Opc.Ua.RobotIntent.Server
             }
             SetValue(node.ExecutionState, state);
             DriveProgramState(context, node, previous, state);
+            if (IntentOutcome.IsTerminal(state))
+            {
+                entry.TerminalTimestamp = m_timeProvider.GetTimestamp();
+            }
             UpdateProgramDiagnosticTransition(context, node, DateTime.UtcNow);
             node.ClearChangeMasks(context, true);
             m_logger?.IntentStateTransition(entry.IntentId, previous, state);
-            if (IntentOutcome.IsTerminal(state))
-            {
-                PruneTerminalOperationsLocked();
-            }
         }
 
         private static void DriveProgramState(
@@ -2687,87 +3136,152 @@ namespace Opc.Ua.RobotIntent.Server
         }
 
         /// <summary>
-        /// Drops the oldest terminal operations once more than
-        /// <see cref="IntentControllerHostOptions.RetainedTerminalOperations"/> have
-        /// accrued, so a controller that runs for months does not accumulate an
-        /// operation node for every intent it has ever been given.
-        /// <para>
-        /// Only terminal operations are considered: one still queued, executing or
-        /// suspended is going to change again and a client watching it would lose the
-        /// rest of the story. Removal is best effort - a host that cannot remove the
-        /// node keeps the entry rather than leaving a dictionary that disagrees with
-        /// the address space.
-        /// </para>
+        /// Retires the exact invocation authorized by the DeleteNodes service. A
+        /// pending removal keeps both the storage slot and identifier reservations.
         /// </summary>
-        private void PruneTerminalOperationsLocked()
+        internal async ValueTask<ServiceResult> DeleteInvocationAsync(
+            ProgramStateMachineState node,
+            CancellationToken cancellationToken = default)
         {
-            uint keep = m_options.RetainedTerminalOperations;
-            if (keep == 0)
+            cancellationToken.ThrowIfCancellationRequested();
+            IntentEntry? intent = null;
+            MissionEntry? mission = null;
+            lock (m_lock)
             {
-                return;
-            }
-            var terminal = m_intents
-                .Where(kv => IntentOutcome.IsTerminal(kv.Value.State) &&
-                    !ReferenceEquals(kv.Value, m_current) &&
-                    (kv.Value.Execution == null || kv.Value.ExecutionCompleted))
-                .OrderBy(kv => kv.Value.AdmissionSequence)
-                .ToList();
-            for (int i = 0; i < terminal.Count - (int)keep; i++)
-            {
-                KeyValuePair<string, IntentEntry> victim = terminal[i];
-                if (m_removeNode != null && victim.Value.Node is { } stale)
+                if (node is IntentOperationState operation &&
+                    m_intents.TryGetValue(operation.IntentId?.Value ?? string.Empty, out intent) &&
+                    ReferenceEquals(intent.Node, node))
                 {
-                    RemoveNode(stale);
+                    if (intent.RemovalPending || !CanRetire(node, intent.State, intent.TerminalTimestamp))
+                    {
+                        return StatusCodes.BadInvalidState;
+                    }
+                    intent.RemovalPending = true;
                 }
-                m_intents.Remove(victim.Key);
-                victim.Value.Dispose();
+                else if (node is MissionObjectState missionNode &&
+                    m_missions.TryGetValue(missionNode.MissionId?.Value ?? string.Empty, out mission) &&
+                    ReferenceEquals(mission.Node, node))
+                {
+                    if (mission.RemovalPending || !CanRetire(node, mission.State, mission.TerminalTimestamp))
+                    {
+                        return StatusCodes.BadInvalidState;
+                    }
+                    mission.RemovalPending = true;
+                }
+                else
+                {
+                    return StatusCodes.BadNodeIdUnknown;
+                }
+            }
+
+            try
+            {
+                // Once accepted, a disconnected client cannot cancel the address-space edit.
+                await m_removeNode!(node, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                lock (m_lock)
+                {
+                    if (intent != null)
+                    {
+                        intent.RemovalPending = false;
+                    }
+                    else
+                    {
+                        mission!.RemovalPending = false;
+                    }
+                }
+                NodeRemoveFailed?.Invoke(this, new IntentNodeAddFailure(node, ex));
+                return ex is ServiceResultException error
+                    ? new ServiceResult(error)
+                    : new ServiceResult(StatusCodes.BadUnexpectedError);
+            }
+            lock (m_lock)
+            {
+                if (intent != null)
+                {
+                    m_intentsFolder!.RemoveReference(global::Opc.Ua.ReferenceTypeIds.Organizes, false, node.NodeId);
+                    if (!m_intents.Remove(intent.IntentId))
+                    {
+                        // The host drained while the removal callback was running.
+                        return ServiceResult.Good;
+                    }
+                    m_identifiers.Release(intent);
+                    // A blended operation can reach Halted before the executor returns.
+                    intent.Retired = true;
+                    if (!m_active.Contains(intent))
+                    {
+                        intent.Dispose();
+                    }
+                }
+                else
+                {
+                    m_missionsFolder!.RemoveReference(global::Opc.Ua.ReferenceTypeIds.HasComponent, false, node.NodeId);
+                    m_missions.Remove(mission!.MissionId);
+                }
+                PublishStorageReadinessLocked();
+            }
+            return ServiceResult.Good;
+        }
+
+        private bool CanRetire(ProgramStateMachineState node, ExecutionStateEnum state, long? terminalTimestamp)
+        {
+            return !m_disposed &&
+                m_removeNode != null &&
+                IntentOutcome.IsTerminal(state) &&
+                node.CurrentState?.Id is { } current &&
+                current.Value == new NodeId(StateHalted) &&
+                terminalTimestamp is long timestamp &&
+                m_timeProvider.GetElapsedTime(timestamp).TotalMilliseconds >= m_minimumRetentionMs;
+        }
+
+        private bool TryGetStepPredecessor(MissionStepDataType step, out IntentEntry? predecessor)
+        {
+            return m_intents.TryGetValue(step.Intent!.IntentId ?? string.Empty, out predecessor) &&
+                predecessor.IsMissionStep &&
+                predecessor.Node!.NodeId == step.Operation &&
+                predecessor.State == ExecutionStateEnum.Retriable &&
+                !predecessor.HasSuccessor &&
+                !predecessor.RemovalPending;
+        }
+
+        private static long RequiredOperationSlots(ArrayOf<MissionStepDataType> steps, int start, uint retryLimit)
+        {
+            long slots = steps.Count - start;
+            for (int index = start; index < steps.Count; index++)
+            {
+                if (steps[index].ErrorPolicy == ErrorPolicyEnum.Retry)
+                {
+                    slots += retryLimit;
+                }
+            }
+            return slots;
+        }
+
+        private void EnsureResultCapacityLocked(long additionalSlots, bool newMission = false)
+        {
+            // This is a store allocation failure, not a Robot Intent application
+            // refusal. In particular it must not masquerade as queue saturation.
+            if ((newMission && m_missions.Count >= m_maxMissions) || additionalSlots > FreeOperationSlotsLocked())
+            {
+                throw new ServiceResultException(StatusCodes.BadResourceUnavailable);
             }
         }
 
-        private void PruneTerminalMissionsLocked()
+        private long FreeOperationSlotsLocked()
         {
-            uint keep = m_options.RetainedTerminalMissions;
-            if (keep == 0)
-            {
-                return;
-            }
-            var terminal = m_missionHistory
-                .Where(kv => IntentOutcome.IsTerminal(kv.Value.State))
-                .OrderBy(kv => kv.Value.AdmissionSequence)
-                .ToList();
-            for (int i = 0; i < terminal.Count - (int)keep; i++)
-            {
-                KeyValuePair<NodeId, MissionEntry> victim = terminal[i];
-                if (m_removeNode != null && victim.Value.Node is { } stale)
-                {
-                    RemoveNode(stale);
-                }
-                m_missionHistory.Remove(victim.Key);
-                if (m_missions.TryGetValue(victim.Value.MissionId, out MissionEntry? current) &&
-                    ReferenceEquals(current, victim.Value))
-                {
-                    m_missions.Remove(victim.Value.MissionId);
-                }
-            }
+            return m_maxOperations - m_intents.Count - m_reservedSlots;
         }
 
-        /// <summary>
-        /// Retires a per-invocation node. Mirrors <see cref="AddNode"/>: the removal
-        /// usually completes synchronously, and when it does not the task is observed
-        /// so a failure surfaces rather than leaving a node nothing will ever clean up.
-        /// </summary>
-        private void RemoveNode(NodeState node)
+        private void PublishStorageReadinessLocked()
         {
-            ValueTask task = m_removeNode!(node, CancellationToken.None);
-            if (task.IsCompletedSuccessfully)
+            bool available = IsReadyLocked();
+            if (Controller.Ready is { } ready && ready.Value != available)
             {
-                return;
+                ready.Value = available;
+                ready.ClearChangeMasks(m_hostContext, false);
             }
-            _ = task.AsTask().ContinueWith(
-                t => NodeRemoveFailed?.Invoke(this, new IntentNodeAddFailure(node, t.Exception!)),
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
         }
 
         private void SetMissionStateLocked(
@@ -2775,14 +3289,23 @@ namespace Opc.Ua.RobotIntent.Server
         {
             ExecutionStateEnum previous = entry.State;
             entry.State = state;
+            if (entry.StartTime == DateTimeUtc.MinValue && MapToProgramState(state) == StateRunning)
+            {
+                entry.StartTime = DateTimeUtc.Now;
+            }
             if (entry.Node is not { } node)
             {
                 return;
             }
             SetValue(node.ExecutionState, state);
             DriveProgramState(context, node, previous, state);
+            if (IntentOutcome.IsTerminal(state))
+            {
+                entry.TerminalTimestamp = m_timeProvider.GetTimestamp();
+            }
             UpdateProgramDiagnosticTransition(context, node, DateTime.UtcNow);
             node.ClearChangeMasks(context, true);
+            PublishActiveMissions(context);
         }
 
         private void CompleteLocked(ISystemContext context, IntentEntry entry, IntentOutcome outcome)
@@ -2876,38 +3399,72 @@ namespace Opc.Ua.RobotIntent.Server
             existing.ClearChangeMasks(context, false);
         }
 
-        private static void PublishMissionFinalResultLocked(ISystemContext context, MissionEntry entry)
+        private static void PublishMissionFinalResultLocked(
+            ISystemContext context,
+            MissionEntry entry,
+            ExecutionStateEnum state,
+            string failedStepId,
+            NodeId failedOperation)
         {
             if (entry.Node is not { } node)
             {
                 return;
             }
-            BaseDataVariableState failure = EnsureFinalResultVariable(
-                context,
-                node,
-                nameof(IntentResultDataType.Failure),
-                DataTypeIds.IntentFailureEnum);
-            failure.Value = Variant.From((int)entry.Failure);
-            failure.ClearChangeMasks(context, false);
-            BaseDataVariableState message = EnsureFinalResultVariable(
-                context,
-                node,
-                nameof(IntentResultDataType.Message),
-                global::Opc.Ua.DataTypeIds.LocalizedText);
-            message.Value = Variant.From(new LocalizedText(entry.FailureMessage));
-            message.ClearChangeMasks(context, false);
+            uint completed = 0;
+            foreach (MissionStepDataType step in entry.Mission.Steps)
+            {
+                if (step != null && !step.Operation.IsNull && IntentOutcome.IsTerminal(step.Status))
+                {
+                    completed++;
+                }
+            }
+            MissionCompensation? compensation = entry.Compensation;
+            var result = new MissionResultDataType
+            {
+                MissionId = entry.MissionId,
+                State = state,
+                Failure = entry.Failure,
+                Message = new LocalizedText(entry.FailureMessage),
+                FailedStepId = failedStepId,
+                FailedOperation = failedOperation,
+                CompletedSteps = completed,
+                StartTime = entry.StartTime,
+                EndTime = DateTimeUtc.Now,
+                CompensationStepId = compensation?.StepId ?? string.Empty,
+                CompensationOperation = compensation?.Operation ?? NodeId.Null,
+                CompensationOutcome = compensation?.Outcome ?? CompensationOutcomeEnum.NotRequested,
+                CompensationFailure = compensation?.Result?.Failure ?? IntentFailureEnum.None,
+                CompensationMessage = new LocalizedText(compensation?.Result?.Message ?? string.Empty)
+            };
+            SetValue(node.Result, result);
+            BaseDataVariableState part10Result = EnsureMissionFinalResultVariable(context, node);
+            part10Result.Value = Variant.FromStructure(result);
+            part10Result.ClearChangeMasks(context, false);
             node.ClearChangeMasks(context, true);
+        }
+
+        private static BaseDataVariableState EnsureMissionFinalResultVariable(
+            ISystemContext context,
+            MissionObjectState node)
+        {
+            if (node.Result is not { } result)
+            {
+                throw new InvalidOperationException("The generated mission instance is missing its mandatory Result.");
+            }
+            return EnsureFinalResultVariable(context, node, nameof(MissionObjectState.Result),
+                DataTypeIds.MissionResultDataType, result.BrowseName.NamespaceIndex);
         }
 
         private static BaseDataVariableState EnsureFinalResultVariable(
             ISystemContext context,
             ProgramStateMachineState node,
             string browseNameText,
-            ExpandedNodeId dataType)
+            ExpandedNodeId dataType,
+            ushort? browseNamespace = null)
         {
             BaseObjectState final = node.FinalResultData
                 ?? node.CreateOrReplaceFinalResultData(context, null);
-            var browseName = new QualifiedName(browseNameText, node.BrowseName.NamespaceIndex);
+            var browseName = new QualifiedName(browseNameText, browseNamespace ?? node.BrowseName.NamespaceIndex);
             if (final.FindChild(context, browseName) is BaseDataVariableState existing)
             {
                 return existing;
@@ -2961,9 +3518,20 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return;
             }
+            bool active = m_intents.TryGetValue(entry.CurrentIntentId, out IntentEntry? intent) &&
+                intent.Node != null &&
+                intent.State is ExecutionStateEnum.Executing or ExecutionStateEnum.Cancelling;
             SetValue(node.Mission, entry.Mission);
             SetValue(node.MissionUpdateId, entry.Mission.MissionUpdateId);
-            SetValue(node.CurrentStepId, entry.CurrentStepId);
+            ArrayOf<string> activeSteps = entry.Parallel is { } parallel
+                ? [.. m_active.Where(intent => intent.MissionId == entry.MissionId &&
+                    intent.State is ExecutionStateEnum.Executing or ExecutionStateEnum.Cancelling)
+                        .OrderBy(intent => intent.AdmissionSequence)
+                        .Select(intent => parallel.Operations.TryGetValue(intent.IntentId, out string? id) ? id : null)
+                        .OfType<string>()]
+                : active ? [entry.CurrentStepId] : [];
+            SetValue(node.CurrentStepId, activeSteps.Count == 1 ? activeSteps[0] : string.Empty);
+            SetValue(node.ActiveStepIds, activeSteps);
             SetValue(node.ReleasedStepCount, MissionRules.ReleasedCount(entry.Mission.Steps));
             node.ClearChangeMasks(context, true);
         }
@@ -2974,8 +3542,14 @@ namespace Opc.Ua.RobotIntent.Server
             SetValue(Controller.Ready, IsReadyLocked());
             SetValue(Controller.ControlOwner, ControlOwner ?? global::Opc.Ua.NodeId.Null);
             SetValue(Controller.MaxQueueDepth, m_options.MaxQueueDepth);
-            SetValue(Controller.ActiveIntent, m_current?.Node?.NodeId ?? NodeId.Null);
-            SetActiveMission(context, ActiveMissionNodeId());
+            ArrayOf<NodeId> activeIntents = [.. m_active
+                .Where(entry => entry.State is ExecutionStateEnum.Executing or ExecutionStateEnum.Cancelling &&
+                    entry.Node is not null)
+                .OrderBy(entry => entry.AdmissionSequence)
+                .Select(entry => entry.Node!.NodeId)];
+            SetValue(Controller.ActiveIntent, activeIntents.Count == 1 ? activeIntents[0] : NodeId.Null);
+            SetValue(Controller.ActiveIntents, activeIntents);
+            PublishActiveMissions(context);
             Controller.ClearChangeMasks(context, true);
         }
 
@@ -2984,7 +3558,8 @@ namespace Opc.Ua.RobotIntent.Server
             return IsSubmissionPermittedInMode() &&
                 !m_paused &&
                 !m_pumpFaulted &&
-                m_safety.PermitsSubmission;
+                m_safety.PermitsSubmission &&
+                FreeOperationSlotsLocked() > 0;
         }
 
         private async ValueTask RefreshSafetyStateAsync(
@@ -2999,37 +3574,22 @@ namespace Opc.Ua.RobotIntent.Server
             UpdateSafetyState(context, status);
         }
 
-        private NodeId ActiveMissionNodeId()
+        private void PublishActiveMissions(ISystemContext context)
         {
-            if (m_current == null ||
-                string.IsNullOrEmpty(m_current.MissionId) ||
-                !m_missions.TryGetValue(m_current.MissionId, out MissionEntry? mission))
+            var active = new List<NodeId>();
+            foreach (MissionEntry mission in m_missions.Values)
             {
-                return NodeId.Null;
+                if (mission.Node is { } node &&
+                    (MapToProgramState(mission.State) == StateRunning ||
+                        mission.State == ExecutionStateEnum.WaitingForRelease))
+                {
+                    active.Add(node.NodeId);
+                }
             }
-            return mission.Node?.NodeId ?? NodeId.Null;
-        }
-
-        private void SetActiveMission(ISystemContext context, NodeId value)
-        {
-            var browseName = new QualifiedName("ActiveMission", Controller.BrowseName.NamespaceIndex);
-            if (Controller.FindChild(context, browseName) is BaseDataVariableState<NodeId> typed)
-            {
-                SetValue(typed, value);
-                typed.ClearChangeMasks(context, false);
-                return;
-            }
-            if (Controller.FindChild(context, browseName) is PropertyState<NodeId> property)
-            {
-                SetValue(property, value);
-                property.ClearChangeMasks(context, false);
-                return;
-            }
-            if (Controller.FindChild(context, browseName) is BaseDataVariableState variable)
-            {
-                variable.Value = value;
-                variable.ClearChangeMasks(context, false);
-            }
+            SetValue(Controller.ActiveMissions, [.. active]);
+            SetValue(Controller.ActiveMission, active.Count == 1 ? active[0] : NodeId.Null);
+            Controller.ActiveMissions?.ClearChangeMasks(context, false);
+            Controller.ActiveMission?.ClearChangeMasks(context, false);
         }
 
         /// <summary>
@@ -3166,9 +3726,8 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     ISystemContext ctx = callContext.SystemContext;
                     CancellationToken ct = callContext.CancellationToken;
-                    await RefreshSafetyStateAsync(context, ct).ConfigureAwait(false);
-                    IntentAdmission admission = SubmitCore(
-                        context, SessionOf(ctx), ClientNameOf(ctx), intent, string.Empty);
+                    IntentAdmission admission = await SubmitIntentWithSafetyAsync(
+                        context, SessionOf(ctx), ClientNameOf(ctx), intent, string.Empty, ct).ConfigureAwait(false);
                     return ToSubmitIntentResult(admission);
                 };
             }
@@ -3218,6 +3777,7 @@ namespace Opc.Ua.RobotIntent.Server
                     {
                         ServiceResult = ServiceResult.Good,
                         Accepted = admission.Accepted,
+                        NewIntentId = admission.IntentId,
                         Operation = admission.Operation,
                         Failure = admission.Failure,
                         Message = new LocalizedText(admission.Message ?? string.Empty)
@@ -3248,10 +3808,16 @@ namespace Opc.Ua.RobotIntent.Server
             }
             if (Controller.UpdateMission is { } updateMission)
             {
-                updateMission.OnCall = (callContext, method, objectId, missionId, updateId, steps) =>
+                updateMission.OnCall = (callContext, method, objectId, missionId, updateId, steps, transitions) =>
                 {
                     ISystemContext ctx = callContext.SystemContext;
-                    MissionUpdateOutcome outcome = UpdateMission(context, SessionOf(ctx), missionId, updateId, steps);
+                    MissionUpdateOutcome outcome = UpdateMission(
+                        context,
+                        SessionOf(ctx),
+                        missionId,
+                        updateId,
+                        steps,
+                        transitions);
                     return new ValueTask<UpdateMissionMethodStateResult>(new UpdateMissionMethodStateResult
                     {
                         ServiceResult = ServiceResult.Good,
@@ -3456,7 +4022,7 @@ namespace Opc.Ua.RobotIntent.Server
         {
             lock (m_lock)
             {
-                if (!ReferenceEquals(entry, m_current) || IntentOutcome.IsTerminal(entry.State))
+                if (!m_active.Contains(entry) || IntentOutcome.IsTerminal(entry.State))
                 {
                     return;
                 }
@@ -3526,7 +4092,7 @@ namespace Opc.Ua.RobotIntent.Server
 
         private void DisposeResources()
         {
-            if (Interlocked.Exchange(ref m_resourcesDisposed, 1) != 0)
+            if (Interlocked.CompareExchange(ref m_resourceState, 1, 0) != 0)
             {
                 return;
             }
@@ -3534,10 +4100,16 @@ namespace Opc.Ua.RobotIntent.Server
             m_shutdown.Cancel();
             m_shutdown.Dispose();
             m_pump.Dispose();
-            foreach (IntentEntry entry in SnapshotIntents())
+            lock (m_lock)
             {
-                entry.Dispose();
+                foreach (IntentEntry entry in m_intents.Values)
+                {
+                    m_identifiers.Release(entry);
+                    entry.Dispose();
+                }
+                m_intents.Clear();
             }
+            Volatile.Write(ref m_resourceState, 2);
         }
 
         private async ValueTask DisposeAsyncCore()
@@ -3618,10 +4190,10 @@ namespace Opc.Ua.RobotIntent.Server
             return true;
         }
 
-        private const uint StateReady = 1;
-        private const uint StateRunning = 2;
-        private const uint StateSuspended = 3;
-        private const uint StateHalted = 4;
+        private const uint StateReady = global::Opc.Ua.Objects.ProgramStateMachineType_Ready;
+        private const uint StateRunning = global::Opc.Ua.Objects.ProgramStateMachineType_Running;
+        private const uint StateSuspended = global::Opc.Ua.Objects.ProgramStateMachineType_Suspended;
+        private const uint StateHalted = global::Opc.Ua.Objects.ProgramStateMachineType_Halted;
         private const StopModeEnum SupersededStopMode = StopModeEnum.QuickStop;
 
         private const string UnsupportedFastenJointMessage =
@@ -3631,12 +4203,20 @@ namespace Opc.Ua.RobotIntent.Server
         private readonly Lock m_lock = new();
         private readonly IIntentExecutor m_executor;
         private readonly IntentControllerHostOptions m_options;
+        private readonly TimeProvider m_timeProvider;
+        private readonly double m_minimumRetentionMs;
+        private readonly uint m_maxOperations;
+        private long m_reservedSlots;
+        private readonly uint m_maxMissions;
+        private static readonly ConditionalWeakTable<ISystemContext, IntentIdentifiers> s_serverIdentifiers = new();
+        private ISystemContext m_hostContext = null!;
+        private IntentIdentifiers m_identifiers = null!;
         private readonly Func<NodeState, CancellationToken, ValueTask> m_addNode;
         private readonly Func<NodeState, CancellationToken, ValueTask>? m_removeNode;
         private readonly Dictionary<string, IntentEntry> m_intents = [];
         private readonly Dictionary<string, MissionEntry> m_missions = [];
-        private readonly Dictionary<NodeId, MissionEntry> m_missionHistory = [];
         private readonly LinkedList<IntentEntry> m_queue = new();
+        private readonly HashSet<IntentEntry> m_active = [];
         private readonly Dictionary<NodeId, IntentCapabilityDataType> m_capabilities = [];
         private NamespaceTable m_namespaceUris = new();
         private readonly Dictionary<string, ChannelEntry> m_channels = [];
@@ -3656,7 +4236,6 @@ namespace Opc.Ua.RobotIntent.Server
         private readonly CancellationTokenSource m_shutdown = new();
         private ILogger? m_logger;
 
-        private IntentEntry? m_current;
         private Task? m_pumpTask;
         private long m_nextId;
         private long m_nextAdmissionSequence;
@@ -3664,13 +4243,14 @@ namespace Opc.Ua.RobotIntent.Server
         private bool m_pumpFaulted;
         private global::Opc.Ua.Server.ISessionManager? m_sessionManager;
         private global::Opc.Ua.Server.SessionEventHandler? m_sessionClosingHandler;
-        private bool m_disposed;
+        private volatile bool m_disposed;
         private int m_shutdownDeferred;
-        private int m_resourcesDisposed;
+        private int m_resourceState;
 
         private enum MissionAdvanceResult
         {
             Started,
+            Deferred,
             Exhausted,
             Refused
         }
@@ -3727,6 +4307,61 @@ namespace Opc.Ua.RobotIntent.Server
             }
         }
 
+        /// <summary>
+        /// Server-wide identifier claims, shared by controllers using the server's
+        /// default system context. A retry holds a second claim on its predecessor's name.
+        /// </summary>
+        private sealed class IntentIdentifiers
+        {
+            public bool IsReserved(string id)
+            {
+                lock (m_lock)
+                {
+                    return m_claims.ContainsKey(id);
+                }
+            }
+
+            public bool TryReserve(string id, string previous = "")
+            {
+                lock (m_lock)
+                {
+                    if (m_claims.ContainsKey(id))
+                    {
+                        return false;
+                    }
+                    m_claims.Add(id, 1);
+                    if (previous.Length != 0)
+                    {
+                        m_claims[previous]++;
+                    }
+                    return true;
+                }
+            }
+
+            public void Release(IntentEntry entry)
+            {
+                lock (m_lock)
+                {
+                    ReleaseClaim(entry.IntentId);
+                    if (entry.PreviousIntentId.Length != 0)
+                    {
+                        ReleaseClaim(entry.PreviousIntentId);
+                    }
+                }
+            }
+
+            private void ReleaseClaim(string id)
+            {
+                if (--m_claims[id] == 0)
+                {
+                    m_claims.Remove(id);
+                }
+            }
+
+            private readonly Lock m_lock = new();
+            private readonly Dictionary<string, int> m_claims = new(StringComparer.Ordinal);
+        }
+
         private sealed class IntentEntry(
             string intentId,
             string baseIntentId,
@@ -3737,8 +4372,15 @@ namespace Opc.Ua.RobotIntent.Server
         {
             public string IntentId { get; } = intentId;
             public string BaseIntentId { get; } = baseIntentId;
+            public string PreviousIntentId { get; init; } = string.Empty;
+            public bool IsMissionStep { get; init; }
+            public bool HasSuccessor { get; set; }
+            public long? TerminalTimestamp { get; set; }
+            public bool RemovalPending { get; set; }
+            public bool Retired { get; set; }
             public string OperationNodeName { get; } = $"{intentId}-{Guid.NewGuid():N}";
             public IntentDataType Intent { get; } = intent;
+            public ArrayOf<string> ParallelResources { get; init; }
             public string MissionId { get; } = missionId;
             public long AdmissionSequence { get; } = admissionSequence;
             public IntentOperationState? Node { get; set; }
@@ -3751,7 +4393,6 @@ namespace Opc.Ua.RobotIntent.Server
             public DateTime InvocationCreationTime { get; init; } = DateTime.UtcNow;
             public IntentOutcome? ToleranceFailure { get; set; }
             public Pose3DDataType? LastPose { get; set; }
-            public bool ExecutionCompleted { get; set; }
             public bool CancelRequested { get; private set; }
             public IntentFailureEnum CancelReason { get; private set; } = IntentFailureEnum.None;
             public StopModeEnum AcceptedStopMode { get; set; } = StopModeEnum.OnPath;
@@ -3796,19 +4437,68 @@ namespace Opc.Ua.RobotIntent.Server
             public DateTime Expiry { get; set; } = DateTime.MinValue;
         }
 
-        private sealed class MissionEntry(string missionId, MissionDataType mission, long sequence)
+        private sealed record MissionCompensation(
+            string StepId,
+            string FailedStepId,
+            NodeId FailedOperation,
+            IntentOutcome Cause)
+        {
+            public NodeId Operation { get; set; } = NodeId.Null;
+            public IntentOutcome? Result { get; set; }
+
+            public CompensationOutcomeEnum Outcome => Operation.IsNull
+                ? CompensationOutcomeEnum.NotStarted
+                : Result?.State switch
+                {
+                    ExecutionStateEnum.Succeeded => CompensationOutcomeEnum.Succeeded,
+                    ExecutionStateEnum.Cancelled => CompensationOutcomeEnum.Cancelled,
+                    _ => CompensationOutcomeEnum.Failed
+                };
+        }
+
+        private sealed class MissionEntry(
+            string missionId,
+            MissionDataType mission,
+            Dictionary<int, int> recoveryOwners)
         {
             public string MissionId { get; } = missionId;
             public string MissionNodeName { get; } = $"{missionId}-{Guid.NewGuid():N}";
             public MissionDataType Mission { get; } = mission;
-            public long AdmissionSequence { get; } = sequence;
+            public ParallelMission? Parallel { get; init; }
+            public long ReservedSlots { get; set; }
+            public long? TerminalTimestamp { get; set; }
             public MissionObjectState? Node { get; set; }
+            public bool RemovalPending { get; set; }
             public ExecutionStateEnum State { get; set; } = ExecutionStateEnum.Accepted;
             public IntentFailureEnum Failure { get; set; }
             public string FailureMessage { get; set; } = string.Empty;
             public int NextIndex { get; set; }
             public uint RetriesUsed { get; set; }
-            public bool Compensating { get; set; }
+
+            /// <summary>
+            /// The retry budget used when reserving storage at mission admission.
+            /// </summary>
+            public uint RetryLimit { get; init; }
+
+            public DateTimeUtc StartTime { get; set; }
+            public MissionCompensation? Compensation { get; set; }
+            public bool CancellationRequested { get; set; }
+
+            /// <summary>
+            /// The selected recovery target, retained by identifier while waiting for release.
+            /// </summary>
+            public string? RecoveryTargetId { get; set; }
+
+            /// <summary>
+            /// The target selected by a completed branch decision, until dispatch.
+            /// </summary>
+            public string? PendingBranchTargetId { get; set; }
+
+            /// <summary>
+            /// The index of the owning step for each dedicated recovery target index.
+            /// </summary>
+            public Dictionary<int, int> RecoveryOwners { get; private set; } = recoveryOwners;
+
             public string CurrentStepId { get; set; } = string.Empty;
             public string CurrentIntentId { get; set; } = string.Empty;
 
@@ -3852,7 +4542,10 @@ namespace Opc.Ua.RobotIntent.Server
                 return intentId;
             }
 
-            public void ReplaceSteps(ArrayOf<MissionStepDataType> steps, int preservedCount)
+            public void ReplaceSteps(
+                ArrayOf<MissionStepDataType> steps,
+                int preservedCount,
+                Dictionary<int, int> updatedRecoveryOwners)
             {
                 for (int ii = preservedCount; ii < Mission.Steps.Count; ii++)
                 {
@@ -3862,6 +4555,7 @@ namespace Opc.Ua.RobotIntent.Server
                 }
 
                 Mission.Steps = steps;
+                RecoveryOwners = updatedRecoveryOwners;
                 for (int ii = preservedCount; ii < steps.Count; ii++)
                 {
                     MissionStepDataType step = steps[ii];

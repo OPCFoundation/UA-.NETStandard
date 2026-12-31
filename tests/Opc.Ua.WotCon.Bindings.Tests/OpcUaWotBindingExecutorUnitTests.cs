@@ -37,7 +37,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 SessionFactory = (endpoint, ct) =>
                 {
                     capturedEndpoint = endpoint;
-                    return ValueTask.FromException<ISession>(new InvalidOperationException("stop"));
+                    return new ValueTask<ISession>(Task.FromException<ISession>(new InvalidOperationException("stop")));
                 }
             });
 
@@ -61,7 +61,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 SessionFactory = (endpoint, ct) =>
                 {
                     capturedEndpoint = endpoint;
-                    return ValueTask.FromException<ISession>(new InvalidOperationException("stop"));
+                    return new ValueTask<ISession>(Task.FromException<ISession>(new InvalidOperationException("stop")));
                 }
             });
 
@@ -97,7 +97,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     SessionFactory = (endpoint, _) =>
                     {
                         capturedEndpoint = endpoint;
-                        return ValueTask.FromException<ISession>(new InvalidOperationException("stop"));
+                        return new ValueTask<ISession>(
+                            Task.FromException<ISession>(new InvalidOperationException("stop")));
                     }
                 })]);
             string document = $$"""
@@ -147,7 +148,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "relative-endpoint", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(document));
 
             WotBindingPlan plan = registry.Prepare(request);
@@ -182,7 +183,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 """;
             var planner = new OpcUaBindingPlanner();
             var registry = new WotProtocolBinderRegistry([planner], []);
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "invalid-base", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(document));
 
             WotBindingPlan plan = registry.Prepare(request);

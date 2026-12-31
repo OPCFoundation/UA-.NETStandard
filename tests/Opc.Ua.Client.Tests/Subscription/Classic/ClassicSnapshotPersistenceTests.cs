@@ -40,6 +40,7 @@ namespace Opc.Ua.Client.Tests
                         RelativePath = "/Target",
                         ServerId = 201,
                         ClientId = 301,
+                        SamplingIntervalMilliseconds = 0.5,
                         Filter = new DataChangeFilter { DeadbandValue = 1.5 },
                         ResolvedNodeId = new NodeId(20, 2)
                     },
@@ -49,6 +50,7 @@ namespace Opc.Ua.Client.Tests
                         RelativePath = "/Other",
                         ServerId = 202,
                         ClientId = 302,
+                        SamplingInterval = -1,
                         ResolvedNodeId = new NodeId(21, 2)
                     }
                 ]
@@ -82,6 +84,8 @@ namespace Opc.Ua.Client.Tests
             Assert.That(items[0].Status.NodeId, Is.EqualTo(new NodeId(20, targetIndex)));
             Assert.That(items[0].ServerId, Is.EqualTo(201u));
             Assert.That(items[0].ClientHandle, Is.EqualTo(301u));
+            Assert.That(items[0].SamplingIntervalMilliseconds, Is.EqualTo(0.5));
+            Assert.That(items[1].SamplingIntervalMilliseconds, Is.EqualTo(-1));
             Assert.That(items[0].Filter, Is.InstanceOf<DataChangeFilter>());
             Assert.That(((DataChangeFilter)items[0].Filter!).DeadbandValue, Is.EqualTo(1.5));
             Assert.That(items[1].ResolvedNodeId, Is.EqualTo(new NodeId(21, targetIndex)));
@@ -140,6 +144,7 @@ namespace Opc.Ua.Client.Tests
                 Assert.That(items, Has.Length.EqualTo(2));
                 Assert.That(items[0].ServerId, Is.EqualTo(201u));
                 Assert.That(items[0].ClientHandle, Is.EqualTo(301u));
+                Assert.That(items[0].SamplingIntervalMilliseconds, Is.EqualTo(100));
                 Assert.That(items[0].Filter, Is.InstanceOf<DataChangeFilter>());
                 Assert.That(((DataChangeFilter)items[0].Filter!).DeadbandValue, Is.EqualTo(1.5));
                 Assert.That(items[0].ResolvedNodeId.IsNull, Is.True);
@@ -279,9 +284,11 @@ namespace Opc.Ua.Client.Tests
             Assert.That(session.Subscriptions, Is.Empty);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void VersionedConfigurationPreservesNestedTargets(bool forwardOnly)
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        [TestCase(true, true)]
+        public void VersionedConfigurationPreservesNestedTargets(bool forwardOnly, bool legacyVersion)
         {
             using Session session = CreateSession();
             using var output = new MemoryStream();
@@ -301,6 +308,7 @@ namespace Opc.Ua.Client.Tests
                                 RelativePath = "/Target",
                                 ServerId = 201,
                                 ClientId = 301,
+                                SamplingIntervalMilliseconds = legacyVersion ? 23 : 0.5,
                                 ResolvedNodeId = new NodeId(20)
                             },
                             new MonitoredItemState { ServerId = 202, ResolvedNodeId = new NodeId(21) }
@@ -309,13 +317,18 @@ namespace Opc.Ua.Client.Tests
                     new SubscriptionState { TransferId = 102 }
                 ]
             };
-            using (var encoder = new BinaryEncoder(output, session.MessageContext, true))
+            if (legacyVersion)
             {
+                using var encoder = new BinaryEncoder(output, session.MessageContext, true);
                 encoder.WriteInt32(null, -2);
                 encoder.WriteInt32(null, 1);
                 encoder.WriteInt32(null, 2);
                 WriteTables(encoder);
                 configuration.Encode(encoder);
+            }
+            else
+            {
+                SnapshotCodec.SaveConfiguration(output, session.MessageContext, configuration);
             }
             output.Position = 0;
             using var input = new InputStream(output, forwardOnly);
@@ -326,6 +339,8 @@ namespace Opc.Ua.Client.Tests
             Assert.That(restored!.Subscriptions.Count, Is.EqualTo(2));
             Assert.That(restored.Subscriptions[1].TransferId, Is.EqualTo(102u));
             Assert.That(restored.Subscriptions[0].MonitoredItems[0].ResolvedNodeId, Is.EqualTo(new NodeId(20)));
+            Assert.That(restored.Subscriptions[0].MonitoredItems[0].SamplingIntervalMilliseconds,
+                Is.EqualTo(legacyVersion ? 23 : 0.5));
             Assert.That(restored.Subscriptions[0].MonitoredItems[1].ResolvedNodeId, Is.EqualTo(new NodeId(21)));
         }
 

@@ -205,12 +205,12 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             string rootMarker = boundary switch
             {
-                "projection" => "\"@type\":[\"Thing\",\"uav:projection\"],",
-                "scenario" => "\"@type\":[\"Thing\",\"uav:object\"],\"uav:scenario\":\"urn:scenario\",",
+                "projection" => "\"@type\":[\"Thing\",\"wot:projection\"],",
+                "scenario" => "\"@type\":[\"Thing\",\"uav:object\"],\"wot:scenario\":\"urn:scenario\",",
                 _ => "\"@type\":[\"Thing\",\"uav:object\"],"
             };
             string actionMarker = boundary == "relocated"
-                ? "\"uav:resolvedFrom\":\"urn:source#/actions/run\","
+                ? "\"wot:resolvedFrom\":\"urn:source#/actions/run\","
                 : string.Empty;
             string json = $$"""
                 {

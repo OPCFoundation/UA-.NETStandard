@@ -4,14 +4,16 @@
     {
       "tm": "https://www.w3.org/2019/wot/tm#",
       "ua": "http://opcfoundation.org/UA/",
-      "uav": "http://opcfoundation.org/UA/WoT-Binding/"
+      "uav": "http://opcfoundation.org/UA/WoT-Binding/",
+      "wot": "http://opcfoundation.org/UA/WoT#"
     }
   ],
   "@type": [
     "Thing",
-    "uav:projection",
+    "wot:projection",
     "Asset"
   ],
+  "base": "https://opcfoundation.org/UA/WotAggregation/Documents/",
   "id": "urn:opcfoundation.org:UA:WotAggregation:Asset:Pump2",
   "links": [
     {
@@ -41,13 +43,13 @@
   ],
   "properties": {
     "Manufacturer": {
-      "tm:ref": "pump2-members#/properties/Manufacturer"
+      "wot:ref": "pump2-members#/properties/Manufacturer"
     },
     "ProductInstanceUri": {
-      "tm:ref": "pump2-members#/properties/ProductInstanceUri"
+      "wot:ref": "pump2-members#/properties/ProductInstanceUri"
     },
     "SerialNumber": {
-      "tm:ref": "pump2-members#/properties/SerialNumber"
+      "wot:ref": "pump2-members#/properties/SerialNumber"
     }
   },
   "security": "nosec_sc",
@@ -57,13 +59,13 @@
     }
   },
   "title": "Pump2 Asset",
-  "uav:projects": [
+  "wot:projects": [
     {
       "href": "pump2-members",
       "type": "application/td+json",
-      "uav:routing": "source",
-      "uav:sourceName": "pump2-members"
+      "wot:routing": "source",
+      "wot:sourceName": "pump2-members"
     }
   ],
-  "uav:scenario": "urn:opcfoundation.org:UA:WotAggregation:AssetManagement"
+  "wot:scenario": "urn:opcfoundation.org:UA:WotAggregation:AssetManagement"
 }

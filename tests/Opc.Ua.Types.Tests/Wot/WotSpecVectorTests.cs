@@ -450,14 +450,14 @@ namespace Opc.Ua.Types.Tests.Wot
                 };
                 var plan = new JsonObject
                 {
-                    ["@type"] = new JsonArray("Thing", "uav:projection"),
-                    ["uav:scenario"] = "urn:vectors:security",
-                    ["uav:projects"] = new JsonArray(new JsonObject
+                    ["@type"] = new JsonArray("Thing", "wot:projection"),
+                    ["wot:scenario"] = "urn:vectors:security",
+                    ["wot:projects"] = new JsonArray(new JsonObject
                     {
-                        ["uav:sourceName"] = sourceName ?? "source",
+                        ["wot:sourceName"] = sourceName ?? "source",
                         ["href"] = "urn:vectors:source",
                         ["type"] = "application/td+json",
-                        ["uav:selectAll"] = true
+                        ["wot:selectAll"] = true
                     })
                 };
                 if (sourceName is null)

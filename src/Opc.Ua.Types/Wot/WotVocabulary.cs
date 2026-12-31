@@ -16,6 +16,17 @@ namespace Opc.Ua.Wot
     internal static class WotVocabulary
     {
         public const string VocabularyNamespace = "http://opcfoundation.org/UA/WoT-Binding/";
+
+        /// <summary>
+        /// Namespace shared by the protocol-independent WoT terms.
+        /// </summary>
+        public const string CommonNamespace = "http://opcfoundation.org/UA/WoT#";
+
+        /// <summary>
+        /// The common WoT vocabulary context, which includes the TD 1.1 context.
+        /// </summary>
+        public const string CommonContext = "https://opcfoundation.org/UA/WoT/1.1/opc-wot-common.context.jsonld";
+
         public const string OpcUaNamespace = "http://opcfoundation.org/UA/";
         public const string NodeSetXmlNamespace = "http://opcfoundation.org/UA/2011/03/UANodeSet.xsd";
         public const string NodeSetContentType = "application/opcua-nodeset+xml";
@@ -75,11 +86,9 @@ namespace Opc.Ua.Wot
         /// </summary>
         public const string EventTypeAnnotation = "uav:eventType";
 
-        /// <summary>
-        /// Type-annotation term marking a document as a projection document,
-        /// which declares rather than defines its affordances (OPC 10101-2).
-        /// </summary>
-        public const string ProjectionAnnotation = "uav:projection";
+        // Type-annotation term marking a document as a projection document,
+        // which declares rather than defines its affordances (OPC 10101-2).
+        public const string ProjectionAnnotation = "wot:projection";
 
         /// <summary>
         /// Link relation naming an organized projection group (OPC 10101-2).

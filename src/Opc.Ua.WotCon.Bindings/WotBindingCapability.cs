@@ -126,7 +126,7 @@ namespace Opc.Ua.WotCon.Bindings
             return new WoTBindingCapabilityDataType
             {
                 BindingUri = BindingUri,
-                Title = Title,
+                Title = new LocalizedText(Title),
                 ProfileVersion = Source.Version,
                 DraftMaturity = effective
                     ? Source.MaturityText

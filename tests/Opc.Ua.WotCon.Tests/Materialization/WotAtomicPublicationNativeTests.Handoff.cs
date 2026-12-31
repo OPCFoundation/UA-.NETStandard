@@ -92,12 +92,13 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 row.Outcome == WoTOutcomeEnum.Warning), Is.True);
             if (observerWarning)
             {
-                Assert.That(result.Results.All(row => row.Message!.Contains(observerMessage, StringComparison.Ordinal)),
+                Assert.That(result.Results.All(row => row.Message.Text!.Contains(
+                    observerMessage, StringComparison.Ordinal)),
                     Is.True);
             }
             if (storeWarning)
             {
-                Assert.That(result.Results.All(row => row.Message!.Contains(
+                Assert.That(result.Results.All(row => row.Message.Text!.Contains(
                     "uncertain final durability", StringComparison.Ordinal)), Is.True);
             }
             AssertHandoffEvents(requestId, 1, first, second);
@@ -431,7 +432,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(failures, Is.EqualTo(1));
             Assert.That(result.Summary.Outcome, Is.EqualTo(WoTOutcomeEnum.Warning));
             Assert.That(result.NewGeneration, Is.EqualTo(1u));
-            Assert.That(result.Results.All(row => row.Message!.Contains(failureMessage, StringComparison.Ordinal)),
+            Assert.That(result.Results.All(row => row.Message.Text!.Contains(failureMessage, StringComparison.Ordinal)),
                 Is.True);
             Assert.That(delivered.Select(change => change.Kind),
                 Is.EqualTo(m_events.Select(change => change.Kind)));
@@ -478,7 +479,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(probe.RuntimeDisposedCount, Is.Zero);
             Assert.That(m_registry.Current.Generation, Is.EqualTo(before + 1));
             Assert.That(result.Summary.Outcome, Is.EqualTo(WoTOutcomeEnum.Warning));
-            Assert.That(result.Results.All(row => row.Message!.Contains(failure.Message, StringComparison.Ordinal)),
+            Assert.That(result.Results.All(row => row.Message.Text!.Contains(
+                failure.Message, StringComparison.Ordinal)),
                 Is.True);
             AssertHandoffEvents(requestId, 1, first, second);
             await AssertLiveImageAsync(1, first, second).ConfigureAwait(false);
@@ -1273,7 +1275,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             public int Prepared => Volatile.Read(ref m_prepared);
 
-            /// <summary>Runs once after the first conflicted candidate has been disposed.</summary>
+            /// <summary>
+            /// Runs once after the first conflicted candidate has been disposed.
+            /// </summary>
             public Func<Task>? AfterConflictDisposed { get; init; }
 
             public Task OnConflictDisposedAsync()

@@ -226,7 +226,7 @@ namespace Opc.Ua.Vision.Server
                     m_links.Add((components, item, ReferenceTypeIds.HasComponent));
                 }
             }
-            var machinesId = ExpandedNodeId.ToNodeId(
+            NodeId machinesId = ExpandedNodeId.ToNodeId(
                 Machinery.ObjectIds.Machines, m_context.Context.NamespaceUris);
             NodeState machines = m_context.Manager.FindPredefinedNode<NodeState>(machinesId)
                 ?? throw ServiceResultException.Create(
@@ -252,7 +252,7 @@ namespace Opc.Ua.Vision.Server
                 var handle = new MachineVisionAssetHandle(m_context, State, m_clock);
                 if (m_context is VisionBuildContext vision)
                 {
-                    vision.Registry.AdoptMachineVisionResource(handle);
+                    vision.Registry.AdoptResource(handle);
                 }
                 return handle;
             }
@@ -289,7 +289,7 @@ namespace Opc.Ua.Vision.Server
                 item.ReferenceTypeId = ReferenceTypeIds.Organizes;
                 folder.AddChild(item);
             }
-            var infoType = ExpandedNodeId.ToNodeId(
+            NodeId infoType = ExpandedNodeId.ToNodeId(
                 Amcm.ObjectTypeIds.IVisionInfoType, m_context.Context.NamespaceUris);
             if (!item.ReferenceExists(ReferenceTypeIds.HasInterface, false, infoType))
             {

@@ -4,10 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.Server;
 using Opc.Ua.XRegistry;
@@ -33,16 +31,14 @@ namespace Opc.Ua.AI.Server
     /// not be able to tell where it ran.
     /// </para>
     /// </remarks>
-    public sealed partial class AINodeManager : AsyncCustomNodeManager
+    public sealed partial class AINodeManager : AsyncCustomNodeManager, IRetainedInferenceModelSource
     {
         private readonly AIOptions m_options;
-        private readonly InferenceBackendOptions m_backendOptions;
-        private readonly InferenceBackendOptions m_fallbackBackendOptions;
-        private readonly InferenceBackends m_backends;
+        private readonly AIServiceDefinition m_definition;
         private readonly ILogger m_logger;
         private readonly Lock m_sync = new();
         private readonly Dictionary<NodeId, TransferEntry> m_transfers = [];
-        private readonly List<NodeId> m_jobs = [];
+        private readonly List<InferenceJobState> m_jobs = [];
         private readonly HashSet<string> m_learningSampleIds = new(StringComparer.Ordinal);
         private readonly Queue<string> m_learningSampleOrder = new();
         private readonly StreamFileManager m_files;
@@ -59,35 +55,52 @@ namespace Opc.Ua.AI.Server
         /// </summary>
         /// <param name="server">The server hosting this node manager.</param>
         /// <param name="configuration">The application configuration.</param>
-        /// <param name="backends">Reaches the models this Server publishes.</param>
-        /// <param name="options">What this Server publishes.</param>
-        /// <param name="backendOptions">What the primary deployment reaches.</param>
-        /// <param name="fallbackBackendOptions">
-        /// What the fallback deployment reaches. Separate from the primary's on
-        /// purpose: the fallback has its own site, jurisdiction and egress, and
-        /// publishing the primary's would describe a deployment that does not exist.
-        /// </param>
+        /// <param name="definition">Admitted provider and deployment bindings.</param>
         /// <param name="logger">Where diagnostics go.</param>
         public AINodeManager(
             INodeProviderContext server,
             ApplicationConfiguration configuration,
-            InferenceBackends backends,
-            IOptions<AIOptions>? options = null,
-            IOptions<InferenceBackendOptions>? backendOptions = null,
-            InferenceBackendOptions? fallbackBackendOptions = null,
+            AIServiceDefinition definition,
             ILogger<AINodeManager>? logger = null)
+            : this(server, configuration, definition, logger, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates the node manager with an optional application-owned local Dataset publication.
+        /// </summary>
+        public AINodeManager(
+            INodeProviderContext server,
+            ApplicationConfiguration configuration,
+            AIServiceDefinition definition,
+            ILogger<AINodeManager>? logger,
+            AILocalDatasetPublication? localDataset)
+            : this(server, configuration, definition, logger, localDataset, null)
+        {
+        }
+
+        /// <summary>
+        /// Creates the node manager with an optional application-owned local evaluation report.
+        /// </summary>
+        public AINodeManager(
+            INodeProviderContext server,
+            ApplicationConfiguration configuration,
+            AIServiceDefinition definition,
+            ILogger<AINodeManager>? logger,
+            AILocalDatasetPublication? localDataset,
+            AILocalEvaluationPublication? evaluationPublication)
             : base(
                 server,
                 configuration,
                 Namespaces.AI,
                 Namespaces.xRegistry)
         {
-            m_backends = backends ?? throw new ArgumentNullException(nameof(backends));
-            m_options = options?.Value ?? new AIOptions();
-            m_backendOptions = backendOptions?.Value ?? new InferenceBackendOptions();
-            m_fallbackBackendOptions = fallbackBackendOptions ?? m_backendOptions;
+            m_definition = definition ?? throw new ArgumentNullException(nameof(definition));
+            m_options = m_definition.Settings;
             m_logger = logger ?? (ILogger)NullLogger<AINodeManager>.Instance;
             m_files = new StreamFileManager(m_options.MaxTransferSize);
+            m_localDataset = localDataset;
+            m_evaluationPublication = evaluationPublication;
 
             // counter identifiers: inference jobs and transfers come and go
             // under repeating browse names, so a browse-path identifier
@@ -100,6 +113,7 @@ namespace Opc.Ua.AI.Server
         {
             if (disposing)
             {
+                EndLocalDatasetBinding();
                 lock (m_sync)
                 {
                     foreach (TransferEntry entry in m_transfers.Values)
@@ -334,7 +348,7 @@ namespace Opc.Ua.AI.Server
                     return declaration;
                 }
 
-                typeId = Server.TypeTree.FindSuperType(typeId);
+                typeId = Context.TypeTree.FindSuperType(typeId);
             }
 
             return null;
@@ -426,13 +440,13 @@ namespace Opc.Ua.AI.Server
 
             public string ContentType { get; set; } = "application/json";
 
-            public IReadOnlyDictionary<string, string> Parameters { get; init; } =
-                new Dictionary<string, string>();
-
             public DateTime ExpiresAt { get; set; }
+
+            public ITimer? ExpiryTimer { get; set; }
 
             public void Dispose()
             {
+                ExpiryTimer?.Dispose();
                 Request.Dispose();
                 Response.Dispose();
             }

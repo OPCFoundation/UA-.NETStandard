@@ -14,7 +14,7 @@ namespace Opc.Ua.Wot
     /// <summary>
     /// Resolves a projection document (OPC 10101-2) into a resolved
     /// view: an ordinary Thing Description or Thing Model that carries no
-    /// <c>uav:projection</c> marker, so a consumer needs no projection support
+    /// <c>wot:projection</c> marker, so a consumer needs no projection support
     /// to use it.
     /// </summary>
     public sealed partial class WotProjectionResolver
@@ -595,7 +595,7 @@ namespace Opc.Ua.Wot
             private readonly Queue<ReferenceCarriage> m_pending = new();
             private readonly Dictionary<(bool Host, string Href, string Pointer), string> m_locations = [];
             private JsonObject? m_definitions;
-            private static readonly string[] s_locationReferences = ["$ref", "tm:ref", "uav:externalSchema"];
+            private static readonly string[] s_locationReferences = ["$ref", "tm:ref", "wot:ref", "uav:externalSchema"];
             private static readonly string[] s_schemaMaps = ["properties", "uriVariables", "$defs", "definitions"];
 
             private static readonly string[] s_schemaChildren =

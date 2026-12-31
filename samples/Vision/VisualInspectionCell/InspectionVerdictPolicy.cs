@@ -46,7 +46,7 @@ namespace Vision.VisualInspectionCell
                 characteristics.Add(new VisionCharacteristicDataType
                 {
                     CharacteristicId = recipe.CharacteristicId,
-                    Name = recipe.Name,
+                    Name = new LocalizedText(recipe.Name),
                     Nominal = recipe.Nominal,
                     Actual = measurement?.Actual ?? 0.0,
                     Deviation = measurement == null ? 0.0 : measurement.Actual - recipe.Nominal,

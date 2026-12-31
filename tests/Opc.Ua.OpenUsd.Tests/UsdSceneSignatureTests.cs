@@ -25,10 +25,20 @@ namespace Opc.Ua.OpenUsd.Tests
         [Test]
         public void Signature_ExcludesStageLevelMetadata()
         {
-            var a = new UsdStage("A") { DefaultPrim = "X", UpAxis = "Y", MetersPerUnit = 1.0 };
+            var a = new UsdStage("A")
+            {
+                DefaultPrim = "X",
+                UpAxis = UsdStageUpAxis.Authored("Y"),
+                MetersPerUnit = UsdStageLinearUnits.Authored(1.0)
+            };
             a.AddRootPrim(new UsdPrim("X", "Xform"));
 
-            var b = new UsdStage("B") { DefaultPrim = "Other", UpAxis = "Z", MetersPerUnit = 0.01 };
+            var b = new UsdStage("B")
+            {
+                DefaultPrim = "Other",
+                UpAxis = UsdStageUpAxis.Authored("Z"),
+                MetersPerUnit = UsdStageLinearUnits.Authored(0.01)
+            };
             b.AddRootPrim(new UsdPrim("X", "Xform"));
 
             Assert.That(UsdSceneSignature.Compute(b), Is.EqualTo(UsdSceneSignature.Compute(a)));

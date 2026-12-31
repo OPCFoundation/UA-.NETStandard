@@ -388,6 +388,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=http://opcfoundation.org/UA/Pumps/;i=9339"
+      ],
       "uav:id": "nsu=http://opcfoundation.org/UA/Pumps/;i=9352",
       "uav:mapToType": "i=884",
       "uav:modellingRule": "Optional"
@@ -415,6 +418,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=http://opcfoundation.org/UA/Pumps/;i=9348"
+      ],
       "uav:id": "nsu=http://opcfoundation.org/UA/Pumps/;i=9379",
       "uav:mapToType": "i=884",
       "uav:modellingRule": "Optional"
@@ -442,6 +448,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=http://opcfoundation.org/UA/Pumps/;i=9340"
+      ],
       "uav:id": "nsu=http://opcfoundation.org/UA/Pumps/;i=9355",
       "uav:mapToType": "i=884",
       "uav:modellingRule": "Optional"
@@ -469,6 +478,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=http://opcfoundation.org/UA/Pumps/;i=9341"
+      ],
       "uav:id": "nsu=http://opcfoundation.org/UA/Pumps/;i=9358",
       "uav:mapToType": "i=884",
       "uav:modellingRule": "Optional"
@@ -496,6 +508,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=http://opcfoundation.org/UA/Pumps/;i=9342"
+      ],
       "uav:id": "nsu=http://opcfoundation.org/UA/Pumps/;i=9361",
       "uav:mapToType": "i=884",
       "uav:modellingRule": "Optional"
@@ -523,6 +538,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=http://opcfoundation.org/UA/Pumps/;i=9343"
+      ],
       "uav:id": "nsu=http://opcfoundation.org/UA/Pumps/;i=9364",
       "uav:mapToType": "i=884",
       "uav:modellingRule": "Optional"
@@ -550,6 +568,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=http://opcfoundation.org/UA/Pumps/;i=9344"
+      ],
       "uav:id": "nsu=http://opcfoundation.org/UA/Pumps/;i=9367",
       "uav:mapToType": "i=884",
       "uav:modellingRule": "Optional"
@@ -577,6 +598,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=http://opcfoundation.org/UA/Pumps/;i=9345"
+      ],
       "uav:id": "nsu=http://opcfoundation.org/UA/Pumps/;i=9370",
       "uav:mapToType": "i=884",
       "uav:modellingRule": "Optional"
@@ -604,6 +628,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=http://opcfoundation.org/UA/Pumps/;i=9346"
+      ],
       "uav:id": "nsu=http://opcfoundation.org/UA/Pumps/;i=9373",
       "uav:mapToType": "i=884",
       "uav:modellingRule": "Optional"
@@ -631,6 +658,9 @@
       "readOnly": true,
       "title": "EURange",
       "uav:browseName": "EURange",
+      "uav:componentOf": [
+        "nsu=http://opcfoundation.org/UA/Pumps/;i=9347"
+      ],
       "uav:id": "nsu=http://opcfoundation.org/UA/Pumps/;i=9376",
       "uav:mapToType": "i=884",
       "uav:modellingRule": "Optional"

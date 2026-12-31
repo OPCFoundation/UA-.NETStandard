@@ -82,14 +82,22 @@ namespace Opc.Ua.Types.Tests.Wot
                     WotConversionResult<UANodeSet> result =
                         WotNodeSetConverter.ToNodeSetResult(document, options);
 
-                    if (WotProjection.IsProjection(document) &&
-                        document.TryGetUav("projectionKind", out _))
+                    if (document.TryGetUav("projectionKind", out _))
                     {
+                        Assert.That(WotProjection.IsProjection(document), Is.False, name);
                         Assert.That(result.Value, Is.Null, name);
                         Assert.That(result.Diagnostics.Any(diagnostic =>
                             diagnostic.Code == WotDiagnosticCode.ProjectionManifestInvalid &&
                             diagnostic.Severity == WotDiagnosticSeverity.Error), Is.True, name);
                         retiredFormatFixtures.Add(name);
+                        continue;
+                    }
+                    if (name is ResolvedExample or "14-asset-instance-resolved.jsonld" or
+                        "20-asset-model-resolved.jsonld")
+                    {
+                        Assert.That(result.Diagnostics.Where(IsConformanceDiagnostic),
+                            Has.Some.Matches<WotDiagnostic>(d => d?.Code == WotDiagnosticCode.UnknownVocabularyTerm &&
+                                d.Message.Contains("uav:scenario", StringComparison.Ordinal)), name);
                         continue;
                     }
 
@@ -261,7 +269,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
             // The specification's expected view names exactly these affordances,
             // which together exercise all three selection forms: an enumerated
-            // tm:ref, a predicate over property affordances, and a whole-document
+            // wot:ref, a predicate over property affordances, and a whole-document
             // selection whose names carry the "device" prefix.
             Assert.That(
                 actual.Properties.Keys.OrderBy(k => k, StringComparer.Ordinal),
@@ -270,7 +278,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "The resolved view should name the affordances the specification expects.");
 
             Assert.That(WotProjection.IsProjection(actual), Is.False,
-                "A resolved view carries no uav:projection marker.");
+                "A resolved view carries no wot:projection marker.");
         }
 
         [Test]
@@ -290,7 +298,7 @@ namespace Opc.Ua.Types.Tests.Wot
             foreach (KeyValuePair<string, JsonElement> affordance in actual.Properties)
             {
                 Assert.That(
-                    affordance.Value.TryGetProperty("uav:resolvedFrom", out JsonElement from),
+                    affordance.Value.TryGetProperty("wot:resolvedFrom", out JsonElement from),
                     Is.True,
                     $"'{affordance.Key}' should name where it was resolved from.");
                 Assert.That(
@@ -299,10 +307,10 @@ namespace Opc.Ua.Types.Tests.Wot
                     $"'{affordance.Key}' should carry a non-empty provenance reference.");
             }
 
-            // The enumerated selection's provenance is the tm:ref exactly as
+            // The enumerated selection's provenance is the wot:ref exactly as
             // authored, so a derived artifact names an origin that resolves.
             Assert.That(
-                actual.Properties["pumpSpeed"].GetProperty("uav:resolvedFrom").GetString(),
+                actual.Properties["pumpSpeed"].GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo("./01-opcua-td-pump.jsonld#/properties/pumpSpeed"));
         }
 
@@ -371,11 +379,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static byte[] ReadCurrentProjectionExample()
         {
-            using var fixture = JsonDocument.Parse(ReadExample(ProjectionExample));
-            JsonObject projection = JsonNode.Parse(fixture.RootElement.GetRawText())!.AsObject();
-            projection["@type"] = new JsonArray("Thing", "uav:projection");
-            projection.Remove("uav:projectionKind");
-            return Encoding.UTF8.GetBytes(projection.ToJsonString());
+            return Encoding.UTF8.GetBytes(WotProjectionResolverTests.PreparePredictiveProjection());
         }
 
         private static string DescribeErrors(IReadOnlyList<WotDiagnostic> diagnostics)
@@ -849,7 +853,6 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         private const string ResourcePrefix = "Wot.Assets.";
-        private const string ProjectionExample = "07-projection-predictive-maintenance.jsonld";
         private const string ResolvedExample = "08-projection-resolved.jsonld";
         private const string ConditionExample = "21-condition-limit-alarm.jsonld";
         private const string TypeBindingExample = "22-type-binding-and-instance-reference.jsonld";
@@ -888,9 +891,6 @@ namespace Opc.Ua.Types.Tests.Wot
             "04-type-reference-modelling-rule.jsonld",
             "05-native-node-model.jsonld",
             "06-anchored-paths-and-device-identity.jsonld",
-            "08-projection-resolved.jsonld",
-            "14-asset-instance-resolved.jsonld",
-            "20-asset-model-resolved.jsonld",
             "23-datatype-definitions.jsonld",
             "24-localized-text-fallback.jsonld",
             "25-reference-type-node.jsonld",

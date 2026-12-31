@@ -148,16 +148,16 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                   "@context":["https://www.w3.org/2022/wot/td/v1.1",
                     {"uav":"http://opcfoundation.org/UA/WoT-Binding/",
                      "tm":"https://www.w3.org/2019/wot/tm#"}],
-                  "@type":["{{{rootType}}}","uav:projection"],
+                  "@type":["{{{rootType}}}","wot:projection"],
                   "id":"urn:projection:local-only","title":"Local only",
-                  "uav:scenario":"urn:scenario:local-only",
+                  "wot:scenario":"urn:scenario:local-only",
                   "securityDefinitions":{"nosec_sc":{"scheme":"nosec"}},
                   "security":"nosec_sc",
-                  "uav:projects":[{
-                    "uav:sourceName":"unused",
+                  "wot:projects":[{
+                    "wot:sourceName":"unused",
                     "href":"{{{sourceUri}}}",
                     "type":"{{{contentType}}}",
-                    "uav:selectAll":false
+                    "wot:selectAll":false
                   }],
                   "{{{affordanceMap}}}":{
                     "localOnly":{
@@ -192,7 +192,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     Assert.That(harness.Target(local), Is.EqualTo(harness.Identity(
                         $"urn:wot:{group}/projection-local", "ProjectionLocal/localOnly")));
                 }
-                Assert.That(load.LoadState, Is.EqualTo(WoTLoadStateEnum.Active), load.Message);
+                Assert.That(load.LoadState, Is.EqualTo(WoTLoadStateEnum.Active), load.Message.Text);
                 Assert.That(load.RootNodeId, Is.EqualTo(viewNode),
                     "Local affordance materialization must not replace the canonical View identity.");
             });
@@ -220,14 +220,14 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             {
                 await harness.RegisterTdAsync(resource, $$$"""
                     {
-                      "@type":["Thing","uav:projection"],
+                      "@type":["Thing","wot:projection"],
                       "id":"urn:{{{resource}}}","title":"Same title",
-                      "uav:scenario":"urn:scenario:generated-locals",
+                      "wot:scenario":"urn:scenario:generated-locals",
                       "securityDefinitions":{"nosec_sc":{"scheme":"nosec"}},"security":"nosec_sc",
-                      "uav:projects":[{
-                        "uav:sourceName":"unused",
+                      "wot:projects":[{
+                        "wot:sourceName":"unused",
                         "href":"urn:wot:thingdescriptions/unused-count-source",
-                        "type":"application/td+json","uav:selectAll":false
+                        "type":"application/td+json","wot:selectAll":false
                       }],
                       "properties":{"local":{"type":"number","forms":[{"href":"https://example.test/local"}]}}
                     }
@@ -248,7 +248,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             foreach (string resource in resources)
             {
                 WoTResourceLoadResultDataType row = loaded.Results.Single(value => value.ResourceId == resource);
-                Assert.That(row.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), row.Message);
+                Assert.That(row.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), row.Message.Text);
                 Assert.That(row.MaterializedNodeCount, Is.EqualTo(3u));
                 WotResource persisted = harness.Registry.Current.FindResource(
                     WotRegistryGroups.ThingDescriptions, resource)!;
@@ -341,16 +341,16 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                   "@context":["https://www.w3.org/2022/wot/td/v1.1",
                     {"uav":"http://opcfoundation.org/UA/WoT-Binding/",
                      "tm":"https://www.w3.org/2019/wot/tm#"}],
-                  "@type":["{{{rootType}}}","uav:projection"],
+                  "@type":["{{{rootType}}}","wot:projection"],
                   "id":"urn:projection:mixed","title":"Mixed projection",
-                  "uav:scenario":"urn:scenario:mixed",
+                  "wot:scenario":"urn:scenario:mixed",
                   "securityDefinitions":{"nosec_sc":{"scheme":"nosec"}},
                   "security":"nosec_sc",
-                  "uav:projects":[{
-                    "uav:sourceName":"source",
+                  "wot:projects":[{
+                    "wot:sourceName":"source",
                     "href":"{{{sourceUri}}}",
                     "type":"{{{contentType}}}",
-                    "uav:selectAll":true
+                    "wot:selectAll":true
                   }],
                   "{{{affordanceMap}}}":{
                     "localOnly":{
@@ -550,7 +550,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 leftWrapper, Ua.ReferenceTypeIds.Organizes).ConfigureAwait(false);
             Assert.That(members.ToArray()!.Select(harness.Target),
                 Is.EquivalentTo(new[] { Ua.VariableIds.Server_ServerStatus_StartTime }));
-            var hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
+            NodeId hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
             ArrayOf<ReferenceDescription> correlation = await harness.BrowseAsync(
                 child, hasProjection, BrowseDirection.Inverse).ConfigureAwait(false);
             Assert.That(correlation.ToArray()!.Select(harness.Target),
@@ -602,7 +602,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             DataValue sourceAfter = await harness.Session.ReadValueAsync(reading).ConfigureAwait(false);
             Assert.That(sourceAfter.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(sourceAfter.WrappedValue, Is.EqualTo(sourceBefore.WrappedValue));
-            var hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
+            NodeId hasProjection = ExpandedNodeId.ToNodeId(ReferenceTypeIds.HasWoTProjection, harness.NamespaceUris);
             ArrayOf<ReferenceDescription> correlation = await harness.BrowseAsync(
                 harness.ResourceNodeId("child"), hasProjection).ConfigureAwait(false);
             Assert.That(correlation.ToArray()!.Select(harness.Target), Is.EquivalentTo(new[] { child }));

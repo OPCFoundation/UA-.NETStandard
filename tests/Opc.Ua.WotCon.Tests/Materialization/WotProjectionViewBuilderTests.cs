@@ -54,8 +54,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 index, null, TestNamespaces());
             string rootType = kind == "ThingModel" ? "tm:ThingModel" : "Thing";
             string json = SimpleProjection.Replace(
-                "\"@type\": [\"Thing\", \"uav:projection\"]",
-                "\"@type\": [\"" + rootType + "\", \"uav:projection\"]",
+                "\"@type\": [\"Thing\", \"wot:projection\"]",
+                "\"@type\": [\"" + rootType + "\", \"wot:projection\"]",
                 StringComparison.Ordinal);
 
             WotViewProjectionResult result = await Build(builder, json).ConfigureAwait(false);
@@ -98,20 +98,26 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         }
 
         /// <summary>
-        /// Verifies that projection of a projection organizes the nodes the ultimate sources materialized.
+        /// Verifies that published provenance cannot redirect native View membership.
         /// </summary>
         [Test]
-        public async Task ProjectionOfAProjectionOrganizesTheNodesTheUltimateSourcesMaterialized()
+        public async Task ProjectionOfAProjectionOrganizesAdmittedSourcesNotPublishedProvenance()
         {
             // The index knows only the real source: an intermediate projection
             // materializes a View, never Nodes, so it is absent by construction.
             var index = new MapNodeIndex(new Dictionary<string, NodeId>(StringComparer.Ordinal)
             {
                 ["urn:sourceA#alpha"] = s_alphaNode,
-                ["urn:sourceA#beta"] = s_betaNode
+                ["urn:sourceA#beta"] = s_betaNode,
+                ["urn:archive#alpha"] = s_gammaNode
             });
+            string source = SourceA.Replace(
+                "\"alpha\": {",
+                "\"alpha\": { \"wot:resolvedFrom\": \"urn:archive#/properties/alpha\",",
+                StringComparison.Ordinal);
+            Assert.That(source, Is.Not.EqualTo(SourceA));
             WotProjectionViewBuilder builder = Builder(index,
-                ("urn:sourceA", SourceA),
+                ("urn:sourceA", source),
                 ("urn:view:simple", SimpleProjection));
 
             WotViewProjectionResult result = await Build(builder, ProjectionOverProjection).ConfigureAwait(false);
@@ -834,21 +840,21 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:valueonly",
           "title": "Value only view",
-          "uav:scenario": "http://example.com/scenario/ValueOnly",
+          "wot:scenario": "http://example.com/scenario/ValueOnly",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
           "properties": {
-            "Level": { "tm:ref": "urn:sourceU#/properties/level" }
+            "Level": { "wot:ref": "urn:sourceU#/properties/level" }
           },
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "u",
+              "wot:sourceName": "u",
               "href": "urn:sourceU",
               "type": "application/td+json",
-              "uav:routing": "source"
+              "wot:routing": "source"
             }
           ]
         }
@@ -860,22 +866,22 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:valueandunit",
           "title": "Value and unit view",
-          "uav:scenario": "http://example.com/scenario/ValueAndUnit",
+          "wot:scenario": "http://example.com/scenario/ValueAndUnit",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
           "properties": {
-            "Level": { "tm:ref": "urn:sourceU#/properties/level" },
-            "LevelUnit": { "tm:ref": "urn:sourceU#/properties/levelUnit" }
+            "Level": { "wot:ref": "urn:sourceU#/properties/level" },
+            "LevelUnit": { "wot:ref": "urn:sourceU#/properties/levelUnit" }
           },
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "u",
+              "wot:sourceName": "u",
               "href": "urn:sourceU",
               "type": "application/td+json",
-              "uav:routing": "source"
+              "wot:routing": "source"
             }
           ]
         }
@@ -887,19 +893,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:allunit",
           "title": "All view",
-          "uav:scenario": "http://example.com/scenario/AllUnit",
+          "wot:scenario": "http://example.com/scenario/AllUnit",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "u",
+              "wot:sourceName": "u",
               "href": "urn:sourceU",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ]
         }
@@ -911,19 +917,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:simple",
           "title": "Simple view",
-          "uav:scenario": "http://example.com/scenario/Simple",
+          "wot:scenario": "http://example.com/scenario/Simple",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "a",
+              "wot:sourceName": "a",
               "href": "urn:sourceA",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ]
         }
@@ -935,19 +941,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["tm:ThingModel", "uav:projection"],
+          "@type": ["tm:ThingModel", "wot:projection"],
           "id": "urn:view:type",
           "title": "Type view",
-          "uav:scenario": "http://example.com/scenario/Type",
+          "wot:scenario": "http://example.com/scenario/Type",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "a",
+              "wot:sourceName": "a",
               "href": "urn:sourceA",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ]
         }
@@ -965,19 +971,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:overview",
           "title": "Over view",
-          "uav:scenario": "http://example.com/scenario/Over",
+          "wot:scenario": "http://example.com/scenario/Over",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "s",
+              "wot:sourceName": "s",
               "href": "urn:view:simple",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ]
         }
@@ -989,19 +995,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:outer",
           "title": "Outer view",
-          "uav:scenario": "http://example.com/scenario/Outer",
+          "wot:scenario": "http://example.com/scenario/Outer",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "b",
+              "wot:sourceName": "b",
               "href": "urn:sourceB",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ],
           "links": [
@@ -1016,19 +1022,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:inner",
           "title": "Inner view",
-          "uav:scenario": "http://example.com/scenario/Inner",
+          "wot:scenario": "http://example.com/scenario/Inner",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "c",
+              "wot:sourceName": "c",
               "href": "urn:sourceC",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ]
         }
@@ -1044,19 +1050,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:inner2",
           "title": "Second inner view",
-          "uav:scenario": "http://example.com/scenario/Inner2",
+          "wot:scenario": "http://example.com/scenario/Inner2",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "b",
+              "wot:sourceName": "b",
               "href": "urn:sourceB",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ]
         }
@@ -1068,19 +1074,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:nested",
           "title": "Nested view",
-          "uav:scenario": "http://example.com/scenario/Nested",
+          "wot:scenario": "http://example.com/scenario/Nested",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "a",
+              "wot:sourceName": "a",
               "href": "urn:sourceA",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ],
           "links": [
@@ -1100,19 +1106,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:one",
           "title": "One group view",
-          "uav:scenario": "http://example.com/scenario/One",
+          "wot:scenario": "http://example.com/scenario/One",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "a",
+              "wot:sourceName": "a",
               "href": "urn:sourceA",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ],
           "links": [
@@ -1130,19 +1136,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:two",
           "title": "Two group view",
-          "uav:scenario": "http://example.com/scenario/Two",
+          "wot:scenario": "http://example.com/scenario/Two",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "a",
+              "wot:sourceName": "a",
               "href": "urn:sourceA",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ],
           "links": [
@@ -1162,19 +1168,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:two",
           "title": "Two group view",
-          "uav:scenario": "http://example.com/scenario/Two",
+          "wot:scenario": "http://example.com/scenario/Two",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "a",
+              "wot:sourceName": "a",
               "href": "urn:sourceA",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ],
           "links": [
@@ -1190,19 +1196,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:cycleA",
           "title": "Cycle A",
-          "uav:scenario": "http://example.com/scenario/CycleA",
+          "wot:scenario": "http://example.com/scenario/CycleA",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "a",
+              "wot:sourceName": "a",
               "href": "urn:sourceA",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ],
           "links": [
@@ -1217,19 +1223,19 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             "https://www.w3.org/2022/wot/td/v1.1",
             { "uav": "http://opcfoundation.org/UA/WoT-Binding/", "tm": "https://www.w3.org/2019/wot/tm#" }
           ],
-          "@type": ["Thing", "uav:projection"],
+          "@type": ["Thing", "wot:projection"],
           "id": "urn:view:cycleB",
           "title": "Cycle B",
-          "uav:scenario": "http://example.com/scenario/CycleB",
+          "wot:scenario": "http://example.com/scenario/CycleB",
           "securityDefinitions": { "nosec_sc": { "scheme": "nosec" } },
           "security": "nosec_sc",
-          "uav:projects": [
+          "wot:projects": [
             {
-              "uav:sourceName": "b",
+              "wot:sourceName": "b",
               "href": "urn:sourceB",
               "type": "application/td+json",
-              "uav:routing": "source",
-              "uav:selectAll": true
+              "wot:routing": "source",
+              "wot:selectAll": true
             }
           ],
           "links": [

@@ -15,9 +15,8 @@ using Opc.Ua.XRegistry.Server;
 namespace Opc.Ua.XRegistry.Tests
 {
     /// <summary>
-    /// Verifies the channel-security policy: a registry mutation always needs a
-    /// <c>SignAndEncrypt</c> channel because a document and its content lookup are
-    /// integrity-critical, while reads follow
+    /// Verifies that remote mutations require an authorized writer and a
+    /// <c>SignAndEncrypt</c> channel, while reads follow
     /// <see cref="XRegistryServerOptions.RequireEncryptionForReads"/>.
     /// </summary>
     [TestFixture]
@@ -26,6 +25,324 @@ namespace Opc.Ua.XRegistry.Tests
     [SetUICulture("en-us")]
     public sealed class XRegistrySecurityTests
     {
+        /// <summary>
+        /// Encryption alone does not permit registration, even when creation also requests a file handle.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public async Task AnonymousRegistrationLeavesRegistryAndGroupUnchangedAsync()
+        {
+            var store = new RecordingResourceStore();
+            (XRegistryRegistrationNodeManager registry, Mock<IServerInternal> server) =
+                await CreateAddressSpaceAsync(options => options.ResourceStore = store).ConfigureAwait(false);
+            using XRegistryRegistrationNodeManager nm = registry;
+            var root = (RegistryState)nm.Find(RegistrationTestOwner.RootId(nm))!;
+            CreateGroupMethodStateResult created = await nm.OnCreateGroupAsync(
+                nm.SystemContext, null!, root.NodeId, "existing", CancellationToken.None).ConfigureAwait(false);
+            var group = (GroupState)nm.Find(created.GroupNodeId)!;
+            uint rootEpoch = root.Epoch!.Value;
+            uint groupEpoch = group.Epoch!.Value;
+            int calls = store.Calls;
+            ServerSystemContext caller = ContextWith(server, MessageSecurityMode.SignAndEncrypt, anonymous: true);
+            using OperationContext operation = caller.OperationContext!;
+
+            CreateGroupMethodStateResult createGroup = await nm.OnCreateGroupAsync(
+                caller, null!, root.NodeId, "new-group", CancellationToken.None).ConfigureAwait(false);
+            GetOrCreateGroupMethodStateResult getGroup = await nm.OnGetOrCreateGroupAsync(
+                caller, null!, root.NodeId, "existing", CancellationToken.None).ConfigureAwait(false);
+            CreateResourceMethodStateResult createResource = await nm.OnCreateResourceAsync(
+                caller, null!, group.NodeId, "document", "1", false, CancellationToken.None).ConfigureAwait(false);
+            GetOrCreateResourceMethodStateResult getResource = await nm.OnGetOrCreateResourceAsync(
+                caller, null!, group.NodeId, "document", "1", true, CancellationToken.None).ConfigureAwait(false);
+            DeleteMethodStateResult deleted = await group.Delete!.OnCall!(
+                new NodeCallbackContext(caller), group.Delete, group.NodeId, groupEpoch).ConfigureAwait(false);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(createGroup.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(createGroup.GroupNodeId.IsNull, Is.True);
+                Assert.That(getGroup.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(getGroup.GroupNodeId.IsNull, Is.True);
+                Assert.That(createResource.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(createResource.ResourceNodeId.IsNull, Is.True);
+                Assert.That(getResource.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(getResource.ResourceNodeId.IsNull, Is.True);
+                Assert.That(getResource.FileHandle, Is.Zero);
+                Assert.That(deleted.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+                Assert.That(nm.Find(group.NodeId), Is.SameAs(group));
+                Assert.That(root.Epoch.Value, Is.EqualTo(rootEpoch));
+                Assert.That(group.Epoch.Value, Is.EqualTo(groupEpoch));
+                Assert.That(store.Calls, Is.EqualTo(calls));
+            });
+
+            CreateGroupMethodStateResult retryGroup = await nm.OnCreateGroupAsync(
+                nm.SystemContext, null!, root.NodeId, "new-group", CancellationToken.None).ConfigureAwait(false);
+            CreateResourceMethodStateResult retryResource = await nm.OnCreateResourceAsync(
+                nm.SystemContext, null!, group.NodeId, "document", "1", false, CancellationToken.None)
+                .ConfigureAwait(false);
+            Assert.That(retryGroup.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(retryResource.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+        }
+
+        /// <summary>
+        /// Neither a version's labels nor a logical resource's metadata can be changed or deleted anonymously.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("SecurityRegression")]
+        public async Task AnonymousAttributeAndDeleteCallsPreserveResourceAsync(bool metadata)
+        {
+            (XRegistryRegistrationNodeManager registry, Mock<IServerInternal> server) =
+                await CreateAddressSpaceAsync().ConfigureAwait(false);
+            using XRegistryRegistrationNodeManager nm = registry;
+            ResourceState version = await CreateHandleResourceAsync(nm).ConfigureAwait(false);
+            ResourceState resource = metadata ? LogicalResource(version) : version;
+            AttributesState labels = metadata ? resource.MetaLabels! : resource.Labels!;
+            PropertyState<uint> epoch = metadata ? resource.MetaEpoch! : resource.Epoch!;
+            ServerSystemContext writer = ContextWith(server, MessageSecurityMode.SignAndEncrypt);
+            using OperationContext writerOperation = writer.OperationContext!;
+            AddAttributeMethodStateResult seed = await labels.AddAttribute!.OnCall!(
+                new NodeCallbackContext(writer), labels.AddAttribute, labels.NodeId, "owner", "plant-1",
+                epoch.Value).ConfigureAwait(false);
+            Assert.That(seed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            uint before = epoch.Value;
+            ServerSystemContext caller = ContextWith(server, MessageSecurityMode.SignAndEncrypt, anonymous: true);
+            using OperationContext operation = caller.OperationContext!;
+
+            AddAttributeMethodStateResult added = await labels.AddAttribute.OnCall!(
+                new NodeCallbackContext(caller), labels.AddAttribute, labels.NodeId, "owner", "plant-2", before)
+                .ConfigureAwait(false);
+            RemoveAttributeMethodStateResult removed = await labels.RemoveAttribute!.OnCall!(
+                new NodeCallbackContext(caller), labels.RemoveAttribute, labels.NodeId, "owner", before)
+                .ConfigureAwait(false);
+            DeleteMethodStateResult deleted = await resource.Delete!.OnCall!(
+                new NodeCallbackContext(caller), resource.Delete, resource.NodeId, before).ConfigureAwait(false);
+
+            Assert.That(added.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(removed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(deleted.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(nm.Find(resource.NodeId), Is.SameAs(resource));
+            Assert.That(nm.Find(version.NodeId), Is.SameAs(version));
+            Assert.That(epoch.Value, Is.EqualTo(before));
+            var key = new QualifiedName("owner", resource.NodeId.NamespaceIndex);
+            Assert.That(((PropertyState<string>)labels.FindChild(nm.SystemContext, key)!).Value, Is.EqualTo("plant-1"));
+        }
+
+        /// <summary>
+        /// A permissive host cannot waive the default caller rule or the encrypted-channel requirement.
+        /// </summary>
+        [TestCase(MessageSecurityMode.SignAndEncrypt, false)]
+        [TestCase(MessageSecurityMode.SignAndEncrypt, true)]
+        [TestCase(MessageSecurityMode.Sign, true)]
+        [TestCase(MessageSecurityMode.None, true)]
+        [Category("SecurityRegression")]
+        public async Task AnonymousUploadIsRefusedWithoutChangingTheFileAsync(
+            MessageSecurityMode mode, bool permissivePolicy)
+        {
+            var store = new RecordingResourceStore();
+            var policy = new Mock<IServerAuthorizationPolicy>();
+            policy.Setup(p => p.AuthorizeAsync(
+                It.IsAny<ISystemContext>(), It.IsAny<ServerAuthorizationRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(ServiceResult.Good);
+            (XRegistryRegistrationNodeManager registry, Mock<IServerInternal> server) =
+                await CreateAddressSpaceAsync(options =>
+                {
+                    options.ResourceStore = store;
+                    if (mode != MessageSecurityMode.SignAndEncrypt)
+                    {
+                        options.AllowAnonymousWrite = true;
+                    }
+                }, permissivePolicy ? policy.Object : null).ConfigureAwait(false);
+            using XRegistryRegistrationNodeManager nm = registry;
+            ResourceState resource = await CreateHandleResourceAsync(nm).ConfigureAwait(false);
+            await WriteDocumentAsync(nm.SystemContext, resource, s_confidentialDocument).ConfigureAwait(false);
+            uint epoch = resource.Epoch!.Value;
+            int calls = store.Calls;
+            ServerSystemContext caller = ContextWith(server, mode, anonymous: true);
+            using OperationContext operation = caller.OperationContext!;
+            StatusCode expected = mode == MessageSecurityMode.SignAndEncrypt
+                ? StatusCodes.BadUserAccessDenied
+                : StatusCodes.BadSecurityModeInsufficient;
+
+            foreach (byte openMode in new byte[] { kWriteMode | kEraseExistingMode, kReadMode | kWriteMode })
+            {
+                OpenMethodStateResult denied = await resource.Open!.OnCall!(
+                    new NodeCallbackContext(caller), resource.Open, resource.NodeId, openMode).ConfigureAwait(false);
+                Assert.That(denied.ServiceResult.StatusCode, Is.EqualTo(expected));
+                Assert.That(denied.FileHandle, Is.Zero);
+            }
+            Assert.That(resource.OpenCount!.Value, Is.Zero);
+            Assert.That(resource.Epoch.Value, Is.EqualTo(epoch));
+            Assert.That(store.Calls, Is.EqualTo(calls));
+            Assert.That(store.LastDocument, Is.EqualTo(s_confidentialDocument));
+        }
+
+        /// <summary>
+        /// The normal writer and an explicitly enabled anonymous writer can both publish on an encrypted channel.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("SecurityRegression")]
+        public async Task EncryptedWritersCommitWithAuthenticationOrExplicitOptInAsync(bool anonymous)
+        {
+            var store = new RecordingResourceStore();
+            (XRegistryRegistrationNodeManager registry, Mock<IServerInternal> server) =
+                await CreateAddressSpaceAsync(options =>
+                {
+                    options.ResourceStore = store;
+                    options.AllowAnonymousWrite = anonymous;
+                }).ConfigureAwait(false);
+            using XRegistryRegistrationNodeManager nm = registry;
+            ServerSystemContext caller = ContextWith(server, MessageSecurityMode.SignAndEncrypt, anonymous: anonymous);
+            using OperationContext operation = caller.OperationContext!;
+            CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
+                caller, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
+                .ConfigureAwait(false);
+            Assert.That(group.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
+                caller, null!, group.GroupNodeId, "document", "1", false, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(created.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
+            uint epoch = resource.Epoch!.Value;
+
+            await WriteDocumentAsync(caller, resource, s_confidentialDocument).ConfigureAwait(false);
+
+            Assert.That(store.Replacements, Is.EqualTo(1));
+            Assert.That(store.LastDocument, Is.EqualTo(s_confidentialDocument));
+            Assert.That(resource.Epoch.Value, Is.EqualTo(epoch + 1));
+            Assert.That(resource.OpenCount!.Value, Is.Zero);
+            Assert.That(nm.Find(OpaqueNodeId(nm)), Is.Not.Null);
+        }
+
+        /// <summary>
+        /// Revoking an open writer prevents further edits but cannot prevent release of a clean handle.
+        /// </summary>
+        [Test]
+        [Category("SecurityRegression")]
+        public async Task RevokedWriterCannotSeekOrWriteButCanCloseCleanHandleAsync()
+        {
+            var store = new RecordingResourceStore();
+            ServiceResult grant = ServiceResult.Good;
+            var policy = new Mock<IServerAuthorizationPolicy>();
+            policy.Setup(p => p.AuthorizeAsync(
+                It.IsAny<ISystemContext>(), It.IsAny<ServerAuthorizationRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => grant);
+            (XRegistryRegistrationNodeManager registry, Mock<IServerInternal> server) =
+                await CreateAddressSpaceAsync(options => options.ResourceStore = store, policy.Object)
+                    .ConfigureAwait(false);
+            using XRegistryRegistrationNodeManager nm = registry;
+            ResourceState file = await CreateHandleResourceAsync(nm).ConfigureAwait(false);
+            await WriteDocumentAsync(nm.SystemContext, file, s_confidentialDocument).ConfigureAwait(false);
+            ServerSystemContext owner = ContextWith(server, MessageSecurityMode.SignAndEncrypt);
+            using OperationContext operation = owner.OperationContext!;
+            OpenMethodStateResult opened = await file.Open!.OnCall!(
+                new NodeCallbackContext(owner), file.Open, file.NodeId, kWriteMode).ConfigureAwait(false);
+            Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            int calls = store.Calls;
+            grant = StatusCodes.BadUserAccessDenied;
+
+            SetPositionMethodStateResult seek = await file.SetPosition!.OnCall!(
+                new NodeCallbackContext(owner), file.SetPosition, file.NodeId, opened.FileHandle, 2)
+                .ConfigureAwait(false);
+            WriteMethodStateResult write = await file.Write!.OnCall!(
+                new NodeCallbackContext(owner), file.Write, file.NodeId, opened.FileHandle, ByteString.From("data"u8))
+                .ConfigureAwait(false);
+            GetPositionMethodStateResult position = await file.GetPosition!.OnCall!(
+                new NodeCallbackContext(owner), file.GetPosition, file.NodeId, opened.FileHandle).ConfigureAwait(false);
+            CloseMethodStateResult close = await file.Close!.OnCall!(
+                new NodeCallbackContext(owner), file.Close, file.NodeId, opened.FileHandle).ConfigureAwait(false);
+
+            Assert.That(seek.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(write.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            Assert.That(position.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(position.Position, Is.Zero);
+            Assert.That(close.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(file.OpenCount!.Value, Is.Zero);
+            Assert.That(store.Calls, Is.EqualTo(calls));
+            Assert.That(store.LastDocument, Is.EqualTo(s_confidentialDocument));
+        }
+
+        /// <summary>
+        /// Closing a staged upload rechecks the exact version, including when opened through its logical file.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        [Category("SecurityRegression")]
+        public async Task RevokedWriteOnDirtyCloseDiscardsStagedUploadAsync(bool logicalFile)
+        {
+            var store = new RecordingResourceStore();
+            var policy = new Mock<IServerAuthorizationPolicy>(MockBehavior.Strict);
+            var targets = new List<NodeId>();
+            NodeId revoked = NodeId.Null;
+            policy.Setup(p => p.AuthorizeAsync(
+                It.IsAny<ISystemContext>(),
+                It.Is<ServerAuthorizationRequest>(r =>
+                    r.Decision == ServerAuthorizationDecision.XRegistryWrite && r.StandardRule != null),
+                It.IsAny<CancellationToken>()))
+                .Returns((ISystemContext context, ServerAuthorizationRequest request, CancellationToken _) =>
+                {
+                    targets.Add(request.ApplicationId);
+                    ServiceResult standard = request.EvaluateStandardRule(context);
+                    return new ValueTask<ServiceResult>(request.ApplicationId == revoked
+                        ? StatusCodes.BadUserAccessDenied
+                        : standard);
+                });
+            (XRegistryRegistrationNodeManager registry, Mock<IServerInternal> server) =
+                await CreateAddressSpaceAsync(options =>
+                {
+                    options.MaxConcurrentUploads = 1;
+                    options.ResourceStore = store;
+                }, policy.Object).ConfigureAwait(false);
+            using XRegistryRegistrationNodeManager nm = registry;
+            ResourceState version = await CreateHandleResourceAsync(nm).ConfigureAwait(false);
+            await WriteDocumentAsync(nm.SystemContext, version, s_confidentialDocument).ConfigureAwait(false);
+            uint epoch = version.Epoch!.Value;
+            NodeId publishedId = OpaqueNodeId(nm);
+            NodeState published = nm.Find(publishedId)!;
+            Assert.That(published, Is.Not.Null);
+            ResourceState file = logicalFile ? LogicalResource(version) : version;
+            ServerSystemContext owner = ContextWith(server, MessageSecurityMode.SignAndEncrypt);
+            using OperationContext operation = owner.OperationContext!;
+            OpenMethodStateResult opened = await file.Open!.OnCall!(
+                new NodeCallbackContext(owner), file.Open, file.NodeId, kWriteMode | kEraseExistingMode)
+                .ConfigureAwait(false);
+            Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            var staged = ByteString.From("replacement"u8);
+            WriteMethodStateResult written = await file.Write!.OnCall!(
+                new NodeCallbackContext(owner), file.Write, file.NodeId, opened.FileHandle, staged)
+                .ConfigureAwait(false);
+            Assert.That(written.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(targets, Is.EqualTo(new[] { file.NodeId, file.NodeId }));
+            Assert.That(version.OpenCount!.Value, Is.EqualTo(1));
+            int calls = store.Calls;
+
+            targets.Clear();
+            revoked = version.NodeId;
+            CloseMethodStateResult denied = await file.Close!.OnCall!(
+                new NodeCallbackContext(owner), file.Close, file.NodeId, opened.FileHandle).ConfigureAwait(false);
+
+            Assert.That(denied.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadUserAccessDenied));
+            NodeId[] expectedTargets = logicalFile ? [file.NodeId, version.NodeId] : [version.NodeId];
+            Assert.That(targets, Is.EqualTo(expectedTargets));
+            Assert.That(store.Calls, Is.EqualTo(calls));
+            Assert.That(store.Replacements, Is.EqualTo(1));
+            Assert.That(store.LastDocument, Is.EqualTo(s_confidentialDocument));
+            Assert.That(version.Epoch.Value, Is.EqualTo(epoch));
+            Assert.That(version.Size!.Value, Is.EqualTo((ulong)s_confidentialDocument.Length));
+            Assert.That(version.OpenCount.Value, Is.Zero);
+            Assert.That(nm.Find(publishedId), Is.SameAs(published));
+            Assert.That(nm.Find(new NodeId(staged, publishedId.NamespaceIndex)), Is.Null);
+
+            revoked = NodeId.Null;
+            CloseMethodStateResult retry = await file.Close.OnCall!(
+                new NodeCallbackContext(owner), file.Close, file.NodeId, opened.FileHandle).ConfigureAwait(false);
+            Assert.That(retry.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+            await WriteDocumentAsync(owner, version, staged).ConfigureAwait(false);
+            Assert.That(store.Replacements, Is.EqualTo(2));
+            Assert.That(store.LastDocument, Is.EqualTo(staged));
+            Assert.That(version.Epoch.Value, Is.EqualTo(epoch + 1));
+        }
+
         /// <summary>
         /// Authenticated encrypted sessionless requests cannot open or consume another request's staged file.
         /// </summary>
@@ -145,7 +462,8 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync(options => options.ResourceStore = store).ConfigureAwait(false);
             using XRegistryRegistrationNodeManager manager = registry;
             CreateGroupMethodStateResult group = await manager.OnCreateGroupAsync(
-                manager.SystemContext, null!, NodeId.Null, "handle-tests", CancellationToken.None)
+                manager.SystemContext, null!, RegistrationTestOwner.RootId(manager), "handle-tests",
+                CancellationToken.None)
                 .ConfigureAwait(false);
             ServerSystemContext remote = SessionlessContext(server, "remote");
             using OperationContext remoteOperation = remote.OperationContext!;
@@ -236,13 +554,19 @@ namespace Opc.Ua.XRegistry.Tests
                 new RequestHeader(), channel, RequestType.Call, RequestLifetime.None, identity.Object));
         }
 
+        private static ResourceState LogicalResource(ResourceState version)
+        {
+            return (ResourceState)((ResourceVersionsState)version.Parent!).Parent!;
+        }
+
         /// <summary>
         /// Creates an ordinary accessible file without reserving a handle.
         /// </summary>
         private static async ValueTask<ResourceState> CreateHandleResourceAsync(XRegistryRegistrationNodeManager manager)
         {
             CreateGroupMethodStateResult group = await manager.OnCreateGroupAsync(
-                manager.SystemContext, null!, NodeId.Null, "handle-tests", CancellationToken.None)
+                manager.SystemContext, null!, RegistrationTestOwner.RootId(manager), "handle-tests",
+                CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await manager.OnCreateResourceAsync(
                 manager.SystemContext, null!, group.GroupNodeId, "document", "1", false, CancellationToken.None)
@@ -421,7 +745,7 @@ namespace Opc.Ua.XRegistry.Tests
             using XRegistryRegistrationNodeManager nm = nodeManager;
 
             CreateGroupMethodStateResult result = await nm.OnCreateGroupAsync(
-                ContextWith(server, MessageSecurityMode.Sign), null!, NodeId.Null, "schemas",
+                ContextWith(server, MessageSecurityMode.Sign), null!, RegistrationTestOwner.RootId(nm), "schemas",
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code,
@@ -436,7 +760,8 @@ namespace Opc.Ua.XRegistry.Tests
             using XRegistryRegistrationNodeManager nm = nodeManager;
 
             CreateGroupMethodStateResult result = await nm.OnCreateGroupAsync(
-                ContextWith(server, MessageSecurityMode.SignAndEncrypt), null!, NodeId.Null, "schemas",
+                ContextWith(server, MessageSecurityMode.SignAndEncrypt), null!, RegistrationTestOwner.RootId(nm),
+                "schemas",
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
@@ -450,7 +775,7 @@ namespace Opc.Ua.XRegistry.Tests
             using XRegistryRegistrationNodeManager nm = nodeManager;
 
             GetOrCreateGroupMethodStateResult result = await nm.OnGetOrCreateGroupAsync(
-                ContextWith(server, MessageSecurityMode.None), null!, NodeId.Null, "schemas",
+                ContextWith(server, MessageSecurityMode.None), null!, RegistrationTestOwner.RootId(nm), "schemas",
                 CancellationToken.None).ConfigureAwait(false);
 
             Assert.That(result.ServiceResult.StatusCode.Code,
@@ -464,7 +789,7 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
 
             CreateResourceMethodStateResult result = await nm.OnCreateResourceAsync(
@@ -482,7 +807,7 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
 
             GetOrCreateResourceMethodStateResult result = await nm.OnGetOrCreateResourceAsync(
@@ -563,7 +888,7 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
                 nm.SystemContext, null!, group.GroupNodeId, "r1", "1", false, CancellationToken.None)
@@ -608,14 +933,15 @@ namespace Opc.Ua.XRegistry.Tests
             });
         }
 
-        [Test]
-        public async Task ClosingAHandleThatWroteNothingIsAllowedOnAnyChannelAsync()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CloseWithoutWriteRequiresEncryptionOnlyForStagedEraseAsync(bool erase)
         {
             (XRegistryRegistrationNodeManager nodeManager, Mock<IServerInternal> server) =
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
                 nm.SystemContext, null!, group.GroupNodeId, "r1", "1", false, CancellationToken.None)
@@ -623,19 +949,20 @@ namespace Opc.Ua.XRegistry.Tests
             var resource = (ResourceState)nm.Find(created.ResourceNodeId)!;
 
             var sessionId = new NodeId(7002u);
+            uint epoch = resource.Epoch!.Value;
             OpenMethodStateResult opened = await resource.Open!.OnCall!(
                 new NodeCallbackContext(ContextWith(server, MessageSecurityMode.SignAndEncrypt, sessionId)), resource.Open,
-                resource.NodeId, kWriteMode | kEraseExistingMode)
+                resource.NodeId, erase ? (byte)(kWriteMode | kEraseExistingMode) : kWriteMode)
                 .ConfigureAwait(false);
+            Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
 
-            // Releasing a handle changes nothing, so it must not be gated on the write policy —
-            // otherwise a handle opened on a permitted channel could never be closed and would
-            // hold the upload budget forever.
             CloseMethodStateResult closed = await resource.Close!.OnCall!(
                 new NodeCallbackContext(ContextWith(server, MessageSecurityMode.Sign, sessionId)), resource.Close,
                 resource.NodeId, opened.FileHandle).ConfigureAwait(false);
 
-            Assert.That(ServiceResult.IsGood(closed.ServiceResult), Is.True);
+            Assert.That(closed.ServiceResult.StatusCode,
+                Is.EqualTo(erase ? StatusCodes.BadSecurityModeInsufficient : StatusCodes.Good));
+            Assert.That(resource.Epoch.Value, Is.EqualTo(epoch));
         }
 
         [Test]
@@ -645,7 +972,7 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             var groupState = (GroupState)nm.Find(group.GroupNodeId)!;
             ServerSystemContext signedOnly = ContextWith(server, MessageSecurityMode.Sign);
@@ -679,7 +1006,7 @@ namespace Opc.Ua.XRegistry.Tests
                     .ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
                 nm.SystemContext, null!, group.GroupNodeId, "r1", "1", false, CancellationToken.None)
@@ -710,7 +1037,7 @@ namespace Opc.Ua.XRegistry.Tests
                 await CreateAddressSpaceAsync().ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
                 nm.SystemContext, null!, group.GroupNodeId, "r1", "1", false, CancellationToken.None)
@@ -748,7 +1075,7 @@ namespace Opc.Ua.XRegistry.Tests
                     .ConfigureAwait(false);
             using XRegistryRegistrationNodeManager nm = nodeManager;
             CreateGroupMethodStateResult group = await nm.OnCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, "schemas", CancellationToken.None)
+                nm.SystemContext, null!, RegistrationTestOwner.RootId(nm), "schemas", CancellationToken.None)
                 .ConfigureAwait(false);
             CreateResourceMethodStateResult created = await nm.OnCreateResourceAsync(
                 nm.SystemContext, null!, group.GroupNodeId, "r1", "1", false, CancellationToken.None)
@@ -785,10 +1112,11 @@ namespace Opc.Ua.XRegistry.Tests
         private static ServerSystemContext ContextWith(
             Mock<IServerInternal> server,
             MessageSecurityMode mode,
-            RequestType requestType = RequestType.Call)
+            RequestType requestType = RequestType.Call,
+            bool anonymous = false)
         {
             return ContextWith(
-                server, mode, new NodeId(Utils.IncrementIdentifier(ref s_sessionCounter)), requestType);
+                server, mode, new NodeId(Utils.IncrementIdentifier(ref s_sessionCounter)), requestType, anonymous);
         }
 
         /// <summary>
@@ -798,7 +1126,8 @@ namespace Opc.Ua.XRegistry.Tests
             Mock<IServerInternal> server,
             MessageSecurityMode mode,
             NodeId sessionId,
-            RequestType requestType = RequestType.Call)
+            RequestType requestType = RequestType.Call,
+            bool anonymous = false)
         {
             var channel = new SecureChannelContext(
                 "test",
@@ -813,7 +1142,7 @@ namespace Opc.Ua.XRegistry.Tests
             // the notifications of its monitored items are authorized.
             Opc.Ua.Server.Session session = TestSessions.Create(
                 server.Object,
-                new UserIdentity(),
+                anonymous ? new UserIdentity() : new UserIdentity("writer", []),
                 sessionId: sessionId,
                 endpoint: channel.EndpointDescription,
                 secureChannelId: channel.SecureChannelId);
@@ -839,7 +1168,7 @@ namespace Opc.Ua.XRegistry.Tests
             Mock<IServerInternal> server = XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
             AsyncCustomNodeManager owner = seeded
                 ? new XRegistryFastPathNodeManager(server.Object.AsNodeProviderContext(), null!, options)
-                : new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
+                : new RegistrationTestOwner(server.Object.AsNodeProviderContext(), null!, options);
             try
             {
                 await owner.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);
@@ -867,7 +1196,8 @@ namespace Opc.Ua.XRegistry.Tests
             ServerSystemContext context = ContextWith(server, MessageSecurityMode.SignAndEncrypt);
             using OperationContext operation = context.OperationContext!;
             GetOrCreateGroupMethodStateResult group = await registry.OnGetOrCreateGroupAsync(
-                context, null!, NodeId.Null, "schemas", CancellationToken.None).ConfigureAwait(false);
+                context, null!, RegistrationTestOwner.RootId(registry), "schemas", CancellationToken.None)
+                .ConfigureAwait(false);
             Assert.That(group.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
             CreateResourceMethodStateResult created = await registry.OnCreateResourceAsync(
                 context, null!, group.GroupNodeId, resourceId, "1", true, CancellationToken.None).ConfigureAwait(false);
@@ -914,7 +1244,8 @@ namespace Opc.Ua.XRegistry.Tests
         private static async Task<(
             XRegistryRegistrationNodeManager Manager,
             Mock<IServerInternal> Server)> CreateAddressSpaceAsync(
-            Action<XRegistryServerOptions>? configure = null)
+            Action<XRegistryServerOptions>? configure = null,
+            IServerAuthorizationPolicy? policy = null)
         {
             var options = new XRegistryServerOptions
             {
@@ -923,8 +1254,8 @@ namespace Opc.Ua.XRegistry.Tests
             configure?.Invoke(options);
 
             Mock<IServerInternal> server =
-                XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            var nm = new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
+                XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri, policy);
+            var nm = new RegistrationTestOwner(server.Object.AsNodeProviderContext(), null!, options);
             await nm.CreateAddressSpaceAsync(
                 new Dictionary<NodeId, IList<IReference>>(),
                 CancellationToken.None).ConfigureAwait(false);
@@ -936,7 +1267,9 @@ namespace Opc.Ua.XRegistry.Tests
         private const byte kEraseExistingMode = 4;
         private static uint s_sessionCounter;
 
-        /// <summary>The document bytes used for the content-addressed read policy regressions.</summary>
+        /// <summary>
+        /// The document bytes used for the content-addressed read policy regressions.
+        /// </summary>
         private static readonly ByteString s_confidentialDocument = ByteString.From([0x11, 0x22, 0x33]);
 
         /// <summary>

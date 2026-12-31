@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>$(AppTargetFrameworks)</TargetFrameworks>
@@ -38,6 +40,7 @@
        the Opc.Ua.Robotics library (runtime NodeSet import); the OpenUSD companion
        types come from the Opc.Ua.OpenUsd library (source-generated there). -->
   <ItemGroup>
+    <Compile Include="..\..\OpenUsd\Shared\SampleOpenUsdStage.cs" Link="SampleOpenUsdStage.cs" />
     <EmbeddedResource Include="Assets\Cell.usda"><LogicalName>Cell.usda</LogicalName></EmbeddedResource>
     <EmbeddedResource Include="Assets\robot.usda"><LogicalName>robot.usda</LogicalName></EmbeddedResource>
     <EmbeddedResource Include="Assets\tool.usda"><LogicalName>tool.usda</LogicalName></EmbeddedResource>

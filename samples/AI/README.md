@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+
 # AI Model Management sample
 
 An OPC UA Server that exposes AI models — hosted somewhere else, or running on
@@ -54,10 +57,24 @@ contract to answer:
 python samples/AI/verify_backend.py 5273
 ```
 
-Then, in two more terminals:
+The sample client connects anonymously. On an isolated test host, opt in to
+anonymous inference and ensure the server's independent role policy grants
+the required method calls. The inference option alone does not override
+anonymous read-only permissions. For deployments, use an authenticated user.
+
+Set the declared model in the Server terminal before starting it:
 
 ```powershell
-dotnet run --project samples/AI/ModelManagementServer
+$env:InferenceBackend__Models__0__Publisher = "opc-foundation-sample"
+$env:InferenceBackend__Models__0__Name = "verify-model"
+$env:InferenceBackend__Models__0__Version = "1"
+dotnet run --project samples/AI/ModelManagementServer -- `
+  --host localhost --AiModelManagement:AllowAnonymousInference=true
+```
+
+In another terminal:
+
+```powershell
 dotnet run --project samples/AI/ModelManagementClient
 ```
 
@@ -83,6 +100,11 @@ host can replace `IChatClientFactory` with one that creates the chat client
 from its own SDK or local runtime. Use `RestChatCompletions` for deployments
 whose contract is the REST shape itself rather than the
 `Microsoft.Extensions.AI` abstraction.
+
+For a real endpoint, use its configured model name and metadata in the model
+settings above. A fallback is optional. To configure one, enable
+`FallbackInferenceBackend` and give it its own endpoint, provider and model
+metadata. The server does not derive a fallback model from the primary.
 
 ## The control plane is OPC UA
 
@@ -141,6 +163,11 @@ node is also real: the Server publishes a `LearningJobType` instance, and
 ground-truth sample. Empty or retracted observations count the same way as
 samples carrying geometry. The sample includes endpoint verification tooling
 and a Kubernetes smoke-test script; see the verification instructions below.
+
+The transfer example closes the request writer before `Execute`. Acceptance
+does not imply success. The client waits for up to 50 polling intervals of
+200 ms and reads the response only from a `Completed` exchange. An exchange
+still executing when polling ends continues on the server.
 
 **Not implemented.** There is no retraining loop. A sample cannot retrain a
 model, and `PromoteModel` is not wired to a simulated MLOps integration — faking

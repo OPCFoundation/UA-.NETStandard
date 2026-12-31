@@ -66,11 +66,6 @@ namespace Opc.Ua.XRegistry.Server
             WireMethod(registryNode, BrowseNames.GetOrCreateGroup, OnGetOrCreateGroupAsync);
             if (registryNode is RegistryState registryTyped)
             {
-                if (m_generationProvider is not null && registryTyped.Epoch is null)
-                {
-                    registryTyped.AddEpoch(m_context.SystemContext);
-                    await m_context.AddNodeAsync(registryTyped.Epoch!, ct).ConfigureAwait(false);
-                }
                 registryTyped.AddLabels(m_context.SystemContext);
                 WireLabelsContainer(
                     registryTyped.Labels,
@@ -759,7 +754,7 @@ namespace Opc.Ua.XRegistry.Server
                         out ResourceEntry? versionEntry))
                     {
                         versionEntry = await CreateVersionNodeAsync(
-                            logical,
+                            entry.Node, logical,
                             version,
                             eventSnapshot,
                             ct).ConfigureAwait(false);
@@ -830,19 +825,23 @@ namespace Opc.Ua.XRegistry.Server
             IXRegistryProjectionGroup group,
             CancellationToken ct)
         {
-            GroupState node = m_strategy.CreateGroupNode(m_registryNode!, group);
+            BaseObjectState registry = m_registryNode!;
+            BaseObjectState owner = m_strategy is IXRegistryCollectionProjection collections
+                ? collections.GetGroupCollection(registry, group)
+                : registry;
+            GroupState node = m_strategy.CreateGroupNode(registry, group);
             NodeId nodeId = GroupNodeId(group.GroupId);
             node.Create(
                 m_context.SystemContext,
                 nodeId,
-                new QualifiedName(group.GroupId, m_context.ModelNamespaceIndex),
+                EntityName(group.GroupId),
                 new LocalizedText(group.Name),
                 assignNodeIds: false);
             node.ReferenceTypeId = ReferenceTypeIds.Organizes;
             node.AddCreateResource(m_context.SystemContext)
                 .AddGetOrCreateResource(m_context.SystemContext)
                 .AddDelete(m_context.SystemContext)
-                .AddXid(m_context.SystemContext)
+                .AddName(m_context.SystemContext)
                 .AddEpoch(m_context.SystemContext)
                 .AddDescription(m_context.SystemContext)
                 .AddCreatedAt(m_context.SystemContext)
@@ -870,9 +869,9 @@ namespace Opc.Ua.XRegistry.Server
             m_context.SystemContext.AssignInstanceChildNodeIds(node);
             LinkMethodArguments(node, m_context.SystemContext);
 
-            m_registryNode!.AddChild(node);
-            m_registryNode.AddReference(ReferenceTypeIds.HasNotifier, false, nodeId);
-            node.AddReference(ReferenceTypeIds.HasNotifier, true, m_registryNode.NodeId);
+            owner.AddChild(node);
+            registry.AddReference(ReferenceTypeIds.HasNotifier, false, nodeId);
+            node.AddReference(ReferenceTypeIds.HasNotifier, true, registry.NodeId);
 
             await m_context.AddNodeAsync(node, ct).ConfigureAwait(false);
             await SyncLabelPropertiesAsync(
@@ -886,7 +885,6 @@ namespace Opc.Ua.XRegistry.Server
         private void ApplyGroupProperties(GroupState node, IXRegistryProjectionGroup group)
         {
             node.DisplayName = new LocalizedText(group.Name);
-            SetValue(node.GroupId, group.GroupId);
             SetValue(node.Xid, group.Xid);
             SetValue(node.Epoch, (uint)group.Epoch);
             SetValue(node.Name, group.Name);
@@ -909,7 +907,7 @@ namespace Opc.Ua.XRegistry.Server
                     .ConfigureAwait(false);
             }
             m_registryNode!.RemoveReference(ReferenceTypeIds.HasNotifier, false, entry.Node.NodeId);
-            m_registryNode.RemoveChild(entry.Node);
+            RemoveFromProjectionOwner(entry.Node);
             await m_context.DeleteNodeAsync(entry.Node.NodeId, ct).ConfigureAwait(false);
             m_groups.Remove(groupId);
         }
@@ -920,6 +918,7 @@ namespace Opc.Ua.XRegistry.Server
             XRegistryProjectionEventSnapshot? eventSnapshot,
             CancellationToken ct)
         {
+            BaseObjectState owner = ResourceOwner(group.Node);
             ResourceState node = m_strategy.CreateResourceNode(group.Node, resource);
             NodeId nodeId = ResourceNodeId(
                 resource.GroupId,
@@ -928,16 +927,14 @@ namespace Opc.Ua.XRegistry.Server
             node.Create(
                 m_context.SystemContext,
                 nodeId,
-                new QualifiedName(
-                    ProjectedResourceBrowseName(resource),
-                    m_context.ModelNamespaceIndex),
+                EntityName(ProjectedResourceBrowseName(resource)),
                 new LocalizedText(resource.Name),
                 assignNodeIds: false);
             node.ReferenceTypeId = ReferenceTypeIds.Organizes;
             node.AddVersionId(m_context.SystemContext)
                 .AddFormat(m_context.SystemContext)
                 .AddContentType(m_context.SystemContext)
-                .AddXid(m_context.SystemContext)
+                .AddName(m_context.SystemContext)
                 .AddEpoch(m_context.SystemContext)
                 .AddDescription(m_context.SystemContext)
                 .AddCreatedAt(m_context.SystemContext)
@@ -990,7 +987,7 @@ namespace Opc.Ua.XRegistry.Server
             m_context.SystemContext.AssignInstanceChildNodeIds(node);
             LinkMethodArguments(node, m_context.SystemContext);
 
-            group.Node.AddChild(node);
+            owner.AddChild(node);
             group.Node.AddReference(ReferenceTypeIds.HasNotifier, false, nodeId);
             node.AddReference(ReferenceTypeIds.HasNotifier, true, group.Node.NodeId);
 
@@ -1019,10 +1016,7 @@ namespace Opc.Ua.XRegistry.Server
             IXRegistryProjectionResource resource,
             XRegistryProjectionEventSnapshot? eventSnapshot)
         {
-            SetValue(entry.Node.ResourceId, resource.ResourceId);
-            entry.Node.BrowseName = new QualifiedName(
-                ProjectedResourceBrowseName(resource),
-                m_context.ModelNamespaceIndex);
+            entry.Node.BrowseName = EntityName(ProjectedResourceBrowseName(resource));
             SetValue(entry.Node.VersionId, resource.VersionId);
             SetValue(entry.Node.Format, resource.Format);
             SetValue(entry.Node.ContentType, resource.ContentType);
@@ -1042,8 +1036,10 @@ namespace Opc.Ua.XRegistry.Server
                 SetValue(entry.Node.MetaModifiedAt, (DateTimeUtc)meta.MetaModifiedAt);
                 if (meta.IsDefaultVersion)
                 {
-                    m_resourcesByXid[
-                        ResourceSubject(resource.GroupId, resource.ResourceId)] = entry.Node;
+                    if (m_strategy is not IXRegistryCollectionProjection)
+                    {
+                        m_resourcesByXid[ResourceSubject(resource.GroupId, resource.ResourceId)] = entry.Node;
+                    }
                     if (FindEventResource(
                         eventSnapshot,
                         resource.GroupId,
@@ -1114,7 +1110,7 @@ namespace Opc.Ua.XRegistry.Server
                 m_resourcesByXid.TryRemove(mapped.Key, out _);
             }
             group.Node.RemoveReference(ReferenceTypeIds.HasNotifier, false, entry.Node.NodeId);
-            group.Node.RemoveChild(entry.Node);
+            RemoveFromProjectionOwner(entry.Node);
             await m_context.DeleteNodeAsync(entry.Node.NodeId, ct).ConfigureAwait(false);
             group.Resources.Remove(resourceKey);
         }
@@ -1128,13 +1124,13 @@ namespace Opc.Ua.XRegistry.Server
             string groupId = defaultVersion.GroupId;
             string resourceId = defaultVersion.ResourceId;
 
-            // Create the logical Resource node — child of the Group.
+            BaseObjectState owner = ResourceOwner(group.Node);
             ResourceState node = m_strategy.CreateResourceNode(group.Node, defaultVersion);
             NodeId logicalNodeId = LogicalResourceNodeId(groupId, resourceId);
             node.Create(
                 m_context.SystemContext,
                 logicalNodeId,
-                new QualifiedName(resourceId, m_context.ModelNamespaceIndex),
+                EntityName(resourceId),
                 new LocalizedText(defaultVersion.Name),
                 assignNodeIds: false);
             node.ReferenceTypeId = ReferenceTypeIds.Organizes;
@@ -1143,7 +1139,7 @@ namespace Opc.Ua.XRegistry.Server
             node.AddVersionId(m_context.SystemContext)
                 .AddFormat(m_context.SystemContext)
                 .AddContentType(m_context.SystemContext)
-                .AddXid(m_context.SystemContext)
+                .AddName(m_context.SystemContext)
                 .AddEpoch(m_context.SystemContext)
                 .AddDescription(m_context.SystemContext)
                 .AddCreatedAt(m_context.SystemContext)
@@ -1206,15 +1202,17 @@ namespace Opc.Ua.XRegistry.Server
             m_context.SystemContext.AssignInstanceChildNodeIds(node);
             LinkMethodArguments(node, m_context.SystemContext);
 
-            // Wire into the group.
-            group.Node.AddChild(node);
+            owner.AddChild(node);
             group.Node.AddReference(ReferenceTypeIds.HasNotifier, false, logicalNodeId);
             node.AddReference(ReferenceTypeIds.HasNotifier, true, group.Node.NodeId);
 
             await m_context.AddNodeAsync(node, ct).ConfigureAwait(false);
 
             // Register the logical resource in the xid index.
-            m_resourcesByXid[ResourceSubject(groupId, resourceId)] = node;
+            if (m_strategy is not IXRegistryCollectionProjection)
+            {
+                m_resourcesByXid[ResourceSubject(groupId, resourceId)] = node;
+            }
             if (FindEventResource(eventSnapshot, groupId, resourceId) is { } logicalResource)
             {
                 m_resourcesByXid[logicalResource.Xid] = node;
@@ -1650,6 +1648,7 @@ namespace Opc.Ua.XRegistry.Server
         }
 
         private async ValueTask<ResourceEntry> CreateVersionNodeAsync(
+            GroupState groupNode,
             LogicalResourceEntry logical,
             IXRegistryProjectionResource version,
             XRegistryProjectionEventSnapshot? eventSnapshot,
@@ -1659,9 +1658,6 @@ namespace Opc.Ua.XRegistry.Server
             string resourceId = version.ResourceId;
             string versionId = version.VersionId;
 
-            GroupState groupNode = m_groups.TryGetValue(groupId, out GroupEntry? ge)
-                ? ge.Node
-                : logical.LogicalNode.Parent as GroupState ?? new GroupState(null);
             NodeId versionNodeId = VersionNodeId(groupId, resourceId, versionId);
             ResourceEntry entry = m_preparedVersions.Remove(versionNodeId, out ResourceEntry? prepared)
                 ? prepared
@@ -1698,7 +1694,7 @@ namespace Opc.Ua.XRegistry.Server
             node.Create(
                 m_context.SystemContext,
                 versionNodeId,
-                new QualifiedName(versionId, m_context.ModelNamespaceIndex),
+                EntityName(versionId),
                 new LocalizedText(version.Name),
                 assignNodeIds: false);
             node.ReferenceTypeId = ReferenceTypeIds.Organizes;
@@ -1707,7 +1703,7 @@ namespace Opc.Ua.XRegistry.Server
             node.AddVersionId(m_context.SystemContext)
                 .AddFormat(m_context.SystemContext)
                 .AddContentType(m_context.SystemContext)
-                .AddXid(m_context.SystemContext)
+                .AddName(m_context.SystemContext)
                 .AddEpoch(m_context.SystemContext)
                 .AddDescription(m_context.SystemContext)
                 .AddCreatedAt(m_context.SystemContext)
@@ -1748,10 +1744,7 @@ namespace Opc.Ua.XRegistry.Server
         {
             ResourceState node = logical.LogicalNode;
             node.DisplayName = new LocalizedText(defaultVersion.Name);
-            SetValue(node.ResourceId, defaultVersion.ResourceId);
-            node.BrowseName = new QualifiedName(
-                defaultVersion.ResourceId,
-                m_context.ModelNamespaceIndex);
+            node.BrowseName = EntityName(defaultVersion.ResourceId);
             // Delegated properties from the selected default Version.
             SetValue(node.VersionId, defaultVersion.VersionId);
             SetValue(node.Format, defaultVersion.Format);
@@ -1767,12 +1760,18 @@ namespace Opc.Ua.XRegistry.Server
 
             // Stable Resource Xid = resource path without version.
             string resourceXid = defaultVersion.Xid;
-            int versionsIdx = resourceXid.IndexOf("/versions/", StringComparison.Ordinal);
+            int versionsIdx = m_strategy is IXRegistryCollectionProjection
+                ? resourceXid.LastIndexOf("/versions/", StringComparison.Ordinal)
+                : resourceXid.IndexOf("/versions/", StringComparison.Ordinal);
             if (versionsIdx >= 0)
             {
                 resourceXid = resourceXid[..versionsIdx];
             }
             SetValue(node.Xid, resourceXid);
+            if (m_strategy is IXRegistryCollectionProjection)
+            {
+                m_resourcesByXid[resourceXid] = node;
+            }
 
             if (defaultVersion is IXRegistryProjectionResourceMeta meta)
             {
@@ -1781,8 +1780,10 @@ namespace Opc.Ua.XRegistry.Server
                 SetValue(node.MetaModifiedAt, (DateTimeUtc)meta.MetaModifiedAt);
 
                 // Register the logical node in the xid index.
-                m_resourcesByXid[
-                    ResourceSubject(defaultVersion.GroupId, defaultVersion.ResourceId)] = node;
+                if (m_strategy is not IXRegistryCollectionProjection)
+                {
+                    m_resourcesByXid[ResourceSubject(defaultVersion.GroupId, defaultVersion.ResourceId)] = node;
+                }
             }
             else if (FindEventResource(
                 eventSnapshot,
@@ -1801,10 +1802,7 @@ namespace Opc.Ua.XRegistry.Server
             XRegistryProjectionEventSnapshot? eventSnapshot)
         {
             entry.Node.DisplayName = new LocalizedText(version.Name);
-            SetValue(entry.Node.ResourceId, version.ResourceId);
-            entry.Node.BrowseName = new QualifiedName(
-                version.VersionId,
-                m_context.ModelNamespaceIndex);
+            entry.Node.BrowseName = EntityName(version.VersionId);
             SetValue(entry.Node.VersionId, version.VersionId);
             SetValue(entry.Node.Format, version.Format);
             SetValue(entry.Node.ContentType, version.ContentType);
@@ -1846,7 +1844,7 @@ namespace Opc.Ua.XRegistry.Server
                 ReferenceTypeIds.HasNotifier,
                 false,
                 logical.LogicalNode.NodeId);
-            group.Node.RemoveChild(logical.LogicalNode);
+            RemoveFromProjectionOwner(logical.LogicalNode);
             await m_context.DeleteNodeAsync(logical.LogicalNode.NodeId, ct).ConfigureAwait(false);
             group.LogicalResources.Remove(resourceId);
         }
@@ -2341,7 +2339,8 @@ namespace Opc.Ua.XRegistry.Server
                 return access;
             }
             long? expectedEpoch = OptionalEpoch(input, 0);
-            bool deleteLogicalResource =
+            // Collection-backed logical Resources have their own Delete handler.
+            bool deleteLogicalResource = m_strategy is not IXRegistryCollectionProjection &&
                 m_resourcesByXid.TryGetValue(
                     ResourceSubject(groupId, resourceId),
                     out ResourceState? logicalResource) &&
@@ -2642,6 +2641,26 @@ namespace Opc.Ua.XRegistry.Server
         private NodeId GroupNodeId(string groupId)
         {
             return new NodeId(GroupNodeIdPath(groupId), m_context.ModelNamespaceIndex);
+        }
+
+        private QualifiedName EntityName(string identifier)
+        {
+            return new QualifiedName(identifier, m_strategy is IXRegistryCollectionProjection collections
+                ? collections.EntityBrowseNameNamespaceIndex
+                : m_context.ModelNamespaceIndex);
+        }
+
+        private BaseObjectState ResourceOwner(GroupState group)
+        {
+            return m_strategy is IXRegistryCollectionProjection collections
+                ? collections.GetResourceCollection(group)
+                : group;
+        }
+
+        private static void RemoveFromProjectionOwner(BaseInstanceState node)
+        {
+            NodeState owner = node.Parent ?? throw new InvalidOperationException("The projected node has no owner.");
+            owner.RemoveChild(node);
         }
 
         private NodeId ResourceNodeId(

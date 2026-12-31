@@ -128,6 +128,7 @@ namespace Opc.Ua.Client.Tests
                             {
                                 Name = "temperature",
                                 ServerId = 9,
+                                ExactSamplingIntervalTicks = 5_000,
                                 HasRevisedSettings = true,
                                 RevisedSamplingInterval = TimeSpan.FromMilliseconds(125),
                                 RevisedQueueSize = 17,
@@ -167,6 +168,7 @@ namespace Opc.Ua.Client.Tests
                 Assert.That(subscription.RevisedMaxNotificationsPerPublish, Is.EqualTo(24));
                 Assert.That(subscription.RevisedPublishingEnabled, Is.False);
                 Assert.That(item.HasRevisedSettings, Is.True);
+                Assert.That(item.ToOptions().SamplingInterval, Is.EqualTo(TimeSpan.FromTicks(5_000)));
                 Assert.That(item.RevisedSamplingInterval, Is.EqualTo(TimeSpan.FromMilliseconds(125)));
                 Assert.That(item.RevisedQueueSize, Is.EqualTo(17));
                 Assert.That(item.RevisedFilterResult, Is.TypeOf<EventFilterResult>());

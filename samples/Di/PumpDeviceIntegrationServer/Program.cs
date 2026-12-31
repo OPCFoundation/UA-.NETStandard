@@ -98,6 +98,7 @@ builder.Services
             o.IncludeUnsecurePolicyNone = includeUnsecure;
             o.EndpointUrls.Add($"opc.tcp://{host}:{port}/PumpDeviceIntegrationServer");
         })
+    .AddPumpOpenUsd()
     .AddNodeManager<PumpNodeManagerFactory>()
     // Demonstrate the declarative DI topology-element builder after the
     // node manager has materialised and fluently wired every pump. The

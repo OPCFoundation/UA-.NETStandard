@@ -531,7 +531,7 @@ namespace Opc.Ua.Mcp
                 throw new FormatException("The document exceeds the affordance count limit.");
             }
             m_cache.Add(reference, new ResolvedDocument(bytes, contentType, source, document));
-            IndexReferences(document.RootElement, new Uri(reference), links: false);
+            IndexReferences(document, document.RootElement, new Uri(reference));
             return document;
         }
 
@@ -567,22 +567,29 @@ namespace Opc.Ua.Mcp
         /// Remembers the owning document of relative links without rewriting the preserved JSON.
         /// Ambiguous aliases are never resolved by selecting an arbitrary document.
         /// </summary>
-        private void IndexReferences(JsonElement element, Uri owner, bool links)
+        private void IndexReferences(
+            WotDocument document, JsonElement element, Uri owner, bool links = false, bool indexMap = false)
         {
             Token.ThrowIfCancellationRequested();
             if (element.ValueKind == JsonValueKind.Array)
             {
                 foreach (JsonElement item in element.EnumerateArray())
                 {
-                    IndexReferences(item, owner, links);
+                    IndexReferences(document, item, owner, links);
                 }
             }
             else if (element.ValueKind == JsonValueKind.Object)
             {
                 foreach (JsonProperty property in element.EnumerateObject())
                 {
+                    // Map keys name declarations, even when a key is itself a keyword such as "default".
+                    if (indexMap)
+                    {
+                        IndexReferences(document, property.Value, owner);
+                        continue;
+                    }
                     if (property.Value.ValueKind == JsonValueKind.String &&
-                        (property.Name is "tm:ref" or "uav:externalSchema" or "$ref" or "@context" ||
+                        (property.Name is "tm:ref" or "wot:ref" or "uav:externalSchema" or "$ref" or "@context" ||
                             (links && property.Name == "href")))
                     {
                         string reference = property.Value.GetString()!;
@@ -605,9 +612,15 @@ namespace Opc.Ua.Mcp
                             }
                         }
                     }
-                    if (!property.Name.Contains(':', StringComparison.Ordinal))
+                    if (property.Value.ValueKind is JsonValueKind.Object or JsonValueKind.Array &&
+                        !WotDocument.IsSemanticBoundary(property.Name) &&
+                        !WotNodeSetConverter.IsLiteralSchemaMember(property.Name) &&
+                        (property.Name == "wot:projects" || !property.Name.Contains(':', StringComparison.Ordinal)))
                     {
-                        IndexReferences(property.Value, owner, property.Name == "links");
+                        IndexReferences(document, property.Value, owner,
+                            links: property.Name is "links" or "wot:projects",
+                            indexMap: WotNodeSetConverter.IsSchemaDeclarationMap(property.Name) ||
+                                document.IsContextIndexMap(property.Name, element));
                     }
                 }
             }

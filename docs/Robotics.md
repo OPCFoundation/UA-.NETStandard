@@ -17,9 +17,8 @@ them in dependency order.
 
 > **Status: draft companion model.** The namespace
 > `http://opcfoundation.org/UA/RobotIntent/` and every NodeId in it are
-> **provisional**. This implements the working-group draft *OPC UA — Robot
-> Intent*. Do not deploy it on a production robot and expect the identifiers to
-> survive.
+> **provisional**. The pinned working-group draft model is not evidence of
+> runtime conformance or qualification for use with physical equipment.
 
 OPC 40010 describes a robot in detail — its motion device system, its axes, its power trains, its
 controller, its safety states — and defines **no motion verbs at all**. Its whole actuation surface is
@@ -924,6 +923,33 @@ no per-deployment NodeId mapping file is required.
 
 ## Robot Intent
 
+The [target inventory](../tests/Conformance/inventory/robot-intent.md) covers
+Part 16 invocations. The compiled model still uses Part 10 program controls.
+The retention and deletion behavior below applies to that build; the model
+and its state and transition identifiers are not interchangeable with the
+target declarations. Do not claim the Part 16 facet from these tests.
+
+The generated model is OPC 12001-2 draft **0.4.0** (2026-08-31), from Metaverse
+revision `ae2cf440101f16209033e82c35196edb05451e6a`. The NodeSet requires only the
+base UA model (1.05.04); OPC 40010, IA, and DI are not Robot Intent NodeSet
+dependencies. The runtime and provider qualification are separate from model
+coverage; no safety-rated function is implemented by this interface.
+
+The upstream `model/` inputs have these SHA-256 pins:
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `Opc.Ua.RobotIntent.NodeSet2.xml` | `1f3665b0bdf8b9b5aafbdacd0c203444ac56958877f1c16e8119b81954ece0f7` |
+| `Opc.Ua.RobotIntent.NodeIds.csv` | `28939afd39f79bb9c43c0bf20ee050c440cb4a5b7706a7edf1bfdbd67db0d813` |
+| `Opc.Ua.RobotIntent.Types.bsd` | `e087e7c766e091f82d4fe1eb67c1d3ea0a67b533fa11fc5ae8056d7c53207ccd` |
+| `Opc.Ua.RobotIntent.Types.xsd` | `30efc2d5b746c5745bd125685f8177817054c076a1770b31af615522fbb89987` |
+
+The [vendored generation input](../src/Opc.Ua.Robotics/Model/Opc.Ua.RobotIntent.NodeSet2.xml)
+adds only the repository's SPDX header. With LF line endings, its SHA-256 is
+`7f65b49c895651c2c445a949240d1cbd41ac8ec24898c5d88d6a99c4b7d4510b`
+and its Git blob is `caed66619ea1465d79b303be57a42ddf3d88fc88`
+(upstream blob `56fb4417634cdd031119c8c153c1e8eb433d3473`).
+
 ### Hosting a controller
 
 The hosted path is the normal path for an application server. `AddRobotIntent` registers the standalone
@@ -963,6 +989,22 @@ host.Services
 
 await host.Build().RunAsync();
 ```
+
+Implement `IRobotIntentCapabilityProvider` on the selected executor. The server calls
+`GetCapabilitiesAsync` for each controller before the controller is published. Its
+`RobotIntentProviderCapabilities.Intents` must attest every requested intent, mode,
+and per-intent feature; the separate trajectory, force, and blending flags also
+require provider support. Extra capabilities in the provider result are not
+automatically enabled. Missing or incompatible attestation fails configuration
+without registering the controller. Direct configuration, DI, and the fluent
+builder use the same check. No OPC 40010 topology is required for a standalone
+controller.
+
+`SupportedFacets` contains only explicit application claims that also pass the
+controller's structural checks. A simulator's execution capabilities are not
+evidence of safety, physical execution, or transport fencing. Real-time channels
+cannot be registered without independent fencing support. The root reports the
+pinned model's `SpecificationVersion` (`0.4.0`); it is not a deployment option.
 
 The direct-construction fallback is the same address space and the same builder, just without the
 Generic Host pipeline. A server that constructs node managers itself can register
@@ -1020,6 +1062,7 @@ static void ConfigureArmController(IIntentControllerBuilder controller)
         .WithOperationalMode(OperationalModeEnum.AutomaticExternal)
         .WithReady(true)
         .WithMaxQueueDepth(8)
+        .WithResultRetention(minimumDurationMilliseconds: 60000, maxOperations: 128, maxMissions: 32)
         .Accepts<JointMoveIntentDataType>()
         .Accepts<LinearMoveIntentDataType>()
         .Accepts<CircularMoveIntentDataType>()
@@ -1311,8 +1354,13 @@ A mission builder emits the same `IntentDataType` structures used for single sub
 steps form the base; unreleased steps form the horizon. A horizon update replaces the unreleased
 suffix while preserving the released prefix.
 
+Leave `MissionId` empty to let the controller choose an unused identifier. Use the returned
+`MissionId` on that controller for updates and cancellation. A supplied ID that the controller
+still holds returns `ParameterInvalid`, even after the mission finishes. Reuse it only after
+the old mission has been removed. Another controller can hold the same ID independently.
+
 ```csharp
-MissionDataType mission = RobotIntentBuilder.Mission("tray-42")
+MissionDataType mission = RobotIntentBuilder.Mission()
     .WithMissionUpdateId(1)
     .ReleasedStep("approach", RobotIntentBuilder
         .LinearMove(RobotIntentBuilder.Pose(0.40, -0.20, 0.90, 0, 0, 0, 1, "world"), 0.2)
@@ -1346,7 +1394,7 @@ ArrayOf<MissionStepDataType> revisedHorizon = new[]
 }.ToArrayOf();
 
 MissionUpdateOutcome update =
-    await controller.UpdateMissionAsync("tray-42", 2, revisedHorizon, ct);
+    await controller.UpdateMissionAsync(submitted.MissionId, 2, revisedHorizon, ct);
 switch (update.Result)
 {
     case MissionUpdateResultEnum.Accepted:
@@ -1358,7 +1406,7 @@ switch (update.Result)
         Console.WriteLine("The update changed a released step; rebuild from the current base.");
         break;
     case MissionUpdateResultEnum.UnknownMission:
-        Console.WriteLine("The mission has already ended or was never admitted.");
+        Console.WriteLine("This controller does not hold that mission.");
         break;
     case MissionUpdateResultEnum.Rejected:
         Console.WriteLine(update.Message.Text);
@@ -1368,7 +1416,8 @@ switch (update.Result)
 
 Transitions turn the flat list into a step graph. `MissionCondition.Always()` creates the empty
 `ContentFilter` that OPC UA defines as true; an empty `Transitions` array leaves the mission as a flat
-sequence.
+sequence. The example's `Retry` policy requires the server to advertise `RetrySupported` for
+`CallProgram`.
 
 ```csharp
 MissionDataType branched = RobotIntentBuilder.Mission("inspect-or-rework")
@@ -1417,6 +1466,38 @@ if (handle.Current.ExecutionState == ExecutionStateEnum.Retriable)
 
 `Pause` stops queue dispatch only. An intent that is already executing keeps reporting `Executing`;
 `Resume` lets queued work start again.
+
+### Result retention and client deletion
+
+Read the controller's `MinimumResultRetentionDuration` before relying on a reconnect window.
+The example above shows the defaults. The duration must be finite and positive. It stays fixed
+until restart. Each intent, retry and mission starts its own interval when it reaches `Halted`,
+including a mission cancelled before its first step. An authorized session can read the complete
+`Result` and `FinalResultData/Result` even after the submitting session closes.
+
+For recovery after a lost response, record the controller, a fresh nonempty `IntentId` and the
+submitting session's `SessionId` before calling `SubmitIntent`. Browse `Intents` via `Organizes`
+and match both `IntentId` and `SubmittingSessionId`. A missing match does not prove the request
+was refused or never executed. Do not resubmit on that assumption. Results need not survive a
+server restart.
+
+`AutoDelete` is false and `Deletable` is true. Expiry alone neither removes an invocation nor
+releases its identifier. An authorized client uses `DeleteNodes` on the invocation itself after
+the interval, not on a folder or a result variable. Deleting a mission does not delete its steps
+or make them eligible for client `Retry`. A mission reserves its identifier on that controller.
+An intent reserves its identifier across the server, as does any held retry naming it in
+`PreviousIntentId`. After reuse, matching identifiers alone do not establish historical identity.
+
+The two positive storage limits count held invocations, not queue entries. The host reserves
+space for mission steps and their possible automatic retries before committing a mission or
+horizon update. It releases unused reservations when the mission ends. Arrange for an authorized
+client to retire old results; the host never evicts them under pressure. If it cannot allocate
+the necessary slots, this implementation reports a `Bad_ResourceUnavailable` operation error
+before creating an invocation. This is a local resource limit, not `QueueFull`. The
+[target model](../tests/Conformance/sources.json) defines controller-wide `MaxInvocationSlots`
+and `AvailableInvocationSlots`, and a `ResultCapacityExceeded` refusal for admission and
+mission updates. The compiled model lacks these declarations. The local limits do not
+implement that wire contract.
 
 ### Pose maths
 
@@ -1624,8 +1705,8 @@ missions, command authority, cancellation, safety observation, capability/facet 
 channel leasing and the client handles shown above. It does not provide a safety-rated interface, a
 servo-level real-time channel, or a vendor robot driver. The facet calculator checks every structural
 requirement in clause 12.2, but behavioural requirements remain the server's attestation and require
-interop or acceptance testing to verify. The sample executor is a simulator, transition conditions are
-limited by the server-supplied `ConditionEvaluator`, and real-time channels are brokered as
+interop or acceptance testing to verify. The sample executor is a simulator, transition conditions use
+the mission condition profile, and real-time channels are brokered as
 leases rather than implemented as a cyclic transport in this package. The namespace
 `http://opcfoundation.org/UA/RobotIntent/` and all NodeIds remain provisional until the companion
 specification is ratified.
@@ -1820,6 +1901,13 @@ A server **may refuse** a cancel and says so in the `Accepted` output. Some moti
 part-way without leaving the cell worse than completing them would — a tool change mid-exchange, a
 placement mid-release.
 
+`CancelMission` and `CancelAll` check every active operation in a mission, including operations
+that start while the executor is answering `CanCancel`. If any unfinished operation refuses, the
+request leaves that mission and its operations alone. When the server accepts mission cancellation,
+it waits for all unfinished operations to reach a terminal state before publishing the mission result.
+`CancelAll` counts accepted missions and accepted intent operations separately; the count does not
+mean cleanup has finished.
+
 ### Missions
 
 A mission is an ordered sequence of intents submitted and tracked as a unit, so a supervisor can commit
@@ -1846,12 +1934,88 @@ greater than the mission's current value so two updates that crossed in flight a
 the later one wins and the earlier is rejected with `Outdated` rather than applied out of order. An
 update is applied **atomically**.
 
-Where a mission carries `Transitions`, it becomes the step-and-transition form of an IEC 61131-3
-sequential function chart. Conditions are OPC UA `ContentFilter`s — the base specification's own filter
-grammar, reused rather than invented — and `DivergenceKind` says whether exactly one transition is taken
+When the next step is unreleased, the mission reports `WaitingForRelease` (Part 10 `Running`)
+without creating an operation for that step. An accepted update that releases the next step lets
+the mission submit it for execution. `Status` and `Operation` report server observations; the server
+ignores values supplied for those fields on submission and update. The server validates replacement
+steps before advancing the revision. A refused update leaves the original horizon and revision
+intact, so a client can correct the update and retry the same revision.
+
+`ActiveStepIds` reports executing or cancelling steps, not queued steps. `CurrentStepId` identifies
+the sole active step, or is empty when there are no active steps or several. The default host
+supports parallel missions with a capable executor. `HostedParallelMissionRespectsResourceClaimsAndJoinsSelectedBranches`
+checks both the concurrent active set and the serial outcome when resource claims overlap.
+
+`HostedMissionJoinWaitsOnlyForTheSelectedPath` exercises `CTT-RI-Mission-Branching-19`
+over a local Commanding Session with a test-only facet attestation. When the entry step
+succeeds, the fallback never receives an operation. When the entry fails, the join has
+no operation while the fallback is held, and starts only after the fallback succeeds.
+This does not qualify parallel execution or production facet claims.
+
+`HostedMissionRejectsInvalidHorizonBeforeReleasingIt` verifies the server-owned step observations,
+invalid-step refusal and revision preservation over a real Session. It also checks that a waiting
+mission remains the controller's sole `ActiveMission` and that a valid release continues without
+`Resume` unless the controller is explicitly paused. In that case the release advances the revision
+but leaves the mission suspended without starting the step until `Resume`. This is partial evidence
+for `CTT-RI-Mission-Horizon-05`, `-11`, and `-14`: the fixture does not independently read Part 10
+state or the `ActiveMissions` array.
+
+The generated `UpdateMission` method takes the complete proposed `Transitions` array.
+With branching enabled, any transition touching a released step must retain its definition and
+relative order. An update may revise the unreleased graph without changing a branch already selected
+for execution; new and changed conditions must satisfy the mission-condition profile.
+The high-level step-update helper sends an empty transition array, so it remains suitable for
+sequential missions only.
+
+`HorizonGraphRevisionPreservesTheBaseAndPendingBranch` gives partial evidence for
+`CTT-RI-Mission-Horizon-08`, `-10`, and `-13`: it checks reordered or added protected transitions,
+a removed protected target, an invalid condition, and a valid horizon edit. It does not execute
+the full wire procedures.
+
+When `MissionBranchingSupported` is false, the server neither validates nor stores submitted
+`Transitions`. It still validates the steps and executes them sequentially.
+
+With branching enabled, a mission that carries `Transitions` becomes the step-and-transition form
+of an IEC 61131-3 sequential function chart. Conditions are OPC UA `ContentFilter`s — the base
+specification's own filter grammar — and `DivergenceKind` says whether exactly one transition is taken
 (`Alternative`, evaluated in array order so two clients predict the same branch) or all of them are
 (`Parallel`). Per-step `ErrorPolicy` covers `Abort`, `Retry`, `Skip`, `Fallback` and `Compensate`. An
-empty `Transitions` array leaves the mission as a flat sequence.
+empty `Transitions` array leaves the mission as a flat sequence. The server refuses a mission or
+horizon update that assigns `Retry` to a step whose intent type does not advertise `RetrySupported`.
+For an admitted step, only a `Retriable` outcome starts a new attempt. The server fixes the retry
+limit before the first attempt; a `Failed` outcome does not start a retry. Parallel missions use
+`Buffered` steps and require an `IParallelIntentExecutor` with capacity for concurrent work.
+The host runs eligible selected branches together only when their resource claims are disjoint
+and their blocking modes permit it. An exclusive or conflicting claim waits; a join starts once
+the incoming paths are resolved and every selected predecessor has completed.
+
+The host validates the complete mission-condition profile at admission, including unused filter
+elements. Only the model-qualified completion fields, supported scalar literals, and forward
+element references are valid operands. The default evaluator reads the completed attempt's fixed
+record, not the address space, and reports `ConditionEvaluationFailed` rather than choosing an
+alternate branch when a required expression cannot be evaluated.
+`MissionValidatesEveryConditionElement` and `MissionConditionsReadTypedCompletionFields` give
+in-process evidence for parts of `CTT-RI-Mission-Branching-16` and `-17`, not the complete wire
+procedures.
+
+In a mission graph, the entry is the lowest-sequence step and cannot be a transition or recovery
+target. A `Fallback` or `Compensate` target must declare `Abort`, have a single owner and have no
+normal incoming transition. The server rejects cycles formed by normal and recovery edges together.
+A sequential mission skips dedicated recovery steps unless the owning step fails and selects them.
+A pending recovery keeps its selected step identifier across horizon revisions, even if its position
+changes. An update cannot reclassify a released step as ordinary or recovery-only.
+
+When a parallel branch fails with `Abort` or `Compensate`, the host requests cancellation of the
+other unfinished operations and waits for them to stop. A branch that fails while stopping can
+still select its own compensation. The host runs the selected compensations one at a time in
+failure order, even if an earlier recovery fails or another branch chooses `Abort`. A cancelled
+step does not select recovery, and accepted mission cancellation stops further dispatch.
+
+Terminal missions publish the same `MissionResultDataType` at `Result` and `FinalResultData.Result`.
+The result counts completed steps, not attempts. The first failure that stops the mission remains
+the cause. The result's compensation fields describe only the recovery selected by that failure.
+Each additional recovery has its own step `Status` and `Operation`. The client exposes the typed result in
+`MissionSnapshot.Result` and rejects a terminal mission without a valid structured result.
 
 Where a step has outgoing transitions and none of their conditions holds, the mission terminates `Failed` with
 `NoTransition` (`IntentFailureEnum` value 20). The same outcome is reported if the selected transition target no
@@ -1863,6 +2027,11 @@ At most one Session at a time holds command authority over a controller, and onl
 submit. Authority is released automatically when the holding Session closes, so a crashed client does
 not lock a robot permanently. Reading, browsing and subscribing require no authority: observation is
 always permitted.
+
+Once the server permits and decodes a `SubmitIntent` call, it checks command
+authority before reading the safety provider. A non-holder receives a Good call
+with `ControlNotOwned`, no identifier, and a null operation. The server rechecks
+authority before admitting work because the holder may change during a safety read.
 
 > Command authority arbitrates between OPC UA clients. It is **not** the single point of control that
 > ISO 10218-2 requires — that concerns mutual exclusion of remote command and local manual control and

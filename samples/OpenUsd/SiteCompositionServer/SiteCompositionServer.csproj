@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>$(AppTargetFrameworks)</TargetFrameworks>
@@ -24,6 +26,7 @@
        themselves are composed from the subordinate servers at runtime, so this
        layer deliberately contains no pump and no generator geometry. -->
   <ItemGroup>
+    <Compile Include="..\Shared\SampleOpenUsdStage.cs" Link="SampleOpenUsdStage.cs" />
     <EmbeddedResource Include="Assets\Site.usda"><LogicalName>Site.usda</LogicalName></EmbeddedResource>
   </ItemGroup>
 </Project>

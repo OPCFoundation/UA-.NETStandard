@@ -288,12 +288,12 @@ namespace Opc.Ua.Types.Tests.Wot
                     ["uav:unitProperty"] = "/properties/Value",
                     ["forms"] = Forms("https://source.test/plain")
                 };
-                plan["properties"]!["picked"]!["tm:ref"] = UriVariableReviewSourceHref + "#/properties/Reading";
+                plan["properties"]!["picked"]!["wot:ref"] = UriVariableReviewSourceHref + "#/properties/Reading";
             }
             else
             {
                 plan.Remove("properties");
-                plan["uav:projects"]![0]!["uav:selectAll"] = true;
+                plan["wot:projects"]![0]!["wot:selectAll"] = true;
             }
 
             WotConversionResult<WotDocument> result = await ResolveUriVariableReviewAsync(
@@ -399,11 +399,11 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             JsonObject plan = JsonNode.Parse("""
                 {
-                  "@type": ["Thing", "uav:projection"],
+                  "@type": ["Thing", "wot:projection"],
                   "title": "Independent bounded review",
-                  "uav:scenario": "urn:review:bounded",
-                  "uav:projects": [{
-                    "uav:sourceName": "s",
+                  "wot:scenario": "urn:review:bounded",
+                  "wot:projects": [{
+                    "wot:sourceName": "s",
                     "href": "https://origin.test/source.td.json",
                     "type": "application/td+json"
                   }],
@@ -412,13 +412,13 @@ namespace Opc.Ua.Types.Tests.Wot
                   "security": "none",
                   "securityDefinitions": {"none": {"scheme": "nosec"}},
                   "properties": {
-                    "picked": {"tm:ref": "https://origin.test/source.td.json#/properties/Value"}
+                    "picked": {"wot:ref": "https://origin.test/source.td.json#/properties/Value"}
                   }
                 }
                 """)!.AsObject();
             if (host)
             {
-                plan["uav:projects"]![0]!["uav:routing"] = "projection";
+                plan["wot:projects"]![0]!["wot:routing"] = "projection";
                 plan["properties"]!["picked"]!["forms"] = new JsonArray(new JsonObject
                 {
                     ["href"] = "https://host.test/{device}",

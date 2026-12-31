@@ -4,31 +4,33 @@
     {
       "tm": "https://www.w3.org/2019/wot/tm#",
       "ua": "http://opcfoundation.org/UA/",
-      "uav": "http://opcfoundation.org/UA/WoT-Binding/"
+      "uav": "http://opcfoundation.org/UA/WoT-Binding/",
+      "wot": "http://opcfoundation.org/UA/WoT#"
     }
   ],
   "@type": [
     "Thing",
-    "uav:projection",
+    "wot:projection",
     "dataset"
   ],
+  "base": "https://opcfoundation.org/UA/WotAggregation/Documents/",
   "id": "urn:opcfoundation.org:UA:WotAggregation:Asset:Pump1:ConditionData",
   "properties": {
     "BearingTemperature": {
       "@type": "dataPoint",
-      "tm:ref": "pump1-members#/properties/BearingTemperature"
+      "wot:ref": "pump1-members#/properties/BearingTemperature"
     },
     "NumberOfStarts": {
       "@type": "dataPoint",
-      "tm:ref": "pump1-members#/properties/NumberOfStarts"
+      "wot:ref": "pump1-members#/properties/NumberOfStarts"
     },
     "PumpEfficiency": {
       "@type": "dataPoint",
-      "tm:ref": "pump1-members#/properties/PumpEfficiency"
+      "wot:ref": "pump1-members#/properties/PumpEfficiency"
     },
     "PumpPowerInput": {
       "@type": "dataPoint",
-      "tm:ref": "pump1-members#/properties/PumpPowerInput"
+      "wot:ref": "pump1-members#/properties/PumpPowerInput"
     }
   },
   "security": "nosec_sc",
@@ -38,13 +40,13 @@
     }
   },
   "title": "ConditionData",
-  "uav:projects": [
+  "wot:projects": [
     {
       "href": "pump1-members",
       "type": "application/td+json",
-      "uav:routing": "source",
-      "uav:sourceName": "pump1-members"
+      "wot:routing": "source",
+      "wot:sourceName": "pump1-members"
     }
   ],
-  "uav:scenario": "urn:opcfoundation.org:UA:WotAggregation:AssetManagement"
+  "wot:scenario": "urn:opcfoundation.org:UA:WotAggregation:AssetManagement"
 }

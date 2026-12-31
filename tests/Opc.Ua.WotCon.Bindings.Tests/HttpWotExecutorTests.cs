@@ -52,7 +52,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             {
                 if (path == "/prop" && method == "GET")
                 {
-                    return TestHttpResponse.Json(200, store.GetValueOrDefault("/prop", "0"));
+                    return TestHttpResponse.Json(200, store["/prop"]);
                 }
                 if (path == "/prop" && method == "PUT")
                 {
@@ -203,7 +203,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             var store = new ConcurrentDictionary<string, string>();
             store["/prop"] = "1";
             using var server = new TestHttpServer((method, path, body) =>
-                TestHttpResponse.Json(200, store.GetValueOrDefault("/prop", "0")));
+                TestHttpResponse.Json(200, store["/prop"]));
 
             string td = "{\"@context\":\"https://www.w3.org/2022/wot/td/v1.1\",\"title\":\"t\"," +
                 "\"properties\":{\"w\":{\"type\":\"number\",\"observable\":true,\"forms\":[{\"href\":\"" +

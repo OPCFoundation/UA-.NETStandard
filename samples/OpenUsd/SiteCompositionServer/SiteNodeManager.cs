@@ -2,22 +2,41 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
+using Opc.Ua.OpenUsd.Samples;
 using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.Server;
 using Opc.Ua.Server.Fluent;
+using Opc.Ua.Server.Hosting;
 using Opc.Ua.Server.NodeManager;
 using Opc.Ua.XRegistry;
 
 namespace SiteComposition
 {
+    /// <summary>
+    /// Registers the hosted stage for the site composition sample.
+    /// </summary>
+    public static class SiteOpenUsdHosting
+    {
+        /// <summary>
+        /// The site serves only the shell. Each subordinate server serves its own geometry.
+        /// </summary>
+        internal static SampleOpenUsdStage Stage { get; } = new("site", "SiteStage", [("Site.usda", [])]);
+
+        /// <summary>
+        /// Adds the sample's Registry and hosted stage.
+        /// </summary>
+        public static IOpcUaServerBuilder AddSiteOpenUsd(this IOpcUaServerBuilder builder)
+        {
+            return Stage.Register(builder);
+        }
+    }
+
     /// <summary>
     /// Runtime options for the site composition sample.
     /// </summary>
@@ -29,9 +48,29 @@ namespace SiteComposition
         public string? PumpServerEndpointUrl { get; set; }
 
         /// <summary>
+        /// Application URI of the server that owns the selected pump.
+        /// </summary>
+        public string? PumpServerUri { get; set; }
+
+        /// <summary>
+        /// Exact URI-qualified identifier of the pump to compose.
+        /// </summary>
+        public ExpandedNodeId PumpComponentId { get; set; }
+
+        /// <summary>
         /// Gets or sets the endpoint of the server that owns the generator sets.
         /// </summary>
         public string? GeneratorServerEndpointUrl { get; set; }
+
+        /// <summary>
+        /// Application URI of the server that owns the selected generating set.
+        /// </summary>
+        public string? GeneratorServerUri { get; set; }
+
+        /// <summary>
+        /// Exact URI-qualified identifier of the generating set to compose.
+        /// </summary>
+        public ExpandedNodeId GeneratorComponentId { get; set; }
     }
 
     /// <summary>
@@ -42,10 +81,8 @@ namespace SiteComposition
     /// <para>
     /// This is the SCADA-level counterpart to a device server. It publishes a site
     /// stage - ground, buildings, lighting and a control-room camera - and declares
-    /// one cross-server component binding per subordinate server. A connector run
-    /// with federation enabled opens a session to each of those servers, discovers
-    /// their representations and drives their bindings into the same stage, so one
-    /// scene shows machines owned by three different servers, live.
+    /// one cross-server component binding per explicitly identified device. A connector
+    /// with federation enabled verifies the owner and selects just that device's representation.
     /// </para>
     /// <para>
     /// Nothing is mirrored. The site server never proxies a subordinate's address
@@ -56,7 +93,6 @@ namespace SiteComposition
     /// </remarks>
     public sealed partial class SiteNodeManager : FluentNodeManagerBase
     {
-        private const string SiteRootLayerIdentifier = "Site.usda";
         private const string SitePrimPath = "/Site";
         private const string PumpHallPrimPath = "/Site/PumpHall";
         private const string PowerhousePrimPath = "/Site/Powerhouse";
@@ -72,6 +108,11 @@ namespace SiteComposition
         private OpenUsdRootState? m_openUsdRoot;
         private OpenUsdStageState? m_siteStage;
         private FolderState? m_areas;
+
+        /// <summary>
+        /// Gets the sample's explicitly configured native Registry mount provider.
+        /// </summary>
+        internal IOpenUsdHostedStageProvider? OpenUsdMounts { get; init; }
 
         /// <summary>
         /// Initialises a new <see cref="SiteNodeManager"/>.
@@ -97,21 +138,6 @@ namespace SiteComposition
         private ushort SiteNamespaceIndex => NamespaceIndexes[0];
 
         /// <inheritdoc/>
-        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
-        {
-            base.DefineAddressSpace(definition);
-            definition.AddNodes(CreatePredefinedNodes);
-        }
-
-        private static NodeStateCollection CreatePredefinedNodes(ISystemContext context)
-        {
-            var nodes = new NodeStateCollection();
-            nodes.AddOpcUaXRegistry(context);
-            nodes.AddOpcUaOpenUsd(context);
-            return nodes;
-        }
-
-        /// <inheritdoc/>
         protected override async ValueTask ConfigureAsync(
             INodeManagerBuilder builder,
             CancellationToken cancellationToken)
@@ -119,8 +145,6 @@ namespace SiteComposition
             MaterialiseSiteTopology(builder);
             await MaterialiseOpenUsdFacilityAsync(cancellationToken).ConfigureAwait(false);
             await MaterialiseCrossServerCompositionAsync(cancellationToken).ConfigureAwait(false);
-
-            await LinkOpenUsdRootToServerAsync(cancellationToken).ConfigureAwait(false);
 
             m_log.SiteAddressSpaceReady(
                 m_options.PumpServerEndpointUrl ?? "(none)",
@@ -190,15 +214,11 @@ namespace SiteComposition
         }
 
         /// <summary>
-        /// Declares one cross-server component binding per subordinate server.
+        /// Declares one cross-server component binding per configured device.
         /// </summary>
         /// <remarks>
-        /// The binding carries the endpoint of the server that owns the machines.
-        /// A connector without federation still composes the placeholder prim and
-        /// renders the site shell; with federation it opens a session to each named
-        /// server and brings that server's machines in live. Failing closed on the
-        /// client rather than the server is deliberate - the site server can
-        /// advertise where the machines are without dictating that anyone connect.
+        /// The binding names the owning application and component Object; the endpoint
+        /// is only a connection hint. The base site shell is independent of federation.
         /// </remarks>
         private async ValueTask MaterialiseCrossServerCompositionAsync(
             CancellationToken cancellationToken)
@@ -213,14 +233,9 @@ namespace SiteComposition
                 m_areas, m_siteStage.NodeId, SitePrimPath, ns);
 
             AddSubordinate(site, ns, "PumpHall", s_pumpComponentId, PumpHallPrimPath,
-                m_options.PumpServerEndpointUrl);
+                m_options.PumpServerUri, m_options.PumpComponentId, m_options.PumpServerEndpointUrl);
             AddSubordinate(site, ns, "Powerhouse", s_generatorComponentId, PowerhousePrimPath,
-                m_options.GeneratorServerEndpointUrl);
-
-            if (m_openUsdRoot?.Representations is FolderState registry)
-            {
-                site.RegisterInDiscovery(registry);
-            }
+                m_options.GeneratorServerUri, m_options.GeneratorComponentId, m_options.GeneratorServerEndpointUrl);
 
             // The representation is built after its owner was registered, so it has
             // to register its own subtree - otherwise it browses from nowhere and a
@@ -228,6 +243,11 @@ namespace SiteComposition
             SystemContext.AssignInstanceChildNodeIds(site);
             await AddressSpace.AddNodeAsync(site, cancellationToken)
                 .ConfigureAwait(false);
+            if (m_openUsdRoot?.Representations is FolderState registry)
+            {
+                await AddressSpace.AddReferenceAsync(site.NodeId, ReferenceTypeIds.Organizes, true, registry.NodeId,
+                    cancellationToken).ConfigureAwait(false);
+            }
         }
 
         /// <summary>
@@ -238,32 +258,40 @@ namespace SiteComposition
         /// <param name="name">Binding name.</param>
         /// <param name="definitionId">Stable binding definition id.</param>
         /// <param name="primPath">Scope the subordinate's machines land in.</param>
-        /// <param name="endpointUrl">Endpoint of the owning server.</param>
+        /// <param name="serverUri">Application URI of the owning server.</param>
+        /// <param name="componentId">URI-qualified identifier of the concrete device.</param>
+        /// <param name="endpointUrl">Optional connection hint.</param>
         private void AddSubordinate(
             OpenUsdRepresentationState site,
             ushort ns,
             string name,
             Guid definitionId,
             string primPath,
+            string? serverUri,
+            ExpandedNodeId componentId,
             string? endpointUrl)
         {
-            if (string.IsNullOrEmpty(endpointUrl))
+            if (string.IsNullOrEmpty(serverUri) && componentId.IsNull && string.IsNullOrEmpty(endpointUrl))
             {
                 return;
+            }
+            if (!Uri.TryCreate(serverUri, UriKind.Absolute, out _) ||
+                componentId.IsNull ||
+                string.IsNullOrEmpty(componentId.NamespaceUri) ||
+                componentId.ServerIndex != 0)
+            {
+                throw new InvalidOperationException("Site federation requires an exact application URI and Object ID.");
             }
             site.AddComponentBinding(
                 SystemContext,
                 ns,
                 name,
+                componentId,
                 definitionId,
-                OpenUsdCardinalityEnum.Many,
-                OpenUsdCompositionArcEnum.Reference,
+                OpenUsdCardinalityEnum.One,
+                OpenUsdCompositionArcEnum.Child,
                 primPath,
-                componentRepresentation: default,
-                assetReference: null,
-                dynamic: false,
-                changeEventSource: default,
-                componentServerUri: endpointUrl,
+                componentServerUri: serverUri,
                 componentEndpointUrl: endpointUrl);
         }
 
@@ -273,104 +301,8 @@ namespace SiteComposition
         /// <param name="cancellationToken">Cancellation token.</param>
         private async ValueTask MaterialiseOpenUsdFacilityAsync(CancellationToken cancellationToken)
         {
-            try
-            {
-                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-
-                OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
-                    null!, new QualifiedName("OpenUSD", ns));
-                root.NodeId = new NodeId("OpenUSD", ns);
-
-                FolderState stages = root.Stages ?? root.CreateOrReplaceStages(SystemContext, null!);
-                _ = root.Representations ?? root.CreateOrReplaceRepresentations(SystemContext, null!);
-
-                m_siteStage = SystemContext.CreateInstanceOfOpenUsdStageType(
-                    stages, new QualifiedName("SiteStage", ns));
-                m_siteStage.ReferenceTypeId = ReferenceTypeIds.Organizes;
-                stages.AddChild(m_siteStage);
-                m_siteStage.CreateOrReplaceRootLayerIdentifier(SystemContext, null!)
-                    .Value = SiteRootLayerIdentifier;
-
-                List<ServedAsset> served = LoadServedAssets();
-                byte[] rootLayerBytes = served
-                    .Find(a => a.Kind == OpenUsdAssetKindEnum.RootLayer)!.Bytes;
-                byte[] digest;
-#pragma warning disable CA1850 // Prefer static HashData (net48/netstandard2.0 compatibility)
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                {
-                    digest = sha.ComputeHash(rootLayerBytes);
-                }
-#pragma warning restore CA1850
-                m_siteStage.CreateOrReplaceRootLayerDigest(SystemContext, null!)
-                    .Value = (ByteString)digest;
-                m_siteStage.CreateOrReplaceRootLayerDigestAlgorithm(SystemContext, null!)
-                    .Value = OpenUsdDigestAlgorithmEnum.Sha256;
-
-                root.AddReference(ReferenceTypeIds.HasComponent, true, Opc.Ua.ObjectIds.Server);
-                UsdAssetDelivery.AttachStageAssets(SystemContext, m_siteStage, ns, served, "site");
-
-                SystemContext.AssignInstanceChildNodeIds(root);
-                await AddressSpace.AddNodeAsync(root, cancellationToken)
-                    .ConfigureAwait(false);
-                m_openUsdRoot = root;
-            }
-            catch (Exception ex)
-            {
-                m_siteStage = null;
-                m_openUsdRoot = null;
-                m_log.OpenUsdFacilityFailed(ex);
-            }
-        }
-
-        /// <summary>
-        /// Loads the site shell layer this server serves.
-        /// </summary>
-        /// <returns>The served asset closure.</returns>
-        /// <remarks>
-        /// Only the site shell. The machine geometry belongs to the subordinate
-        /// servers, which serve their own component assets to the same connector.
-        /// </remarks>
-        private static List<ServedAsset> LoadServedAssets()
-        {
-            return
-            [
-                new ServedAsset("Site.usda", OpenUsdAssetKindEnum.RootLayer, ReadEmbeddedAsset("Site.usda"))
-            ];
-        }
-
-        /// <summary>
-        /// Reads one embedded USD layer.
-        /// </summary>
-        /// <param name="resourceName">Logical resource name.</param>
-        /// <returns>The layer bytes, or an empty array when absent.</returns>
-        private static byte[] ReadEmbeddedAsset(string resourceName)
-        {
-            using Stream? s = typeof(SiteNodeManager).Assembly.GetManifestResourceStream(resourceName);
-            if (s == null)
-            {
-                return [];
-            }
-            using var ms = new MemoryStream();
-            s.CopyTo(ms);
-            return ms.ToArray();
-        }
-
-        /// <summary>
-        /// Makes the OpenUSD facility browsable from the Server Object.
-        /// </summary>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        private async ValueTask LinkOpenUsdRootToServerAsync(CancellationToken cancellationToken)
-        {
-            if (m_openUsdRoot == null)
-            {
-                return;
-            }
-            await AddressSpace.AddReferenceAsync(
-                Opc.Ua.ObjectIds.Server,
-                ReferenceTypeIds.HasComponent,
-                false,
-                m_openUsdRoot.NodeId,
-                cancellationToken).ConfigureAwait(false);
+            (m_openUsdRoot, m_siteStage) = await SiteOpenUsdHosting.Stage
+                .PublishAsync(OpenUsdMounts, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -391,6 +323,7 @@ namespace SiteComposition
     public sealed class SiteNodeManagerFactory : IAsyncNodeManagerFactory
     {
         private readonly IOptions<SiteCompositionOptions>? m_options;
+        private readonly IOpenUsdHostedStageProvider? m_openUsdMounts;
 
         /// <summary>
         /// Initialises a factory without options.
@@ -403,9 +336,12 @@ namespace SiteComposition
         /// Initialises a factory with sample options.
         /// </summary>
         /// <param name="options">Sample options.</param>
-        public SiteNodeManagerFactory(IOptions<SiteCompositionOptions>? options)
+        /// <param name="openUsdMounts">Explicit host Registry mounts for staged asset delivery.</param>
+        public SiteNodeManagerFactory(
+            IOptions<SiteCompositionOptions>? options, IOpenUsdHostedStageProvider? openUsdMounts = null)
         {
             m_options = options;
+            m_openUsdMounts = openUsdMounts;
         }
 
         /// <inheritdoc/>
@@ -423,7 +359,10 @@ namespace SiteComposition
             CancellationToken cancellationToken = default)
         {
 #pragma warning disable CA2000 // ownership transferred to server
-            IAsyncNodeManager nodeManager = new SiteNodeManager(server, configuration, m_options);
+            IAsyncNodeManager nodeManager = new SiteNodeManager(server, configuration, m_options)
+            {
+                OpenUsdMounts = m_openUsdMounts
+            };
 #pragma warning restore CA2000
             return new ValueTask<IAsyncNodeManager>(nodeManager);
         }
@@ -456,11 +395,5 @@ namespace SiteComposition
             Message = "Site composition ready. Pump server: {PumpServer}. Generator server: {GeneratorServer}.")]
         public static partial void SiteAddressSpaceReady(
             this ILogger logger, string pumpServer, string generatorServer);
-
-        [LoggerMessage(
-            EventId = SiteCompositionServerEventIds.SiteNodeManager + 1,
-            Level = LogLevel.Error,
-            Message = "Failed to materialise the OpenUSD facility.")]
-        public static partial void OpenUsdFacilityFailed(this ILogger logger, Exception exception);
     }
 }

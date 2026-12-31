@@ -69,7 +69,14 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(ServiceResult.IsGood(result.ServiceResult), Is.True);
                 Assert.That(result.GroupNodeId.IsNull, Is.False);
                 Assert.That(group, Is.Not.Null);
-                Assert.That(group!.GroupId!.Value, Is.EqualTo("schemas"));
+                Assert.That(group!.BrowseName,
+                    Is.EqualTo(new QualifiedName("schemas", RegistryNodeId(nm).NamespaceIndex)));
+                Assert.That(group.Parent, Is.TypeOf<GroupCollectionState>());
+                var collection = (GroupCollectionState)group.Parent!;
+                Assert.That(collection.CollectionName!.Value, Is.EqualTo("groups"));
+                Assert.That(collection.Parent, Is.SameAs(nm.Find(RegistryNodeId(nm))));
+                Assert.That(group.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
+                Assert.That(collection.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
                 Assert.That(group.Epoch!.Value, Is.EqualTo(1u));
                 Assert.That(group.CreateResource, Is.Not.Null,
                     "The group exposes the model's resource lifecycle.");
@@ -158,7 +165,7 @@ namespace Opc.Ua.XRegistry.Tests
             XRegistryRegistrationNodeManager nm,
             string groupId)
         {
-            return nm.OnCreateGroupAsync(nm.SystemContext, null!, NodeId.Null, groupId, CancellationToken.None);
+            return nm.OnCreateGroupAsync(nm.SystemContext, null!, RegistryNodeId(nm), groupId, CancellationToken.None);
         }
 
         private static ValueTask<GetOrCreateGroupMethodStateResult> GetOrCreateGroupAsync(
@@ -166,7 +173,7 @@ namespace Opc.Ua.XRegistry.Tests
             string groupId)
         {
             return nm.OnGetOrCreateGroupAsync(
-                nm.SystemContext, null!, NodeId.Null, groupId, CancellationToken.None);
+                nm.SystemContext, null!, RegistryNodeId(nm), groupId, CancellationToken.None);
         }
 
         private static NodeId RegistryNodeId(XRegistryRegistrationNodeManager nm)
@@ -185,11 +192,11 @@ namespace Opc.Ua.XRegistry.Tests
             return nm;
         }
 
-        private static XRegistryRegistrationNodeManager CreateNodeManager(XRegistryServerOptions options)
+        private static RegistrationTestOwner CreateNodeManager(XRegistryServerOptions options)
         {
             Mock<IServerInternal> server =
                 XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri);
-            return new XRegistryRegistrationNodeManager(server.Object.AsNodeProviderContext(), null!, options);
+            return new RegistrationTestOwner(server.Object.AsNodeProviderContext(), null!, options);
         }
     }
 }

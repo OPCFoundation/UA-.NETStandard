@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- OPC UA - OpenUSD Scene Materialization companion model. PROVISIONAL NodeIds and namespace (final IDs assigned by the OPC Foundation / working group). -->
+<!-- OpenUSD - Part 2: Scene Materialization companion model. -->
 <UANodeSet xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd" xmlns="http://opcfoundation.org/UA/2011/03/UANodeSet.xsd">
   <NamespaceUris>
     <Uri>http://opcfoundation.org/UA/OpenUSD/Scene/</Uri>
   </NamespaceUris>
   <Models>
-    <Model ModelUri="http://opcfoundation.org/UA/OpenUSD/Scene/" Version="0.2.0" PublicationDate="2026-07-25T00:00:00Z">
-      <RequiredModel ModelUri="http://opcfoundation.org/UA/" Version="1.05.04" PublicationDate="2023-12-15T00:00:00Z" />
+    <Model ModelUri="http://opcfoundation.org/UA/OpenUSD/Scene/" XmlSchemaUri="http://opcfoundation.org/UA/OpenUSD/Scene/Types.xsd" Version="1.0.0-rc2" PublicationDate="2026-11-10T00:00:00Z" ModelVersion="1.0.0-rc2">
+      <RequiredModel ModelUri="http://opcfoundation.org/UA/" XmlSchemaUri="http://opcfoundation.org/UA/2008/02/Types.xsd" Version="1.05.04" PublicationDate="2024-12-01T00:00:00Z" ModelVersion="1.5.4" />
     </Model>
   </Models>
   <Aliases>
@@ -34,1208 +34,1868 @@
     <Alias Alias="Aggregates">i=44</Alias>
     <Alias Alias="NonHierarchicalReferences">i=32</Alias>
     <Alias Alias="HasInterface">i=17603</Alias>
+    <Alias Alias="HasEncoding">i=38</Alias>
+    <Alias Alias="HasDescription">i=39</Alias>
     <Alias Alias="Mandatory">i=78</Alias>
     <Alias Alias="Optional">i=80</Alias>
     <Alias Alias="OptionalPlaceholder">i=11508</Alias>
   </Aliases>
-  <UADataType NodeId="ns=1;i=3001" BrowseName="1:UsdSpecifierEnum">
+  <UADataType NodeId="ns=1;i=1" BrowseName="1:UsdSpecifierEnum">
     <DisplayName>UsdSpecifierEnum</DisplayName>
-    <Description>USD prim specifier kind.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>Specifier of a USD *Prim*.</Description>
+    <Category>OUS-SceneStructure</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=3901</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=2</Reference>
     </References>
-    <Definition Name="UsdSpecifierEnum"><Field Name="Def" Value="0"/><Field Name="Over" Value="1"/><Field Name="Class" Value="2"/></Definition>
+    <Definition Name="UsdSpecifierEnum"><Field Name="Def" Value="0"><Description>A concrete *Prim* definition.</Description></Field><Field Name="Over" Value="1"><Description>Opinions that do not establish a concrete *Prim* definition.</Description></Field><Field Name="Class" Value="2"><Description>An abstract *Prim* whose opinions can be composed onto other *Prim* instances.</Description></Field></Definition>
   </UADataType>
-  <UAVariable NodeId="ns=1;i=3901" BrowseName="1:EnumStrings" ParentNodeId="ns=1;i=3001" DataType="LocalizedText" ValueRank="1" ArrayDimensions="3">
+  <UAVariable NodeId="ns=1;i=2" BrowseName="EnumStrings" ParentNodeId="ns=1;i=1" DataType="LocalizedText" ValueRank="1" ArrayDimensions="3">
     <DisplayName>EnumStrings</DisplayName>
     <References>
       <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=3001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1</Reference>
     </References>
     <Value><uax:ListOfLocalizedText xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd"><uax:LocalizedText><uax:Text>Def</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Over</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Class</uax:Text></uax:LocalizedText></uax:ListOfLocalizedText></Value>
   </UAVariable>
-  <UADataType NodeId="ns=1;i=3002" BrowseName="1:UsdVariabilityEnum">
+  <UADataType NodeId="ns=1;i=3" BrowseName="1:UsdVariabilityEnum">
     <DisplayName>UsdVariabilityEnum</DisplayName>
     <Description>USD attribute variability.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Category>OUS-SceneStructure</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=3902</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=4</Reference>
     </References>
-    <Definition Name="UsdVariabilityEnum"><Field Name="Varying" Value="0"/><Field Name="Uniform" Value="1"/></Definition>
+    <Definition Name="UsdVariabilityEnum"><Field Name="Varying" Value="0"><Description>The attribute is intended to allow time samples or splines.</Description></Field><Field Name="Uniform" Value="1"><Description>The attribute is intended to have only a default value.</Description></Field></Definition>
   </UADataType>
-  <UAVariable NodeId="ns=1;i=3902" BrowseName="1:EnumStrings" ParentNodeId="ns=1;i=3002" DataType="LocalizedText" ValueRank="1" ArrayDimensions="2">
+  <UAVariable NodeId="ns=1;i=4" BrowseName="EnumStrings" ParentNodeId="ns=1;i=3" DataType="LocalizedText" ValueRank="1" ArrayDimensions="2">
     <DisplayName>EnumStrings</DisplayName>
     <References>
       <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=3002</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=3</Reference>
     </References>
     <Value><uax:ListOfLocalizedText xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd"><uax:LocalizedText><uax:Text>Varying</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Uniform</uax:Text></uax:LocalizedText></uax:ListOfLocalizedText></Value>
   </UAVariable>
-  <UADataType NodeId="ns=1;i=3003" BrowseName="1:UsdPrimKindEnum">
+  <UADataType NodeId="ns=1;i=5" BrowseName="1:UsdPrimKindEnum">
     <DisplayName>UsdPrimKindEnum</DisplayName>
     <Description>USD model kind metadata.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Category>OUS-SceneStructure</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=3903</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=6</Reference>
     </References>
-    <Definition Name="UsdPrimKindEnum"><Field Name="Unspecified" Value="0"/><Field Name="Model" Value="1"/><Field Name="Group" Value="2"/><Field Name="Assembly" Value="3"/><Field Name="Component" Value="4"/><Field Name="Subcomponent" Value="5"/></Definition>
+    <Definition Name="UsdPrimKindEnum"><Field Name="Unspecified" Value="0"><Description>The composed kind token is empty.</Description></Field><Field Name="Model" Value="1"><Description>The standard model kind token.</Description></Field><Field Name="Group" Value="2"><Description>A model that contains other models.</Description></Field><Field Name="Assembly" Value="3"><Description>A significant group model, often a published asset.</Description></Field><Field Name="Component" Value="4"><Description>A terminal model in the model hierarchy.</Description></Field><Field Name="Subcomponent" Value="5"><Description>A significant subtree within a component model.</Description></Field></Definition>
   </UADataType>
-  <UAVariable NodeId="ns=1;i=3903" BrowseName="1:EnumStrings" ParentNodeId="ns=1;i=3003" DataType="LocalizedText" ValueRank="1" ArrayDimensions="6">
+  <UAVariable NodeId="ns=1;i=6" BrowseName="EnumStrings" ParentNodeId="ns=1;i=5" DataType="LocalizedText" ValueRank="1" ArrayDimensions="6">
     <DisplayName>EnumStrings</DisplayName>
     <References>
       <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=3003</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=5</Reference>
     </References>
     <Value><uax:ListOfLocalizedText xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd"><uax:LocalizedText><uax:Text>Unspecified</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Model</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Group</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Assembly</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Component</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Subcomponent</uax:Text></uax:LocalizedText></uax:ListOfLocalizedText></Value>
   </UAVariable>
-  <UADataType NodeId="ns=1;i=3004" BrowseName="1:UsdListOpTypeEnum">
+  <UADataType NodeId="ns=1;i=7" BrowseName="1:UsdListOpTypeEnum">
     <DisplayName>UsdListOpTypeEnum</DisplayName>
-    <Description>USD list operation position/type.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>USD operation that applies the specified items to a list.</Description>
+    <Category>OUS-CompositionProvenance</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=3904</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=8</Reference>
     </References>
-    <Definition Name="UsdListOpTypeEnum"><Field Name="Explicit" Value="0"/><Field Name="Prepend" Value="1"/><Field Name="Append" Value="2"/><Field Name="Delete" Value="3"/><Field Name="Ordered" Value="4"/></Definition>
+    <Definition Name="UsdListOpTypeEnum"><Field Name="Explicit" Value="0"><Description>Replacement of the composed list with the specified items.</Description></Field><Field Name="Prepend" Value="1"><Description>Placement of the specified items at the beginning of the list.</Description></Field><Field Name="Append" Value="2"><Description>Placement of the specified items at the end of the list.</Description></Field><Field Name="Delete" Value="3"><Description>Removal of the specified items from the list.</Description></Field><Field Name="Ordered" Value="4"><Description>Reordering of the specified items using the legacy ordering operation.</Description></Field></Definition>
   </UADataType>
-  <UAVariable NodeId="ns=1;i=3904" BrowseName="1:EnumStrings" ParentNodeId="ns=1;i=3004" DataType="LocalizedText" ValueRank="1" ArrayDimensions="5">
+  <UAVariable NodeId="ns=1;i=8" BrowseName="EnumStrings" ParentNodeId="ns=1;i=7" DataType="LocalizedText" ValueRank="1" ArrayDimensions="5">
     <DisplayName>EnumStrings</DisplayName>
     <References>
       <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=3004</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=7</Reference>
     </References>
     <Value><uax:ListOfLocalizedText xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd"><uax:LocalizedText><uax:Text>Explicit</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Prepend</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Append</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Delete</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Ordered</uax:Text></uax:LocalizedText></uax:ListOfLocalizedText></Value>
   </UAVariable>
-  <UADataType NodeId="ns=1;i=3005" BrowseName="1:UsdArcKindEnum">
+  <UADataType NodeId="ns=1;i=9" BrowseName="1:UsdArcKindEnum">
     <DisplayName>UsdArcKindEnum</DisplayName>
     <Description>USD composition arc kind.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Category>OUS-CompositionProvenance</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=29</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=3905</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=10</Reference>
     </References>
-    <Definition Name="UsdArcKindEnum"><Field Name="Reference" Value="0"/><Field Name="Payload" Value="1"/><Field Name="Inherit" Value="2"/><Field Name="Specialize" Value="3"/><Field Name="VariantSet" Value="4"/><Field Name="Sublayer" Value="5"/><Field Name="Instance" Value="6"/></Definition>
+    <Definition Name="UsdArcKindEnum"><Field Name="Reference" Value="0"><Description>Composition of a referenced *Prim* or asset.</Description></Field><Field Name="Payload" Value="1"><Description>Composition of a payload subject to the *Stage*'s load policy.</Description></Field><Field Name="Inherit" Value="2"><Description>Composition of inherited opinions from another *Prim*.</Description></Field><Field Name="Specialize" Value="3"><Description>Composition of specialized opinions from another *Prim*.</Description></Field><Field Name="VariantSet" Value="4"><Description>Composition of the selected variant from a variant set.</Description></Field><Field Name="Sublayer" Value="5"><Description>Composition of a sublayer into the *Layer* stack.</Description></Field><Field Name="Instance" Value="6"><Description>An instance of shared scene content.</Description></Field></Definition>
   </UADataType>
-  <UAVariable NodeId="ns=1;i=3905" BrowseName="1:EnumStrings" ParentNodeId="ns=1;i=3005" DataType="LocalizedText" ValueRank="1" ArrayDimensions="7">
+  <UAVariable NodeId="ns=1;i=10" BrowseName="EnumStrings" ParentNodeId="ns=1;i=9" DataType="LocalizedText" ValueRank="1" ArrayDimensions="7">
     <DisplayName>EnumStrings</DisplayName>
     <References>
       <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=3005</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=9</Reference>
     </References>
     <Value><uax:ListOfLocalizedText xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd"><uax:LocalizedText><uax:Text>Reference</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Payload</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Inherit</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Specialize</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>VariantSet</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Sublayer</uax:Text></uax:LocalizedText><uax:LocalizedText><uax:Text>Instance</uax:Text></uax:LocalizedText></uax:ListOfLocalizedText></Value>
   </UAVariable>
-  <UADataType NodeId="ns=1;i=3006" BrowseName="1:UsdToken">
+  <UADataType NodeId="ns=1;i=11" BrowseName="1:UsdToken">
     <DisplayName>UsdToken</DisplayName>
-    <Description>USD token value represented as a UA String subtype.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>USD token value represented by a subtype of *String*.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Conversion</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=12</Reference>
     </References>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3007" BrowseName="1:UsdAssetPath">
+  <UADataType NodeId="ns=1;i=12" BrowseName="1:UsdAssetPath">
     <DisplayName>UsdAssetPath</DisplayName>
-    <Description>USD asset path represented as a UA String subtype.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>USD asset path represented by a subtype of *String*.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Conversion</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=12</Reference>
     </References>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3008" BrowseName="1:UsdTimeCode">
+  <UADataType NodeId="ns=1;i=13" BrowseName="1:UsdTimeCode">
     <DisplayName>UsdTimeCode</DisplayName>
-    <Description>USD time code represented as a UA Double subtype.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>USD time code represented by a subtype of *Double*.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Conversion</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=11</Reference>
     </References>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3013" BrowseName="1:UsdColor3f">
+  <UADataType NodeId="ns=1;i=14" BrowseName="1:UsdColor3f">
     <DisplayName>UsdColor3f</DisplayName>
-    <Description>USD color3f value (RGB float triple); UA Float subtype carried as a 3-element Float array.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>This *Float* subtype represents the elements of a USD *color3f* value, a three-element *Float* array in RGB order.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Conversion</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=10</Reference>
     </References>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3014" BrowseName="1:UsdNormal3f">
+  <UADataType NodeId="ns=1;i=15" BrowseName="1:UsdNormal3f">
     <DisplayName>UsdNormal3f</DisplayName>
-    <Description>USD normal3f value (float triple); UA Float subtype carried as a 3-element Float array.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>This *Float* subtype represents the elements of a USD *normal3f* value, a three-element *Float* array.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Conversion</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=10</Reference>
     </References>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3015" BrowseName="1:UsdPoint3f">
+  <UADataType NodeId="ns=1;i=16" BrowseName="1:UsdPoint3f">
     <DisplayName>UsdPoint3f</DisplayName>
-    <Description>USD point3f value (float triple); UA Float subtype carried as a 3-element Float array.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>This *Float* subtype represents the elements of a USD *point3f* value, a three-element *Float* array.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Conversion</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=10</Reference>
     </References>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3016" BrowseName="1:UsdVector3f">
+  <UADataType NodeId="ns=1;i=17" BrowseName="1:UsdVector3f">
     <DisplayName>UsdVector3f</DisplayName>
-    <Description>USD vector3f value (float triple); UA Float subtype carried as a 3-element Float array.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>This *Float* subtype represents the elements of a USD *vector3f* value, a three-element *Float* array.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Conversion</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=10</Reference>
     </References>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3017" BrowseName="1:UsdTexCoord2f">
+  <UADataType NodeId="ns=1;i=18" BrowseName="1:UsdTexCoord2f">
     <DisplayName>UsdTexCoord2f</DisplayName>
-    <Description>USD texCoord2f value (float pair); UA Float subtype carried as a 2-element Float array.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>This *Float* subtype represents the elements of a USD *texCoord2f* value, a two-element *Float* array.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Conversion</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=10</Reference>
     </References>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3018" BrowseName="1:UsdQuatf">
+  <UADataType NodeId="ns=1;i=19" BrowseName="1:UsdQuatf">
     <DisplayName>UsdQuatf</DisplayName>
-    <Description>USD quatf value (float quaternion); UA Float subtype carried as a 4-element Float array.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>This *Float* subtype represents the elements of a USD *quatf* quaternion, a four-element *Float* array.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Conversion</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=10</Reference>
     </References>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3019" BrowseName="1:UsdQuatd">
+  <UADataType NodeId="ns=1;i=20" BrowseName="1:UsdQuatd">
     <DisplayName>UsdQuatd</DisplayName>
-    <Description>USD quatd value (double quaternion); UA Double subtype carried as a 4-element Double array.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>This *Double* subtype represents the elements of a USD *quatd* quaternion, a four-element *Double* array.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Conversion</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=11</Reference>
     </References>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3020" BrowseName="1:UsdMatrix4d">
+  <UADataType NodeId="ns=1;i=21" BrowseName="1:UsdMatrix4d">
     <DisplayName>UsdMatrix4d</DisplayName>
-    <Description>USD matrix4d value (row-major); UA Double subtype carried as a 16-element Double array.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Description>This *Double* subtype represents the elements of a USD *matrix4d* value, a 16-element *Double* array in row-major order.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Conversion</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=11</Reference>
     </References>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3010" BrowseName="1:UsdLayerOffset">
-    <DisplayName>UsdLayerOffset</DisplayName>
+  <UADataType NodeId="ns=1;i=22" BrowseName="1:UsdLayerOffsetDataType">
+    <DisplayName>UsdLayerOffsetDataType</DisplayName>
     <Description>USD layer offset and scale.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Category>OUS-CompositionProvenance</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
+      <Reference ReferenceType="HasEncoding">ns=1;i=162</Reference>
+      <Reference ReferenceType="HasEncoding">ns=1;i=187</Reference>
     </References>
-    <Definition Name="UsdLayerOffset"><Field Name="Offset" DataType="i=11"/><Field Name="Scale" DataType="i=11"/></Definition>
+    <Definition Name="UsdLayerOffsetDataType"><Field Name="Offset" DataType="i=11"><Description>Offset added after scaling the time code from the source *Layer*.</Description></Field><Field Name="Scale" DataType="i=11"><Description>Multiplier applied to the time code from the source *Layer*.</Description></Field></Definition>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3011" BrowseName="1:UsdReferenceSpec">
-    <DisplayName>UsdReferenceSpec</DisplayName>
+  <UADataType NodeId="ns=1;i=23" BrowseName="1:UsdReferenceSpecDataType">
+    <DisplayName>UsdReferenceSpecDataType</DisplayName>
     <Description>USD reference specification.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Category>OUS-CompositionProvenance</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
+      <Reference ReferenceType="HasEncoding">ns=1;i=163</Reference>
+      <Reference ReferenceType="HasEncoding">ns=1;i=188</Reference>
     </References>
-    <Definition Name="UsdReferenceSpec"><Field Name="AssetPath" DataType="ns=1;i=3007"/><Field Name="PrimPath" DataType="i=12"/><Field Name="Offset" DataType="i=11"/><Field Name="Scale" DataType="i=11"/></Definition>
+    <Definition Name="UsdReferenceSpecDataType"><Field Name="AssetPath" DataType="ns=1;i=12"><Description>Authored asset path of the referenced stack's root *Layer*. An empty asset path identifies an internal reference.</Description></Field><Field Name="PrimPath" DataType="i=12"><Description>Path of the referenced *Prim* in the *Layer* stack. An empty path identifies the root *Layer*'s default *Prim*.</Description></Field><Field Name="Offset" DataType="i=11"><Description>Offset added after scaling the time code from the source *Layer*.</Description></Field><Field Name="Scale" DataType="i=11"><Description>Multiplier applied to the time code from the source *Layer*.</Description></Field></Definition>
   </UADataType>
-  <UADataType NodeId="ns=1;i=3012" BrowseName="1:UsdVariantSelection">
-    <DisplayName>UsdVariantSelection</DisplayName>
+  <UADataType NodeId="ns=1;i=24" BrowseName="1:UsdVariantSelectionDataType">
+    <DisplayName>UsdVariantSelectionDataType</DisplayName>
     <Description>USD variant set selection.</Description>
-    <Category>OpenUSD Scene DataTypes</Category>
+    <Category>OUS-CompositionProvenance</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=22</Reference>
+      <Reference ReferenceType="HasEncoding">ns=1;i=164</Reference>
+      <Reference ReferenceType="HasEncoding">ns=1;i=189</Reference>
     </References>
-    <Definition Name="UsdVariantSelection"><Field Name="SetName" DataType="i=12"/><Field Name="VariantName" DataType="i=12"/></Definition>
+    <Definition Name="UsdVariantSelectionDataType"><Field Name="SetName" DataType="i=12"><Description>Name of the variant set to which the selection applies.</Description></Field><Field Name="VariantName" DataType="i=12"><Description>Name of the selected variant within the set.</Description></Field></Definition>
   </UADataType>
-  <UAReferenceType NodeId="ns=1;i=4001" BrowseName="1:UsdRelationshipTarget">
-    <DisplayName>UsdRelationshipTarget</DisplayName>
+  <UAReferenceType NodeId="ns=1;i=25" BrowseName="1:HasUsdRelationshipTarget">
+    <DisplayName>HasUsdRelationshipTarget</DisplayName>
+    <Description>Directed *Reference* from the *UsdRelationshipType* *Object* that owns the target lists to a materialized *Prim*, attribute, or relationship *Node*.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=32</Reference>
+    </References>
     <InverseName>UsdRelationshipTargetOf</InverseName>
-    <Description>Browsable relationship edge from a prim or relationship to its target prim.</Description>
-    <Category>OpenUSD Scene ReferenceTypes</Category>
+  </UAReferenceType>
+  <UAReferenceType NodeId="ns=1;i=26" BrowseName="1:HasUsdConnection">
+    <DisplayName>HasUsdConnection</DisplayName>
+    <Description>Directed *Reference* from the attribute that owns a *ConnectionPaths* entry to the materialized target attribute identified by that entry.</Description>
+    <Category>OUS-SceneStructure</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=32</Reference>
     </References>
-  </UAReferenceType>
-  <UAReferenceType NodeId="ns=1;i=4002" BrowseName="1:UsdConnection">
-    <DisplayName>UsdConnection</DisplayName>
     <InverseName>UsdConnectionOf</InverseName>
-    <Description>Browsable USD attribute-connection edge.</Description>
-    <Category>OpenUSD Scene ReferenceTypes</Category>
-    <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">i=32</Reference>
-    </References>
   </UAReferenceType>
-  <UAVariableType NodeId="ns=1;i=2001" BrowseName="1:UsdAttributeType" DataType="BaseDataType" ValueRank="-2">
+  <UAVariableType NodeId="ns=1;i=27" BrowseName="1:UsdAttributeType" DataType="BaseDataType" ValueRank="-2">
     <DisplayName>UsdAttributeType</DisplayName>
-    <Description>USD attribute value variable. The runtime DataType and ValueRank reflect the composed Sdf value type.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>Canonical *Variable* for a resolved USD attribute *Value* when representable. The mapping of the composed *SdfValueTypeName* determines its *DataType* and *ValueRank*. Live updates retain the source *DataValue*'s *SourceTimestamp* when present; the *Server* does not generate one when the source *DataValue* does not contain it.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-LiveAttributes</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=63</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6001</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6002</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6003</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6004</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6005</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6078</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=28</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=29</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=30</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=31</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=32</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=127</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=141</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=157</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=178</Reference>
     </References>
   </UAVariableType>
-  <UAVariable NodeId="ns=1;i=6001" BrowseName="1:UsdTypeName" ParentNodeId="ns=1;i=2001" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=28" BrowseName="1:UsdTypeName" ParentNodeId="ns=1;i=27" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>UsdTypeName</DisplayName>
-    <Description>Exact SdfValueTypeName, e.g. 'float3', 'token', 'asset', or 'color3f[]'.</Description>
+    <Description>Exact *SdfValueTypeName*, for example *float3*, *token*, *asset*, or *color3f[]*.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=2001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=27</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6002" BrowseName="1:Variability" ParentNodeId="ns=1;i=2001" DataType="ns=1;i=3002" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=29" BrowseName="1:Variability" ParentNodeId="ns=1;i=27" DataType="ns=1;i=3" ValueRank="-1">
     <DisplayName>Variability</DisplayName>
     <Description>USD attribute variability.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=2001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=27</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6003" BrowseName="1:Custom" ParentNodeId="ns=1;i=2001" DataType="Boolean" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=30" BrowseName="1:Custom" ParentNodeId="ns=1;i=27" DataType="Boolean" ValueRank="-1">
     <DisplayName>Custom</DisplayName>
-    <Description>True if the attribute is a custom USD attribute.</Description>
+    <Description>TRUE indicates that the USD attribute is custom.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=2001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=27</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6004" BrowseName="1:Namespace" ParentNodeId="ns=1;i=2001" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=31" BrowseName="1:Namespace" ParentNodeId="ns=1;i=27" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>Namespace</DisplayName>
-    <Description>Attribute namespace, e.g. 'primvars' or 'xformOp'.</Description>
+    <Description>Attribute namespace, for example 'primvars' or 'xformOp'.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=2001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=27</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6005" BrowseName="1:Interpolation" ParentNodeId="ns=1;i=2001" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=32" BrowseName="1:Interpolation" ParentNodeId="ns=1;i=27" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>Interpolation</DisplayName>
     <Description>Interpolation metadata for primvars and similar authored values.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=2001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=27</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1001" BrowseName="1:UsdStageType">
+  <UAObjectType NodeId="ns=1;i=33" BrowseName="1:UsdStageType">
     <DisplayName>UsdStageType</DisplayName>
-    <Description>A materialized composed OpenUSD stage.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>A materialized composed OpenUSD *Stage*.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <Category>OUS-Part1Interop</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=58</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6006</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6007</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6008</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6009</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6010</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6011</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6012</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6013</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6014</Reference>
-      <Reference ReferenceType="HasComponent">ns=1;i=6021</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=34</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=35</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=36</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=37</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=38</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=39</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=40</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=41</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=42</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=50</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=139</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=165</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=166</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6006" BrowseName="1:DefaultPrim" ParentNodeId="ns=1;i=1001" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=34" BrowseName="1:DefaultPrim" ParentNodeId="ns=1;i=33" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>DefaultPrim</DisplayName>
-    <Description>Default prim token.</Description>
+    <Description>Token identifying the default *Prim*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=33</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6007" BrowseName="1:UpAxis" ParentNodeId="ns=1;i=1001" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=35" BrowseName="1:UpAxis" ParentNodeId="ns=1;i=33" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>UpAxis</DisplayName>
-    <Description>Stage up axis token.</Description>
+    <Description>Token identifying the *Stage*'s up axis.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=33</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6008" BrowseName="1:MetersPerUnit" ParentNodeId="ns=1;i=1001" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=36" BrowseName="1:MetersPerUnit" ParentNodeId="ns=1;i=33" DataType="Double" ValueRank="-1">
     <DisplayName>MetersPerUnit</DisplayName>
-    <Description>Stage meters-per-unit metadata.</Description>
+    <Description>Meters per *Stage* unit.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=33</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6009" BrowseName="1:KilogramsPerUnit" ParentNodeId="ns=1;i=1001" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=37" BrowseName="1:KilogramsPerUnit" ParentNodeId="ns=1;i=33" DataType="Double" ValueRank="-1">
     <DisplayName>KilogramsPerUnit</DisplayName>
-    <Description>Stage kilograms-per-unit metadata.</Description>
+    <Description>Kilograms per *Stage* mass unit.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=33</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6010" BrowseName="1:TimeCodesPerSecond" ParentNodeId="ns=1;i=1001" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=38" BrowseName="1:TimeCodesPerSecond" ParentNodeId="ns=1;i=33" DataType="Double" ValueRank="-1">
     <DisplayName>TimeCodesPerSecond</DisplayName>
-    <Description>Stage time-codes-per-second metadata.</Description>
+    <Description>Time codes per second for the *Stage*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=33</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6011" BrowseName="1:StartTimeCode" ParentNodeId="ns=1;i=1001" DataType="ns=1;i=3008" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=39" BrowseName="1:StartTimeCode" ParentNodeId="ns=1;i=33" DataType="ns=1;i=13" ValueRank="-1">
     <DisplayName>StartTimeCode</DisplayName>
-    <Description>Stage start time code.</Description>
+    <Description>Start time code of the *Stage*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=33</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6012" BrowseName="1:EndTimeCode" ParentNodeId="ns=1;i=1001" DataType="ns=1;i=3008" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=40" BrowseName="1:EndTimeCode" ParentNodeId="ns=1;i=33" DataType="ns=1;i=13" ValueRank="-1">
     <DisplayName>EndTimeCode</DisplayName>
-    <Description>Stage end time code.</Description>
+    <Description>End time code of the *Stage*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=33</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6013" BrowseName="1:RootLayerIdentifier" ParentNodeId="ns=1;i=1001" DataType="String" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=41" BrowseName="1:RootLayerIdentifier" ParentNodeId="ns=1;i=33" DataType="String" ValueRank="-1">
     <DisplayName>RootLayerIdentifier</DisplayName>
-    <Description>Root layer identifier.</Description>
+    <Description>Identifier of the materialized *Stage*'s root *Layer*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=33</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6014" BrowseName="1:Documentation" ParentNodeId="ns=1;i=1001" DataType="String" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=42" BrowseName="1:Documentation" ParentNodeId="ns=1;i=33" DataType="String" ValueRank="-1">
     <DisplayName>Documentation</DisplayName>
-    <Description>Stage documentation metadata.</Description>
+    <Description>Documentation metadata of the *Stage*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=33</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1002" BrowseName="1:UsdPrimType">
+  <UAObjectType NodeId="ns=1;i=43" BrowseName="1:UsdPrimType">
     <DisplayName>UsdPrimType</DisplayName>
-    <Description>A materialized composed USD prim (untyped/over base).</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>Base *ObjectType* for a materialized composed USD *Prim*. Used directly for untyped *Prims* and for *Prims* with unknown or unsupported *TypedSchemas*.</Description>
+    <Category>OUS-SceneStructure</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=58</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6015</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6016</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6017</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6018</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6019</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6020</Reference>
-      <Reference ReferenceType="HasComponent">ns=1;i=6022</Reference>
-      <Reference ReferenceType="HasComponent">ns=1;i=6023</Reference>
-      <Reference ReferenceType="HasComponent">ns=1;i=6024</Reference>
-      <Reference ReferenceType="HasComponent">ns=1;i=6025</Reference>
-      <Reference ReferenceType="HasComponent">ns=1;i=6026</Reference>
-      <Reference ReferenceType="HasComponent">ns=1;i=6027</Reference>
-      <Reference ReferenceType="HasComponent">ns=1;i=6028</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=44</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=45</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=46</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=47</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=48</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=49</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=51</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=52</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=53</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=54</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=55</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=56</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=57</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=170</Reference>
+      <Reference ReferenceType="HasAddIn">ns=1;i=176</Reference>
+      <Reference ReferenceType="HasAddIn">ns=1;i=177</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=180</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6015" BrowseName="1:Specifier" ParentNodeId="ns=1;i=1002" DataType="ns=1;i=3001" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=44" BrowseName="1:Specifier" ParentNodeId="ns=1;i=43" DataType="ns=1;i=1" ValueRank="-1">
     <DisplayName>Specifier</DisplayName>
-    <Description>Prim specifier.</Description>
+    <Description>Specifier of the *Prim*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1002</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=43</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6016" BrowseName="1:TypeName" ParentNodeId="ns=1;i=1002" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=45" BrowseName="1:TypeName" ParentNodeId="ns=1;i=43" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>TypeName</DisplayName>
     <Description>Composed USD type name token.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1002</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=43</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6017" BrowseName="1:Kind" ParentNodeId="ns=1;i=1002" DataType="ns=1;i=3003" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=46" BrowseName="1:Kind" ParentNodeId="ns=1;i=43" DataType="ns=1;i=5" ValueRank="-1">
     <DisplayName>Kind</DisplayName>
     <Description>Model kind metadata.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1002</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=43</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6018" BrowseName="1:Active" ParentNodeId="ns=1;i=1002" DataType="Boolean" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=47" BrowseName="1:Active" ParentNodeId="ns=1;i=43" DataType="Boolean" ValueRank="-1">
     <DisplayName>Active</DisplayName>
-    <Description>Whether the prim is active.</Description>
+    <Description>Whether the *Prim* is active.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1002</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=43</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6019" BrowseName="1:Instanceable" ParentNodeId="ns=1;i=1002" DataType="Boolean" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=48" BrowseName="1:Instanceable" ParentNodeId="ns=1;i=43" DataType="Boolean" ValueRank="-1">
     <DisplayName>Instanceable</DisplayName>
-    <Description>Whether the prim is instanceable.</Description>
+    <Description>Whether the *Prim* is instanceable.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1002</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=43</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6020" BrowseName="1:Documentation" ParentNodeId="ns=1;i=1002" DataType="String" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=49" BrowseName="1:Documentation" ParentNodeId="ns=1;i=43" DataType="String" ValueRank="-1">
     <DisplayName>Documentation</DisplayName>
-    <Description>Prim documentation metadata.</Description>
+    <Description>Documentation metadata of the *Prim*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1002</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=43</Reference>
     </References>
   </UAVariable>
-  <UAObject NodeId="ns=1;i=6021" BrowseName="1:&lt;UsdPrim&gt;" ParentNodeId="ns=1;i=1001">
+  <UAObject NodeId="ns=1;i=50" BrowseName="1:&lt;UsdPrim&gt;" SymbolicName="UsdPrim_Placeholder" ParentNodeId="ns=1;i=33">
     <DisplayName>&lt;UsdPrim&gt;</DisplayName>
-    <Description>Composed root prims of the materialized stage.</Description>
+    <Description>Composed root *Prims* of the materialized *Stage*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=11508</Reference>
-      <Reference ReferenceType="HasTypeDefinition">ns=1;i=1002</Reference>
-      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1001</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=43</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=33</Reference>
     </References>
   </UAObject>
-  <UAObject NodeId="ns=1;i=6022" BrowseName="1:&lt;UsdPrim&gt;" ParentNodeId="ns=1;i=1002">
+  <UAObject NodeId="ns=1;i=51" BrowseName="1:&lt;UsdPrim&gt;" SymbolicName="UsdPrim_Placeholder" ParentNodeId="ns=1;i=43">
     <DisplayName>&lt;UsdPrim&gt;</DisplayName>
-    <Description>Child prims of this composed prim.</Description>
+    <Description>Child *Prims* of the composed *Prim*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=11508</Reference>
-      <Reference ReferenceType="HasTypeDefinition">ns=1;i=1002</Reference>
-      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1002</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=43</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=43</Reference>
     </References>
   </UAObject>
-  <UAVariable NodeId="ns=1;i=6023" BrowseName="1:&lt;UsdAttribute&gt;" ParentNodeId="ns=1;i=1002" DataType="BaseDataType" ValueRank="-2">
+  <UAVariable NodeId="ns=1;i=52" BrowseName="1:&lt;UsdAttribute&gt;" SymbolicName="UsdAttribute_Placeholder" ParentNodeId="ns=1;i=43" DataType="BaseDataType" ValueRank="-2">
     <DisplayName>&lt;UsdAttribute&gt;</DisplayName>
-    <Description>USD attributes authored on this prim.</Description>
+    <Description>USD attributes represented for the *Prim* in the composed *Stage*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=11508</Reference>
-      <Reference ReferenceType="HasTypeDefinition">ns=1;i=2001</Reference>
-      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1002</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=27</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=43</Reference>
     </References>
   </UAVariable>
-  <UAObject NodeId="ns=1;i=6024" BrowseName="1:&lt;UsdRelationship&gt;" ParentNodeId="ns=1;i=1002">
+  <UAObject NodeId="ns=1;i=53" BrowseName="1:&lt;UsdRelationship&gt;" SymbolicName="UsdRelationship_Placeholder" ParentNodeId="ns=1;i=43">
     <DisplayName>&lt;UsdRelationship&gt;</DisplayName>
-    <Description>USD relationships authored on this prim.</Description>
+    <Description>USD relationships represented for the *Prim* in the composed *Stage*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=11508</Reference>
-      <Reference ReferenceType="HasTypeDefinition">ns=1;i=1017</Reference>
-      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1002</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=93</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=43</Reference>
     </References>
   </UAObject>
-  <UAObject NodeId="ns=1;i=6025" BrowseName="1:AppliedSchemas" ParentNodeId="ns=1;i=1002">
+  <UAObject NodeId="ns=1;i=54" BrowseName="1:AppliedSchemas" ParentNodeId="ns=1;i=43">
     <DisplayName>AppliedSchemas</DisplayName>
-    <Description>Applied API schema AddIns for this prim.</Description>
+    <Description>*AddIns* that represent the *Prim*'s *AppliedApiSchemas*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
-      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1002</Reference>
-      <Reference ReferenceType="HasAddIn">ns=1;i=6074</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=43</Reference>
+      <Reference ReferenceType="HasAddIn">ns=1;i=124</Reference>
     </References>
   </UAObject>
-  <UAObject NodeId="ns=1;i=6026" BrowseName="1:Composition" ParentNodeId="ns=1;i=1002">
+  <UAObject NodeId="ns=1;i=55" BrowseName="1:Composition" ParentNodeId="ns=1;i=43">
     <DisplayName>Composition</DisplayName>
-    <Description>Composition arcs contributing to this prim.</Description>
+    <Description>Composition arcs contributing to the *Prim*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
-      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1002</Reference>
-      <Reference ReferenceType="HasComponent">ns=1;i=6075</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=43</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=125</Reference>
     </References>
   </UAObject>
-  <UAObject NodeId="ns=1;i=6027" BrowseName="1:VariantSets" ParentNodeId="ns=1;i=1002">
+  <UAObject NodeId="ns=1;i=56" BrowseName="1:VariantSets" ParentNodeId="ns=1;i=43">
     <DisplayName>VariantSets</DisplayName>
-    <Description>Variant sets authored or composed for this prim.</Description>
+    <Description>Variant sets authored or composed for the *Prim*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
-      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1002</Reference>
-      <Reference ReferenceType="HasComponent">ns=1;i=6076</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=43</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=126</Reference>
     </References>
   </UAObject>
-  <UAObject NodeId="ns=1;i=6028" BrowseName="1:Metadata" ParentNodeId="ns=1;i=1002">
+  <UAObject NodeId="ns=1;i=57" BrowseName="1:Metadata" ParentNodeId="ns=1;i=43">
     <DisplayName>Metadata</DisplayName>
-    <Description>Arbitrary metadata Property variables for this prim.</Description>
+    <Description>Metadata *DataVariables* for the *Prim*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
-      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1002</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6077</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=43</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=142</Reference>
     </References>
   </UAObject>
-  <UAObjectType NodeId="ns=1;i=1003" BrowseName="1:UsdTypedType" IsAbstract="true">
+  <UAObjectType NodeId="ns=1;i=58" BrowseName="1:UsdTypedType" IsAbstract="true">
     <DisplayName>UsdTypedType</DisplayName>
-    <Description>Typed (IsA-schema) prim base.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>Base *ObjectType* for *Prims* with known and supported *TypedSchemas*.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1002</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=43</Reference>
     </References>
   </UAObjectType>
-  <UAObjectType NodeId="ns=1;i=1004" BrowseName="1:UsdGeomImageableType" IsAbstract="true">
+  <UAObjectType NodeId="ns=1;i=59" BrowseName="1:UsdGeomImageableType" IsAbstract="true">
     <DisplayName>UsdGeomImageableType</DisplayName>
-    <Description>Abstract USD imageable prim base.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>Abstract USD type for imageable *Prims*.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1003</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6029</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6030</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=58</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=60</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=61</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6029" BrowseName="1:Visibility" ParentNodeId="ns=1;i=1004" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=60" BrowseName="1:Visibility" ParentNodeId="ns=1;i=59" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>Visibility</DisplayName>
     <Description>Visibility token.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1004</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=59</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6030" BrowseName="1:Purpose" ParentNodeId="ns=1;i=1004" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=61" BrowseName="1:Purpose" ParentNodeId="ns=1;i=59" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>Purpose</DisplayName>
     <Description>Purpose token.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1004</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=59</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1005" BrowseName="1:UsdGeomXformableType" IsAbstract="true">
+  <UAObjectType NodeId="ns=1;i=62" BrowseName="1:UsdGeomXformableType" IsAbstract="true">
     <DisplayName>UsdGeomXformableType</DisplayName>
-    <Description>Abstract USD xformable prim base.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>Abstract USD type for transformable *Prims*.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1004</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6031</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=59</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=63</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6031" BrowseName="1:XformOpOrder" ParentNodeId="ns=1;i=1005" DataType="ns=1;i=3006" ValueRank="1">
+  <UAVariable NodeId="ns=1;i=63" BrowseName="1:XformOpOrder" ParentNodeId="ns=1;i=62" DataType="ns=1;i=11" ValueRank="1">
     <DisplayName>XformOpOrder</DisplayName>
-    <Description>Ordered xformOp token array.</Description>
+    <Description>Projection of the canonical USD *xformOpOrder* attribute, which supplies the transform operation order.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1005</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=62</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1006" BrowseName="1:UsdGeomXformType">
+  <UAObjectType NodeId="ns=1;i=64" BrowseName="1:UsdGeomXformType">
     <DisplayName>UsdGeomXformType</DisplayName>
-    <Description>USD Xform prim.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>USD *Xform* *Prim*.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1005</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=62</Reference>
     </References>
   </UAObjectType>
-  <UAObjectType NodeId="ns=1;i=1007" BrowseName="1:UsdGeomScopeType">
+  <UAObjectType NodeId="ns=1;i=65" BrowseName="1:UsdGeomScopeType">
     <DisplayName>UsdGeomScopeType</DisplayName>
-    <Description>USD Scope prim.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>USD *Scope* *Prim*.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1004</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=59</Reference>
     </References>
   </UAObjectType>
-  <UAObjectType NodeId="ns=1;i=1008" BrowseName="1:UsdGeomGprimType" IsAbstract="true">
+  <UAObjectType NodeId="ns=1;i=66" BrowseName="1:UsdGeomGprimType" IsAbstract="true">
     <DisplayName>UsdGeomGprimType</DisplayName>
-    <Description>Abstract USD geometric prim base.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>Abstract USD type for geometric primitives.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1005</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6032</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6033</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6034</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=155</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=67</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=68</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=69</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6032" BrowseName="1:DisplayColor" ParentNodeId="ns=1;i=1008" DataType="Float" ValueRank="2">
+  <UAVariable NodeId="ns=1;i=67" BrowseName="1:DisplayColor" ParentNodeId="ns=1;i=66" DataType="Float" ValueRank="2">
     <DisplayName>DisplayColor</DisplayName>
     <Description>Display color array (color3f[]).</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1008</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=66</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6033" BrowseName="1:DisplayOpacity" ParentNodeId="ns=1;i=1008" DataType="Float" ValueRank="1">
+  <UAVariable NodeId="ns=1;i=68" BrowseName="1:DisplayOpacity" ParentNodeId="ns=1;i=66" DataType="Float" ValueRank="1">
     <DisplayName>DisplayOpacity</DisplayName>
     <Description>Display opacity array.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1008</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=66</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6034" BrowseName="1:DoubleSided" ParentNodeId="ns=1;i=1008" DataType="Boolean" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=69" BrowseName="1:DoubleSided" ParentNodeId="ns=1;i=66" DataType="Boolean" ValueRank="-1">
     <DisplayName>DoubleSided</DisplayName>
     <Description>Double-sided rendering hint.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1008</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=66</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1009" BrowseName="1:UsdGeomMeshType">
+  <UAObjectType NodeId="ns=1;i=70" BrowseName="1:UsdGeomMeshType">
     <DisplayName>UsdGeomMeshType</DisplayName>
-    <Description>USD Mesh prim.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>USD *Mesh* *Prim*.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1008</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6035</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6036</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6037</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=145</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=71</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=72</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=73</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6035" BrowseName="1:Points" ParentNodeId="ns=1;i=1009" DataType="Float" ValueRank="2">
+  <UAVariable NodeId="ns=1;i=71" BrowseName="1:Points" ParentNodeId="ns=1;i=70" DataType="Float" ValueRank="2">
     <DisplayName>Points</DisplayName>
     <Description>Mesh points array.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1009</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=70</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6036" BrowseName="1:FaceVertexCounts" ParentNodeId="ns=1;i=1009" DataType="Int32" ValueRank="1">
+  <UAVariable NodeId="ns=1;i=72" BrowseName="1:FaceVertexCounts" ParentNodeId="ns=1;i=70" DataType="Int32" ValueRank="1">
     <DisplayName>FaceVertexCounts</DisplayName>
     <Description>Mesh face vertex counts.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1009</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=70</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6037" BrowseName="1:FaceVertexIndices" ParentNodeId="ns=1;i=1009" DataType="Int32" ValueRank="1">
+  <UAVariable NodeId="ns=1;i=73" BrowseName="1:FaceVertexIndices" ParentNodeId="ns=1;i=70" DataType="Int32" ValueRank="1">
     <DisplayName>FaceVertexIndices</DisplayName>
     <Description>Mesh face vertex indices.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1009</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=70</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1010" BrowseName="1:UsdGeomCylinderType">
+  <UAObjectType NodeId="ns=1;i=74" BrowseName="1:UsdGeomCylinderType">
     <DisplayName>UsdGeomCylinderType</DisplayName>
-    <Description>USD Cylinder prim.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>USD *Cylinder* *Prim*.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1008</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6038</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6039</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6040</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=66</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=75</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=76</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=77</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6038" BrowseName="1:Height" ParentNodeId="ns=1;i=1010" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=75" BrowseName="1:Height" ParentNodeId="ns=1;i=74" DataType="Double" ValueRank="-1">
     <DisplayName>Height</DisplayName>
     <Description>Cylinder height.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1010</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=74</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6039" BrowseName="1:Radius" ParentNodeId="ns=1;i=1010" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=76" BrowseName="1:Radius" ParentNodeId="ns=1;i=74" DataType="Double" ValueRank="-1">
     <DisplayName>Radius</DisplayName>
     <Description>Cylinder radius.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1010</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=74</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6040" BrowseName="1:Axis" ParentNodeId="ns=1;i=1010" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=77" BrowseName="1:Axis" ParentNodeId="ns=1;i=74" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>Axis</DisplayName>
     <Description>Cylinder axis token.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1010</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=74</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1011" BrowseName="1:UsdGeomSphereType">
+  <UAObjectType NodeId="ns=1;i=78" BrowseName="1:UsdGeomSphereType">
     <DisplayName>UsdGeomSphereType</DisplayName>
-    <Description>USD Sphere prim.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>USD *Sphere* *Prim*.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1008</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6041</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=66</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=79</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6041" BrowseName="1:Radius" ParentNodeId="ns=1;i=1011" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=79" BrowseName="1:Radius" ParentNodeId="ns=1;i=78" DataType="Double" ValueRank="-1">
     <DisplayName>Radius</DisplayName>
     <Description>Sphere radius.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1011</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=78</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1012" BrowseName="1:UsdGeomCubeType">
+  <UAObjectType NodeId="ns=1;i=80" BrowseName="1:UsdGeomCubeType">
     <DisplayName>UsdGeomCubeType</DisplayName>
-    <Description>USD Cube prim.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>USD *Cube* *Prim*.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1008</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6042</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=66</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=81</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6042" BrowseName="1:Size" ParentNodeId="ns=1;i=1012" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=81" BrowseName="1:Size" ParentNodeId="ns=1;i=80" DataType="Double" ValueRank="-1">
     <DisplayName>Size</DisplayName>
-    <Description>Cube size.</Description>
+    <Description>Local cube edge length in *Stage* units, before applying inherited scaling.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1012</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=80</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1013" BrowseName="1:UsdGeomConeType">
+  <UAObjectType NodeId="ns=1;i=82" BrowseName="1:UsdGeomConeType">
     <DisplayName>UsdGeomConeType</DisplayName>
-    <Description>USD Cone prim.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>USD *Cone* *Prim*.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1008</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6043</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6044</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6045</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=66</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=83</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=84</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=85</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6043" BrowseName="1:Height" ParentNodeId="ns=1;i=1013" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=83" BrowseName="1:Height" ParentNodeId="ns=1;i=82" DataType="Double" ValueRank="-1">
     <DisplayName>Height</DisplayName>
     <Description>Cone height.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1013</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=82</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6044" BrowseName="1:Radius" ParentNodeId="ns=1;i=1013" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=84" BrowseName="1:Radius" ParentNodeId="ns=1;i=82" DataType="Double" ValueRank="-1">
     <DisplayName>Radius</DisplayName>
     <Description>Cone radius.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1013</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=82</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6045" BrowseName="1:Axis" ParentNodeId="ns=1;i=1013" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=85" BrowseName="1:Axis" ParentNodeId="ns=1;i=82" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>Axis</DisplayName>
     <Description>Cone axis token.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1013</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=82</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1014" BrowseName="1:UsdGeomCapsuleType">
+  <UAObjectType NodeId="ns=1;i=86" BrowseName="1:UsdGeomCapsuleType">
     <DisplayName>UsdGeomCapsuleType</DisplayName>
-    <Description>USD Capsule prim.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>USD *Capsule* *Prim*.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1008</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6046</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6047</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6048</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=66</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=87</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=88</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=89</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6046" BrowseName="1:Height" ParentNodeId="ns=1;i=1014" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=87" BrowseName="1:Height" ParentNodeId="ns=1;i=86" DataType="Double" ValueRank="-1">
     <DisplayName>Height</DisplayName>
-    <Description>Capsule height.</Description>
+    <Description>Height of the capsule's cylindrical section.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1014</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=86</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6047" BrowseName="1:Radius" ParentNodeId="ns=1;i=1014" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=88" BrowseName="1:Radius" ParentNodeId="ns=1;i=86" DataType="Double" ValueRank="-1">
     <DisplayName>Radius</DisplayName>
     <Description>Capsule radius.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1014</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=86</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6048" BrowseName="1:Axis" ParentNodeId="ns=1;i=1014" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=89" BrowseName="1:Axis" ParentNodeId="ns=1;i=86" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>Axis</DisplayName>
     <Description>Capsule axis token.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1014</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=86</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1015" BrowseName="1:UsdShadeMaterialType">
+  <UAObjectType NodeId="ns=1;i=90" BrowseName="1:UsdShadeMaterialType">
     <DisplayName>UsdShadeMaterialType</DisplayName>
-    <Description>USD Shade material prim hook.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>*Material* *Prim* in USD Shade.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1003</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=58</Reference>
     </References>
   </UAObjectType>
-  <UAObjectType NodeId="ns=1;i=1016" BrowseName="1:UsdShadeShaderType">
+  <UAObjectType NodeId="ns=1;i=91" BrowseName="1:UsdShadeShaderType">
     <DisplayName>UsdShadeShaderType</DisplayName>
-    <Description>USD Shade shader prim hook.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>*Shader* *Prim* in USD Shade.</Description>
+    <Category>OUS-TypedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1003</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6049</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=58</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=92</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6049" BrowseName="1:Info_Id" ParentNodeId="ns=1;i=1016" DataType="ns=1;i=3006" ValueRank="-1">
-    <DisplayName>Info_Id</DisplayName>
-    <Description>Shader implementation identifier token.</Description>
+  <UAVariable NodeId="ns=1;i=92" BrowseName="1:InfoId" ParentNodeId="ns=1;i=91" DataType="ns=1;i=11" ValueRank="-1">
+    <DisplayName>InfoId</DisplayName>
+    <Description>Shader definition identifier carried in the USD *info:id* attribute.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1016</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=91</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1017" BrowseName="1:UsdRelationshipType">
+  <UAObjectType NodeId="ns=1;i=93" BrowseName="1:UsdRelationshipType">
     <DisplayName>UsdRelationshipType</DisplayName>
-    <Description>USD relationship object.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>An *Object* that represents a USD relationship.</Description>
+    <Category>OUS-SceneStructure</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=58</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6050</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6051</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6052</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=94</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=95</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=96</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6050" BrowseName="1:Custom" ParentNodeId="ns=1;i=1017" DataType="Boolean" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=94" BrowseName="1:Custom" ParentNodeId="ns=1;i=93" DataType="Boolean" ValueRank="-1">
     <DisplayName>Custom</DisplayName>
-    <Description>True if this is a custom relationship.</Description>
+    <Description>TRUE indicates that the USD relationship is custom.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1017</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=93</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6051" BrowseName="1:Targets" ParentNodeId="ns=1;i=1017" DataType="NodeId" ValueRank="1">
+  <UAVariable NodeId="ns=1;i=95" BrowseName="1:Targets" ParentNodeId="ns=1;i=93" DataType="NodeId" ValueRank="1">
     <DisplayName>Targets</DisplayName>
-    <Description>Ordered target NodeId list.</Description>
+    <Description>*NodeIds* in *TargetPaths* order, with a null *NodeId* for each unmaterialized target.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1017</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=93</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6052" BrowseName="1:TargetPaths" ParentNodeId="ns=1;i=1017" DataType="String" ValueRank="1">
+  <UAVariable NodeId="ns=1;i=96" BrowseName="1:TargetPaths" ParentNodeId="ns=1;i=93" DataType="String" ValueRank="1">
     <DisplayName>TargetPaths</DisplayName>
-    <Description>Ordered SdfPath target strings for fidelity.</Description>
+    <Description>Ordered *SdfPath* strings for the composed relationship targets.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1017</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=93</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1018" BrowseName="1:UsdVariantSetType">
+  <UAObjectType NodeId="ns=1;i=97" BrowseName="1:UsdVariantSetType">
     <DisplayName>UsdVariantSetType</DisplayName>
     <Description>USD variant set materialization.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Category>OUS-CompositionProvenance</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=58</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6053</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6054</Reference>
-      <Reference ReferenceType="HasComponent">ns=1;i=6055</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=98</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=99</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=100</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6053" BrowseName="1:SetName" ParentNodeId="ns=1;i=1018" DataType="String" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=98" BrowseName="1:SetName" ParentNodeId="ns=1;i=97" DataType="String" ValueRank="-1">
     <DisplayName>SetName</DisplayName>
     <Description>Variant set name.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1018</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=97</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6054" BrowseName="1:Selection" ParentNodeId="ns=1;i=1018" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=99" BrowseName="1:Selection" ParentNodeId="ns=1;i=97" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>Selection</DisplayName>
-    <Description>Selected variant token.</Description>
+    <Description>Variant selection state. A present empty *String* represents a supported explicit block. The materializer omits this *Property* only after inspecting the composed *Stage*'s authored metadata and establishing that the set has no selected opinion; missing model data alone does not establish absence. OPC 12000-2 (UsdVariantSetType) specifies the selection rules.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1018</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=97</Reference>
     </References>
   </UAVariable>
-  <UAObject NodeId="ns=1;i=6055" BrowseName="1:&lt;Variant&gt;" ParentNodeId="ns=1;i=1018">
+  <UAObject NodeId="ns=1;i=100" BrowseName="1:&lt;Variant&gt;" SymbolicName="Variant_Placeholder" ParentNodeId="ns=1;i=97">
     <DisplayName>&lt;Variant&gt;</DisplayName>
-    <Description>Variant branch holding prim overrides.</Description>
+    <Description>Variant branch holding *Prim* overrides.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=11508</Reference>
-      <Reference ReferenceType="HasTypeDefinition">ns=1;i=1002</Reference>
-      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=1018</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=43</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=97</Reference>
     </References>
   </UAObject>
-  <UAObjectType NodeId="ns=1;i=1019" BrowseName="1:UsdCompositionArcType">
+  <UAObjectType NodeId="ns=1;i=101" BrowseName="1:UsdCompositionArcType">
     <DisplayName>UsdCompositionArcType</DisplayName>
     <Description>USD composition arc materialization.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Category>OUS-CompositionProvenance</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=58</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6056</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6057</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6058</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6059</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6060</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6061</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=102</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=103</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=104</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=105</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=106</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=107</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=143</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=144</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=167</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=196</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6056" BrowseName="1:ArcKind" ParentNodeId="ns=1;i=1019" DataType="ns=1;i=3005" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=102" BrowseName="1:ArcKind" ParentNodeId="ns=1;i=101" DataType="ns=1;i=9" ValueRank="-1">
     <DisplayName>ArcKind</DisplayName>
     <Description>Composition arc kind.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1019</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=101</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6057" BrowseName="1:AssetPath" ParentNodeId="ns=1;i=1019" DataType="ns=1;i=3007" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=103" BrowseName="1:AssetPath" ParentNodeId="ns=1;i=101" DataType="ns=1;i=12" ValueRank="-1">
     <DisplayName>AssetPath</DisplayName>
-    <Description>Referenced or payload asset path.</Description>
+    <Description>Authored asset identifier. A present empty identifier records a supported internal reference or payload. OPC 12000-2 (UsdCompositionArcType) specifies the operands for each arc kind.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1019</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=101</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6058" BrowseName="1:PrimPath" ParentNodeId="ns=1;i=1019" DataType="String" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=104" BrowseName="1:PrimPath" ParentNodeId="ns=1;i=101" DataType="String" ValueRank="-1">
     <DisplayName>PrimPath</DisplayName>
-    <Description>Target prim path.</Description>
+    <Description>Authored path of the target *Prim*. For a supported reference or payload, a present empty path identifies the target *Layer*'s default *Prim*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1019</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=101</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6059" BrowseName="1:ListPosition" ParentNodeId="ns=1;i=1019" DataType="ns=1;i=3004" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=105" BrowseName="1:ListPosition" ParentNodeId="ns=1;i=101" DataType="ns=1;i=7" ValueRank="-1">
     <DisplayName>ListPosition</DisplayName>
-    <Description>List operation position/type.</Description>
+    <Description>USD list operation for the composition entry.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1019</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=101</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6060" BrowseName="1:VariantSet" ParentNodeId="ns=1;i=1019" DataType="String" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=106" BrowseName="1:VariantSet" ParentNodeId="ns=1;i=101" DataType="String" ValueRank="-1">
     <DisplayName>VariantSet</DisplayName>
     <Description>Variant set name for variant arcs.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1019</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=101</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6061" BrowseName="1:VariantSelection" ParentNodeId="ns=1;i=1019" DataType="String" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=107" BrowseName="1:VariantSelection" ParentNodeId="ns=1;i=101" DataType="String" ValueRank="-1">
     <DisplayName>VariantSelection</DisplayName>
-    <Description>Variant selection name.</Description>
+    <Description>Variant selection state for the variant set in this entry. A present empty *String* represents a supported explicit block. The materializer omits this *Property* only after inspecting the composed *Stage*'s authored metadata and establishing that the set has no selected opinion; missing model data alone does not establish absence. OPC 12000-2 (UsdVariantSetType) specifies the selection rules.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1019</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=101</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1020" BrowseName="1:UsdApiSchemaType">
+  <UAObjectType NodeId="ns=1;i=108" BrowseName="1:UsdApiSchemaType">
     <DisplayName>UsdApiSchemaType</DisplayName>
-    <Description>Base for applied USD API schema AddIns. Concrete, because §8.4 requires an unknown applied schema to degrade to a UsdApiSchemaType AddIn carrying its SchemaName rather than being dropped; vendors still subtype it (§8.2).</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>Concrete base for *AddIns* that represent *AppliedApiSchemas*. For an unknown applied schema, the materializer uses a *UsdApiSchemaType* *AddIn* that carries the exact *SchemaName*. Vendors can define subtypes.</Description>
+    <Category>OUS-AppliedSchemas</Category>
     <References>
       <Reference ReferenceType="HasSubtype" IsForward="false">i=58</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6062</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=109</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=158</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6062" BrowseName="1:SchemaName" ParentNodeId="ns=1;i=1020" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=109" BrowseName="1:SchemaName" ParentNodeId="ns=1;i=108" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>SchemaName</DisplayName>
-    <Description>Applied API schema name.</Description>
+    <Description>Exact applied schema token, including the instance name for a multiple-apply schema.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1020</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=108</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1021" BrowseName="1:UsdCollectionAPIType">
-    <DisplayName>UsdCollectionAPIType</DisplayName>
-    <Description>USD CollectionAPI applied API schema.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+  <UAObjectType NodeId="ns=1;i=110" BrowseName="1:UsdCollectionApiType">
+    <DisplayName>UsdCollectionApiType</DisplayName>
+    <Description>An application of the USD *CollectionAPI* schema.</Description>
+    <Category>OUS-AppliedSchemas</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1020</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6063</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6064</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6065</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=108</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=111</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=112</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=113</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=159</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6063" BrowseName="1:ExpansionRule" ParentNodeId="ns=1;i=1021" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=111" BrowseName="1:ExpansionRule" ParentNodeId="ns=1;i=110" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>ExpansionRule</DisplayName>
-    <Description>Collection expansion rule token.</Description>
+    <Description>Token projected from the *Value* of the collection's canonical USD expansion rule attribute.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1021</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=110</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6064" BrowseName="1:IncludesTargets" ParentNodeId="ns=1;i=1021" DataType="NodeId" ValueRank="1">
+  <UAVariable NodeId="ns=1;i=112" BrowseName="1:IncludesTargets" ParentNodeId="ns=1;i=110" DataType="NodeId" ValueRank="1">
     <DisplayName>IncludesTargets</DisplayName>
-    <Description>Included target NodeIds.</Description>
+    <Description>Projection of *UsdRelationshipType.Targets* from the canonical includes relationship, retaining path order and null *NodeId* slots for unmaterialized targets.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1021</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=110</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6065" BrowseName="1:ExcludesTargets" ParentNodeId="ns=1;i=1021" DataType="NodeId" ValueRank="1">
+  <UAVariable NodeId="ns=1;i=113" BrowseName="1:ExcludesTargets" ParentNodeId="ns=1;i=110" DataType="NodeId" ValueRank="1">
     <DisplayName>ExcludesTargets</DisplayName>
-    <Description>Excluded target NodeIds.</Description>
+    <Description>Projection of *UsdRelationshipType.Targets* from the canonical excludes relationship, retaining path order and null *NodeId* slots for unmaterialized targets.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1021</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=110</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1022" BrowseName="1:UsdGeoreferenceApiType">
+  <UAObjectType NodeId="ns=1;i=114" BrowseName="1:UsdGeoreferenceApiType">
     <DisplayName>UsdGeoreferenceApiType</DisplayName>
-    <Description>Portable stage georeference applied API schema: the geodetic origin that anchors the stage's local Cartesian frame to the globe. Vendor-neutral materialization of Cesium CesiumGeoreferencePrim / NVIDIA WGS84ReferencePositionAPI; maps to OPC UA GPOS (OPC 10000-211) GlobalPosition + GroundControlPoints (Annex B).</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>Portable *AddIn* for the geodetic origin of the *Stage*'s local Cartesian frame. This *ObjectType* represents projected origin data from Cesium *CesiumGeoreferencePrim* or NVIDIA *WGS84ReferencePositionAPI*. A *GlobalPositionType* *Variable* at a reference point or *ZoneType.Position* can supply origin coordinates (OPC 10000-211, 8.1 and 7.1.2). OPC 10000-211, 9.4 defines *GroundControlPointDataType* with paired local and global coordinates. The coordinate pair does not establish the registration required for a transform. OPC 12000-2, 12.6.1 specifies how this mapping uses those coordinates.</Description>
+    <Category>OUS-Georeferencing</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1020</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6066</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6067</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6068</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6069</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6070</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=58</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=115</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=116</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=117</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=118</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=119</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=160</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6066" BrowseName="1:Latitude" ParentNodeId="ns=1;i=1022" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=115" BrowseName="1:Latitude" ParentNodeId="ns=1;i=114" DataType="Double" ValueRank="-1">
     <DisplayName>Latitude</DisplayName>
-    <Description>Origin latitude in decimal degrees (WGS84 unless EpsgCode indicates otherwise).</Description>
+    <Description>Origin latitude in decimal degrees in the geographic CRS identified by *EpsgCode*.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1022</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=114</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6067" BrowseName="1:Longitude" ParentNodeId="ns=1;i=1022" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=116" BrowseName="1:Longitude" ParentNodeId="ns=1;i=114" DataType="Double" ValueRank="-1">
     <DisplayName>Longitude</DisplayName>
     <Description>Origin longitude in decimal degrees.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1022</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=114</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6068" BrowseName="1:Height" ParentNodeId="ns=1;i=1022" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=117" BrowseName="1:Height" ParentNodeId="ns=1;i=114" DataType="Double" ValueRank="-1">
     <DisplayName>Height</DisplayName>
-    <Description>Origin height above the ellipsoid in metres.</Description>
+    <Description>Origin height above the ellipsoid in meters.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1022</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=114</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6069" BrowseName="1:EpsgCode" ParentNodeId="ns=1;i=1022" DataType="UInt32" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=118" BrowseName="1:EpsgCode" ParentNodeId="ns=1;i=114" DataType="UInt32" ValueRank="-1">
     <DisplayName>EpsgCode</DisplayName>
-    <Description>EPSG coordinate reference system code (0 = local, 4326 = WGS84/GPS).</Description>
+    <Description>Geographic EPSG CRS code. Zero is local or unspecified; 4326 identifies horizontal WGS84 coordinates, with *Height* separately expressed above its ellipsoid.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1022</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=114</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6070" BrowseName="1:TangentPlane" ParentNodeId="ns=1;i=1022" DataType="ns=1;i=3006" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=119" BrowseName="1:TangentPlane" ParentNodeId="ns=1;i=114" DataType="ns=1;i=11" ValueRank="-1">
     <DisplayName>TangentPlane</DisplayName>
-    <Description>Local tangent-plane convention token (e.g. ENU or NED).</Description>
+    <Description>Local tangent-plane convention token (for example ENU or NED).</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1022</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=114</Reference>
     </References>
   </UAVariable>
-  <UAObjectType NodeId="ns=1;i=1023" BrowseName="1:UsdGlobeAnchorApiType">
+  <UAObjectType NodeId="ns=1;i=120" BrowseName="1:UsdGlobeAnchorApiType">
     <DisplayName>UsdGlobeAnchorApiType</DisplayName>
-    <Description>Portable per-prim globe anchor applied API schema: the geodetic position of an individual prim, resolved against the stage UsdGeoreferenceApiType. Vendor-neutral materialization of Cesium CesiumGlobeAnchorAPI / NVIDIA WGS84LocalPositionAPI; maps to a per-asset OPC UA GPOS GlobalPosition.</Description>
-    <Category>OpenUSD Scene Materialization</Category>
+    <Description>Portable *AddIn* for a *Prim*'s geodetic position in the CRS and height convention of the *Stage*'s governing *UsdGeoreferenceApiType* *AddIn*. This *ObjectType* represents projected position data from Cesium *CesiumGlobeAnchorSchemaAPI* or NVIDIA *WGS84LocalPositionAPI*. A per-asset *GlobalPositionType* *Variable* can supply the position (OPC 10000-211, 6.2 and 8.1; see OPC 12000-2, 12.6.1).</Description>
+    <Category>OUS-Georeferencing</Category>
     <References>
-      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=1020</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6071</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6072</Reference>
-      <Reference ReferenceType="HasProperty">ns=1;i=6073</Reference>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=58</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=121</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=122</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=123</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=161</Reference>
     </References>
   </UAObjectType>
-  <UAVariable NodeId="ns=1;i=6071" BrowseName="1:Latitude" ParentNodeId="ns=1;i=1023" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=121" BrowseName="1:Latitude" ParentNodeId="ns=1;i=120" DataType="Double" ValueRank="-1">
     <DisplayName>Latitude</DisplayName>
-    <Description>Prim latitude in decimal degrees.</Description>
+    <Description>Latitude of the *Prim* in decimal degrees.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1023</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=120</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6072" BrowseName="1:Longitude" ParentNodeId="ns=1;i=1023" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=122" BrowseName="1:Longitude" ParentNodeId="ns=1;i=120" DataType="Double" ValueRank="-1">
     <DisplayName>Longitude</DisplayName>
-    <Description>Prim longitude in decimal degrees.</Description>
+    <Description>Longitude of the *Prim* in decimal degrees.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1023</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=120</Reference>
     </References>
   </UAVariable>
-  <UAVariable NodeId="ns=1;i=6073" BrowseName="1:Height" ParentNodeId="ns=1;i=1023" DataType="Double" ValueRank="-1">
+  <UAVariable NodeId="ns=1;i=123" BrowseName="1:Height" ParentNodeId="ns=1;i=120" DataType="Double" ValueRank="-1">
     <DisplayName>Height</DisplayName>
-    <Description>Prim height above the ellipsoid in metres.</Description>
+    <Description>Height of the *Prim* above the ellipsoid in meters.</Description>
     <References>
-      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=1023</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=120</Reference>
     </References>
   </UAVariable>
-  <UAObject NodeId="ns=1;i=6074" BrowseName="1:&lt;UsdApiSchema&gt;" ParentNodeId="ns=1;i=6025">
+  <UAObject NodeId="ns=1;i=124" BrowseName="1:&lt;UsdApiSchema&gt;" SymbolicName="UsdApiSchema_Placeholder" ParentNodeId="ns=1;i=54">
     <DisplayName>&lt;UsdApiSchema&gt;</DisplayName>
-    <Description>Applied API schema AddIn instances.</Description>
+    <Description>*AddIn* instances that represent *AppliedApiSchemas*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=11508</Reference>
-      <Reference ReferenceType="HasTypeDefinition">ns=1;i=1020</Reference>
-      <Reference ReferenceType="HasAddIn" IsForward="false">ns=1;i=6025</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=108</Reference>
+      <Reference ReferenceType="HasAddIn" IsForward="false">ns=1;i=54</Reference>
     </References>
   </UAObject>
-  <UAObject NodeId="ns=1;i=6075" BrowseName="1:&lt;UsdCompositionArc&gt;" ParentNodeId="ns=1;i=6026">
+  <UAObject NodeId="ns=1;i=125" BrowseName="1:&lt;UsdCompositionArc&gt;" SymbolicName="UsdCompositionArc_Placeholder" ParentNodeId="ns=1;i=55">
     <DisplayName>&lt;UsdCompositionArc&gt;</DisplayName>
     <Description>Composition arcs contributing opinions.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=11508</Reference>
-      <Reference ReferenceType="HasTypeDefinition">ns=1;i=1019</Reference>
-      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=6026</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=101</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=55</Reference>
     </References>
   </UAObject>
-  <UAObject NodeId="ns=1;i=6076" BrowseName="1:&lt;UsdVariantSet&gt;" ParentNodeId="ns=1;i=6027">
+  <UAObject NodeId="ns=1;i=126" BrowseName="1:&lt;UsdVariantSet&gt;" SymbolicName="UsdVariantSet_Placeholder" ParentNodeId="ns=1;i=56">
     <DisplayName>&lt;UsdVariantSet&gt;</DisplayName>
-    <Description>Variant sets available on this prim.</Description>
+    <Description>Variant sets available on the *Prim*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=11508</Reference>
-      <Reference ReferenceType="HasTypeDefinition">ns=1;i=1018</Reference>
-      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=6027</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=97</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=56</Reference>
     </References>
   </UAObject>
-  <UAVariable NodeId="ns=1;i=6077" BrowseName="1:&lt;Metadata&gt;" ParentNodeId="ns=1;i=6028" DataType="BaseDataType" ValueRank="-1">
-    <DisplayName>&lt;Metadata&gt;</DisplayName>
-    <Description>Arbitrary metadata properties.</Description>
-    <References>
-      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
-      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=6028</Reference>
-    </References>
-  </UAVariable>
-  <UAVariable NodeId="ns=1;i=6078" BrowseName="1:ConnectionPaths" ParentNodeId="ns=1;i=2001" DataType="String" ValueRank="1">
+  <UAVariable NodeId="ns=1;i=127" BrowseName="1:ConnectionPaths" ParentNodeId="ns=1;i=27" DataType="String" ValueRank="1">
     <DisplayName>ConnectionPaths</DisplayName>
-    <Description>Ordered SdfPath strings of the attribute's authored connections, the connection counterpart of UsdRelationshipType.TargetPaths: a connection whose target lies outside the materialized subtree has no browsable UsdConnection edge, and without this member it could not be exported.</Description>
+    <Description>Ordered *SdfPath* strings of the attribute's composed connections. For export, the *ConnectionPaths* *Property* retains paths that do not identify a materialized attribute. Those paths have no browsable *HasUsdConnection* *Reference*.</Description>
     <References>
       <Reference ReferenceType="HasModellingRule">i=80</Reference>
       <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
-      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=2001</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=27</Reference>
     </References>
+  </UAVariable>
+  <UAObjectType NodeId="ns=1;i=128" BrowseName="1:UsdGeomCameraType">
+    <DisplayName>UsdGeomCameraType</DisplayName>
+    <Description>This *ObjectType* represents a transformable USD *UsdGeomCamera* *Prim* with a view frustum. The camera's aperture and focal-length attributes supply its intrinsics inputs. OPC 12001-3 v0.5.0 (Draft, 2026-08-31), Annex C specifies when a *Server* claiming *VIS-Interop-Scene* shall resolve the sensor's *IVisionSimulatedType.PrimPath* to an instance of this type.</Description>
+    <Category>OUS-TypedSchemas</Category>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=62</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=129</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=130</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=131</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=132</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=133</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=134</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=135</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=136</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=137</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=138</Reference>
+    </References>
+  </UAObjectType>
+  <UAVariable NodeId="ns=1;i=129" BrowseName="1:FocalLength" ParentNodeId="ns=1;i=128" DataType="Float" ValueRank="-1">
+    <DisplayName>FocalLength</DisplayName>
+    <Description>Perspective focal length in tenths of a world unit (millimeters when metersPerUnit is 0.01).</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=128</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=130" BrowseName="1:HorizontalAperture" ParentNodeId="ns=1;i=128" DataType="Float" ValueRank="-1">
+    <DisplayName>HorizontalAperture</DisplayName>
+    <Description>Horizontal aperture (sensor width), in tenths of a world unit.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=128</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=131" BrowseName="1:VerticalAperture" ParentNodeId="ns=1;i=128" DataType="Float" ValueRank="-1">
+    <DisplayName>VerticalAperture</DisplayName>
+    <Description>Vertical aperture (sensor height), in tenths of a world unit.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=128</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=132" BrowseName="1:HorizontalApertureOffset" ParentNodeId="ns=1;i=128" DataType="Float" ValueRank="-1">
+    <DisplayName>HorizontalApertureOffset</DisplayName>
+    <Description>Horizontal aperture offset from center, in tenths of a world unit.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=128</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=133" BrowseName="1:VerticalApertureOffset" ParentNodeId="ns=1;i=128" DataType="Float" ValueRank="-1">
+    <DisplayName>VerticalApertureOffset</DisplayName>
+    <Description>Vertical aperture offset from center, in tenths of a world unit.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=128</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=134" BrowseName="1:ClippingRange" ParentNodeId="ns=1;i=128" DataType="Float" ValueRank="1" ArrayDimensions="2">
+    <DisplayName>ClippingRange</DisplayName>
+    <Description>Near and far clipping distances as a two-element array (USD float2).</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=128</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=135" BrowseName="1:FStop" ParentNodeId="ns=1;i=128" DataType="Float" ValueRank="-1">
+    <DisplayName>FStop</DisplayName>
+    <Description>Lens aperture f-number; 0 disables depth of field.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=128</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=136" BrowseName="1:FocusDistance" ParentNodeId="ns=1;i=128" DataType="Float" ValueRank="-1">
+    <DisplayName>FocusDistance</DisplayName>
+    <Description>Distance from the camera to the focus plane, in world units.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=128</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=137" BrowseName="1:Projection" ParentNodeId="ns=1;i=128" DataType="ns=1;i=11" ValueRank="-1">
+    <DisplayName>Projection</DisplayName>
+    <Description>Projection token: perspective or orthographic.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=128</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=138" BrowseName="1:Exposure" ParentNodeId="ns=1;i=128" DataType="Float" ValueRank="-1">
+    <DisplayName>Exposure</DisplayName>
+    <Description>Exposure adjustment in stops, applied as a scene-linear scale.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=128</Reference>
+    </References>
+  </UAVariable>
+  <UAObject NodeId="ns=1;i=139" BrowseName="1:Metadata" ParentNodeId="ns=1;i=33">
+    <DisplayName>Metadata</DisplayName>
+    <Description>Metadata *DataVariables* of the *Stage*.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=33</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=140</Reference>
+    </References>
+  </UAObject>
+  <UAVariable NodeId="ns=1;i=140" BrowseName="1:&lt;Metadata&gt;" SymbolicName="Metadata_Placeholder" ParentNodeId="ns=1;i=139" DataType="BaseDataType" ValueRank="-2">
+    <DisplayName>&lt;Metadata&gt;</DisplayName>
+    <Description>Metadata entries of the *Stage*, named by their authored metadata keys.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=147</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=139</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=141" BrowseName="1:Metadata" ParentNodeId="ns=1;i=27" DataType="NodeId" ValueRank="-1">
+    <DisplayName>Metadata</DisplayName>
+    <Description>*NodeId* of the attribute's metadata *Object* in the owning *Prim*'s *AttributeMetadata* folder. The metadata *Object* has the same qualified *BrowseName* as the attribute.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=27</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=142" BrowseName="1:&lt;Metadata&gt;" SymbolicName="Metadata_Placeholder" ParentNodeId="ns=1;i=57" DataType="BaseDataType" ValueRank="-2">
+    <DisplayName>&lt;Metadata&gt;</DisplayName>
+    <Description>Metadata entries of the *Prim*, named by their authored metadata keys.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=147</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=57</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=143" BrowseName="1:EvaluatedAssetPath" ParentNodeId="ns=1;i=101" DataType="String" ValueRank="-1">
+    <DisplayName>EvaluatedAssetPath</DisplayName>
+    <Description>Asset path that the converter obtains by evaluating authored expressions in the *Stage* context.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=101</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=144" BrowseName="1:ResolvedAssetUri" ParentNodeId="ns=1;i=101" DataType="String" ValueRank="-1">
+    <DisplayName>ResolvedAssetUri</DisplayName>
+    <Description>Informative URI that the resolver returns for this arc in the active resolver context.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=101</Reference>
+    </References>
+  </UAVariable>
+  <UAObjectType NodeId="ns=1;i=145" BrowseName="1:UsdGeomPointBasedType" IsAbstract="true">
+    <DisplayName>UsdGeomPointBasedType</DisplayName>
+    <Description>Abstract USD point-based geometry schema.</Description>
+    <Category>OUS-TypedSchemas</Category>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=66</Reference>
+    </References>
+  </UAObjectType>
+  <UAObjectType NodeId="ns=1;i=146" BrowseName="1:UsdGeomPointInstancerType">
+    <DisplayName>UsdGeomPointInstancerType</DisplayName>
+    <Description>USD *PointInstancer* schema. The *prototypes* relationship targets the prototype *Prims*. The *protoIndices*, *positions*, *orientations*, *scales*, and authored *ids* remain canonical attributes on the instancer. Individual instances are not materialized as child *Prims* or *Objects*.</Description>
+    <Category>OUS-TypedSchemas</Category>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=155</Reference>
+    </References>
+  </UAObjectType>
+  <UAVariableType NodeId="ns=1;i=147" BrowseName="1:UsdMetadataValueType" DataType="BaseDataType" ValueRank="-2">
+    <DisplayName>UsdMetadataValueType</DisplayName>
+    <Description>Value of one arbitrary USD metadata key. The entry uses the matching *DataType* when available. The entry's *UsdTypeName* *Property* retains the exact USD type.</Description>
+    <Category>OUS-SceneStructure</Category>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">i=63</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=148</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=149</Reference>
+    </References>
+  </UAVariableType>
+  <UAVariable NodeId="ns=1;i=148" BrowseName="1:UsdTypeName" ParentNodeId="ns=1;i=147" DataType="ns=1;i=11" ValueRank="-1">
+    <DisplayName>UsdTypeName</DisplayName>
+    <Description>Exact USD metadata value type name, including 'dictionary' for opaque dictionaries.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=147</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=149" BrowseName="1:AuthoredValueText" ParentNodeId="ns=1;i=147" DataType="String" ValueRank="-1">
+    <DisplayName>AuthoredValueText</DisplayName>
+    <Description>Original USD value syntax for an opaque metadata entry. If the source syntax is unavailable, the *Server* omits the affected entry and reports the fidelity limit. The *Server* does not substitute a host-language rendering. Other metadata entries are unaffected.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=147</Reference>
+    </References>
+  </UAVariable>
+  <UAObject NodeId="ns=1;i=150" BrowseName="1:http://opcfoundation.org/UA/OpenUSD/Scene/" SymbolicName="NamespaceMetadata" ParentNodeId="i=11715">
+    <DisplayName>http://opcfoundation.org/UA/OpenUSD/Scene/</DisplayName>
+    <Description>Metadata for this namespace. OPC 10000-5, 6.3.13 defines *NamespaceMetadataType*. OPC 10000-5, 6.3.14 specifies how the *Server* organizes exposed instances.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=11616</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">i=11715</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=151</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=152</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=153</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=154</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=173</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=174</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=175</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=179</Reference>
+    </References>
+  </UAObject>
+  <UAVariable NodeId="ns=1;i=151" BrowseName="NamespaceUri" ParentNodeId="ns=1;i=150" DataType="String" ValueRank="-1">
+    <DisplayName>NamespaceUri</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=150</Reference>
+    </References>
+    <Value><uax:String>http://opcfoundation.org/UA/OpenUSD/Scene/</uax:String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=152" BrowseName="NamespaceVersion" ParentNodeId="ns=1;i=150" DataType="String" ValueRank="-1">
+    <DisplayName>NamespaceVersion</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=150</Reference>
+    </References>
+    <Value><uax:String>1.0.0-rc2</uax:String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=153" BrowseName="NamespacePublicationDate" ParentNodeId="ns=1;i=150" DataType="i=13" ValueRank="-1">
+    <DisplayName>NamespacePublicationDate</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=150</Reference>
+    </References>
+    <Value><uax:DateTime>2026-11-10T00:00:00Z</uax:DateTime></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=154" BrowseName="IsNamespaceSubset" ParentNodeId="ns=1;i=150" DataType="Boolean" ValueRank="-1">
+    <DisplayName>IsNamespaceSubset</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=150</Reference>
+    </References>
+    <Value><uax:Boolean>false</uax:Boolean></Value>
+  </UAVariable>
+  <UAObjectType NodeId="ns=1;i=155" BrowseName="1:UsdGeomBoundableType" IsAbstract="true">
+    <DisplayName>UsdGeomBoundableType</DisplayName>
+    <Description>Abstract USD type for *Prims* with a spatial extent, shared by *Gprim* and *PointInstancer*.</Description>
+    <Category>OUS-TypedSchemas</Category>
+    <References>
+      <Reference ReferenceType="HasSubtype" IsForward="false">ns=1;i=62</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=156</Reference>
+    </References>
+  </UAObjectType>
+  <UAVariable NodeId="ns=1;i=156" BrowseName="1:Extent" ParentNodeId="ns=1;i=155" DataType="Float" ValueRank="2" ArrayDimensions="2,3">
+    <DisplayName>Extent</DisplayName>
+    <Description>Local-space minimum and maximum bounds, as two three-component points.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=155</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=157" BrowseName="1:AuthoredValueText" ParentNodeId="ns=1;i=27" DataType="String" ValueRank="-1">
+    <DisplayName>AuthoredValueText</DisplayName>
+    <Description>Authored USD value syntax for an opaque value or for an empty tuple array that the selected XML representation cannot carry directly. The materializer retains the source text for an opaque value when available and reports the fidelity limit when the source syntax is unavailable. OPC 12000-2 (Unknown-type fallback) specifies the fidelity-limit reporting.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=27</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=158" BrowseName="DefaultInstanceBrowseName" ParentNodeId="ns=1;i=108" DataType="QualifiedName">
+    <DisplayName>DefaultInstanceBrowseName</DisplayName>
+    <Description>Default *BrowseName* of the *AddIn*.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=108</Reference>
+    </References>
+    <Value><uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd"><uax:NamespaceIndex>1</uax:NamespaceIndex><uax:Name>UsdApiSchema</uax:Name></uax:QualifiedName></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=159" BrowseName="DefaultInstanceBrowseName" ParentNodeId="ns=1;i=110" DataType="QualifiedName">
+    <DisplayName>DefaultInstanceBrowseName</DisplayName>
+    <Description>Default *BrowseName* of the *AddIn*.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=110</Reference>
+    </References>
+    <Value><uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd"><uax:NamespaceIndex>1</uax:NamespaceIndex><uax:Name>UsdCollection</uax:Name></uax:QualifiedName></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=160" BrowseName="DefaultInstanceBrowseName" ParentNodeId="ns=1;i=114" DataType="QualifiedName">
+    <DisplayName>DefaultInstanceBrowseName</DisplayName>
+    <Description>Default *BrowseName* of the *AddIn*.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=114</Reference>
+    </References>
+    <Value><uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd"><uax:NamespaceIndex>1</uax:NamespaceIndex><uax:Name>UsdGeoreference</uax:Name></uax:QualifiedName></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=161" BrowseName="DefaultInstanceBrowseName" ParentNodeId="ns=1;i=120" DataType="QualifiedName">
+    <DisplayName>DefaultInstanceBrowseName</DisplayName>
+    <Description>Default *BrowseName* of the *AddIn*.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=120</Reference>
+    </References>
+    <Value><uax:QualifiedName xmlns:uax="http://opcfoundation.org/UA/2008/02/Types.xsd"><uax:NamespaceIndex>1</uax:NamespaceIndex><uax:Name>UsdGlobeAnchor</uax:Name></uax:QualifiedName></Value>
+  </UAVariable>
+  <UAObject NodeId="ns=1;i=162" BrowseName="Default Binary" SymbolicName="DefaultBinary">
+    <DisplayName>Default Binary</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=76</Reference>
+      <Reference ReferenceType="HasEncoding" IsForward="false">ns=1;i=22</Reference>
+      <Reference ReferenceType="HasDescription">ns=1;i=184</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;i=163" BrowseName="Default Binary" SymbolicName="DefaultBinary">
+    <DisplayName>Default Binary</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=76</Reference>
+      <Reference ReferenceType="HasEncoding" IsForward="false">ns=1;i=23</Reference>
+      <Reference ReferenceType="HasDescription">ns=1;i=185</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;i=164" BrowseName="Default Binary" SymbolicName="DefaultBinary">
+    <DisplayName>Default Binary</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=76</Reference>
+      <Reference ReferenceType="HasEncoding" IsForward="false">ns=1;i=24</Reference>
+      <Reference ReferenceType="HasDescription">ns=1;i=186</Reference>
+    </References>
+  </UAObject>
+  <UAVariable NodeId="ns=1;i=165" BrowseName="1:RecordingEpoch" ParentNodeId="ns=1;i=33" DataType="i=13" ValueRank="-1">
+    <DisplayName>RecordingEpoch</DisplayName>
+    <Description>UTC epoch corresponding to *UsdStageType.RecordingTimeCode*. The *Server* shall provide the *RecordingEpoch* *Property* when it exposes retained history as USD time samples.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=33</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=166" BrowseName="1:RecordingTimeCode" ParentNodeId="ns=1;i=33" DataType="ns=1;i=13" ValueRank="-1">
+    <DisplayName>RecordingTimeCode</DisplayName>
+    <Description>*Stage* time code at *RecordingEpoch*. The mapper uses zero only when *RecordingTimeCode* is absent.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=33</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=167" BrowseName="1:Order" ParentNodeId="ns=1;i=101" DataType="UInt32" ValueRank="-1">
+    <DisplayName>Order</DisplayName>
+    <Description>Zero-based position within the *Prim*'s recorded composition sequence.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=78</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=101</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=196" BrowseName="1:LayerOffset" ParentNodeId="ns=1;i=101" DataType="ns=1;i=22" ValueRank="-1">
+    <DisplayName>LayerOffset</DisplayName>
+    <Description>Time mapping authored on a *Reference*, *Payload*, or *Sublayer* composition entry.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=101</Reference>
+    </References>
+  </UAVariable>
+  <UAObject NodeId="ns=1;i=168" BrowseName="1:OpenUSDScene" ParentNodeId="i=2253">
+    <DisplayName>OpenUSDScene</DisplayName>
+    <Description>Standalone scene discovery root under the standard *Server* *Object*.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">i=2253</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=169</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;i=169" BrowseName="1:Stages" ParentNodeId="ns=1;i=168">
+    <DisplayName>Stages</DisplayName>
+    <Description>This folder has a *HasComponent* *Reference* to each materialized *Stage* that the *Client* is permitted to discover.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=168</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;i=170" BrowseName="1:AttributeMetadata" ParentNodeId="ns=1;i=43">
+    <DisplayName>AttributeMetadata</DisplayName>
+    <Description>Metadata *Objects* for the *Prim*'s attributes.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=43</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=171</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;i=171" BrowseName="1:&lt;AttributeMetadata&gt;" SymbolicName="AttributeMetadata_Placeholder" ParentNodeId="ns=1;i=170">
+    <DisplayName>&lt;AttributeMetadata&gt;</DisplayName>
+    <Description>Metadata for one attribute, with that attribute's qualified *BrowseName*. The attribute's *Metadata* *Property* identifies the metadata *Object*.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=61</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=170</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=172</Reference>
+    </References>
+  </UAObject>
+  <UAVariable NodeId="ns=1;i=172" BrowseName="1:&lt;Metadata&gt;" SymbolicName="Metadata_Placeholder" ParentNodeId="ns=1;i=171" DataType="BaseDataType" ValueRank="-2">
+    <DisplayName>&lt;Metadata&gt;</DisplayName>
+    <Description>Attribute metadata entries, named by their authored metadata keys.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=11508</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=147</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=171</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=173" BrowseName="StaticNodeIdTypes" ParentNodeId="ns=1;i=150" DataType="i=256" ValueRank="1" ArrayDimensions="0">
+    <DisplayName>StaticNodeIdTypes</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=150</Reference>
+    </References>
+    <Value><uax:ListOfInt32 /></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=174" BrowseName="StaticNumericNodeIdRange" ParentNodeId="ns=1;i=150" DataType="i=291" ValueRank="1" ArrayDimensions="0">
+    <DisplayName>StaticNumericNodeIdRange</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=150</Reference>
+    </References>
+    <Value><uax:ListOfString><uax:String>1:149</uax:String><uax:String>155:172</uax:String><uax:String>176:178</uax:String><uax:String>180:196</uax:String></uax:ListOfString></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=175" BrowseName="StaticStringNodeIdPattern" ParentNodeId="ns=1;i=150" DataType="String" ValueRank="-1">
+    <DisplayName>StaticStringNodeIdPattern</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=150</Reference>
+    </References>
+    <Value><uax:String /></Value>
+  </UAVariable>
+  <UAObject NodeId="ns=1;i=176" BrowseName="1:UsdGeoreference" ParentNodeId="ns=1;i=43">
+    <DisplayName>UsdGeoreference</DisplayName>
+    <Description>Portable georeference projection attached to the root or anchor *Prim*.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=114</Reference>
+      <Reference ReferenceType="HasAddIn" IsForward="false">ns=1;i=43</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;i=177" BrowseName="1:UsdGlobeAnchor" ParentNodeId="ns=1;i=43">
+    <DisplayName>UsdGlobeAnchor</DisplayName>
+    <Description>Portable geodetic position projection attached to a placed *Prim*.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">ns=1;i=120</Reference>
+      <Reference ReferenceType="HasAddIn" IsForward="false">ns=1;i=43</Reference>
+    </References>
+  </UAObject>
+  <UAVariable NodeId="ns=1;i=178" BrowseName="1:IsLive" ParentNodeId="ns=1;i=27" DataType="Boolean" ValueRank="-1">
+    <DisplayName>IsLive</DisplayName>
+    <Description>The *IsLive* *Property* declares live mode (TRUE) or static mode (FALSE). In static mode, *Value* is the default resolved on the composed *Stage* when representable. An absent *IsLive* declares neither mode.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=27</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=179" BrowseName="ModelVersion" ParentNodeId="ns=1;i=150" DataType="i=24263" ValueRank="-1">
+    <DisplayName>ModelVersion</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=150</Reference>
+    </References>
+    <Value><uax:String>1.0.0-rc2</uax:String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=180" BrowseName="1:KindToken" ParentNodeId="ns=1;i=43" DataType="ns=1;i=11" ValueRank="-1">
+    <DisplayName>KindToken</DisplayName>
+    <Description>Exact composed USD kind token, including a custom kind.</Description>
+    <References>
+      <Reference ReferenceType="HasModellingRule">i=80</Reference>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=43</Reference>
+    </References>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=181" BrowseName="1:Opc.Ua.OpenUsdScene" SymbolicName="OpcUaOpenUsdScene_BinarySchema" ParentNodeId="i=93" ReleaseStatus="Deprecated" DataType="ByteString">
+    <DisplayName>Opc.Ua.OpenUsdScene</DisplayName>
+    <Description>Legacy OPC Binary type dictionary for this namespace.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=72</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">i=93</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=182</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=183</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=184</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=185</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=186</Reference>
+    </References>
+    <Value><uax:ByteString>PD94bWwgdmVyc2lvbj0nMS4wJyBlbmNvZGluZz0ndXRmLTgnPz4KPG9wYzpUeXBlRGljdGlvbmFyeSB4bWxuczpvcGM9Imh0dHA6Ly9vcGNmb3VuZGF0aW9uLm9yZy9CaW5hcnlTY2hlbWEvIiB4bWxuczp4c2k9Imh0dHA6Ly93d3cudzMub3JnLzIwMDEvWE1MU2NoZW1hLWluc3RhbmNlIiB4bWxuczp1YT0iaHR0cDovL29wY2ZvdW5kYXRpb24ub3JnL1VBLyIgeG1sbnM6dG5zPSJodHRwOi8vb3BjZm91bmRhdGlvbi5vcmcvVUEvT3BlblVTRC9TY2VuZS8iIERlZmF1bHRCeXRlT3JkZXI9IkxpdHRsZUVuZGlhbiIgVGFyZ2V0TmFtZXNwYWNlPSJodHRwOi8vb3BjZm91bmRhdGlvbi5vcmcvVUEvT3BlblVTRC9TY2VuZS8iPgogIDxvcGM6SW1wb3J0IE5hbWVzcGFjZT0iaHR0cDovL29wY2ZvdW5kYXRpb24ub3JnL1VBLyIgTG9jYXRpb249Imh0dHBzOi8vcmF3LmdpdGh1YnVzZXJjb250ZW50LmNvbS9PUENGb3VuZGF0aW9uL1VBLU5vZGVzZXQvZjQ1N2IwOTU5ZGUyZWNjNDZhODA2MTY0MzgxYzVjMGRiZjM4ZDA4My9TY2hlbWEvT3BjLlVhLlR5cGVzLmJzZCIvPgoKICA8b3BjOkVudW1lcmF0ZWRUeXBlIE5hbWU9IlVzZFNwZWNpZmllckVudW0iIExlbmd0aEluQml0cz0iMzIiPgogICAgPG9wYzpEb2N1bWVudGF0aW9uPlNwZWNpZmllciBvZiBhIFVTRCBQcmltLjwvb3BjOkRvY3VtZW50YXRpb24+CiAgICA8b3BjOkVudW1lcmF0ZWRWYWx1ZSBOYW1lPSJEZWYiIFZhbHVlPSIwIj48b3BjOkRvY3VtZW50YXRpb24+QSBjb25jcmV0ZSBQcmltIGRlZmluaXRpb24uPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpFbnVtZXJhdGVkVmFsdWU+CiAgICA8b3BjOkVudW1lcmF0ZWRWYWx1ZSBOYW1lPSJPdmVyIiBWYWx1ZT0iMSI+PG9wYzpEb2N1bWVudGF0aW9uPk9waW5pb25zIHRoYXQgZG8gbm90IGVzdGFibGlzaCBhIGNvbmNyZXRlIFByaW0gZGVmaW5pdGlvbi48L29wYzpEb2N1bWVudGF0aW9uPjwvb3BjOkVudW1lcmF0ZWRWYWx1ZT4KICAgIDxvcGM6RW51bWVyYXRlZFZhbHVlIE5hbWU9IkNsYXNzIiBWYWx1ZT0iMiI+PG9wYzpEb2N1bWVudGF0aW9uPkFuIGFic3RyYWN0IFByaW0gd2hvc2Ugb3BpbmlvbnMgY2FuIGJlIGNvbXBvc2VkIG9udG8gb3RoZXIgUHJpbSBpbnN0YW5jZXMuPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpFbnVtZXJhdGVkVmFsdWU+CiAgPC9vcGM6RW51bWVyYXRlZFR5cGU+CgogIDxvcGM6RW51bWVyYXRlZFR5cGUgTmFtZT0iVXNkVmFyaWFiaWxpdHlFbnVtIiBMZW5ndGhJbkJpdHM9IjMyIj4KICAgIDxvcGM6RG9jdW1lbnRhdGlvbj5VU0QgYXR0cmlidXRlIHZhcmlhYmlsaXR5Ljwvb3BjOkRvY3VtZW50YXRpb24+CiAgICA8b3BjOkVudW1lcmF0ZWRWYWx1ZSBOYW1lPSJWYXJ5aW5nIiBWYWx1ZT0iMCI+PG9wYzpEb2N1bWVudGF0aW9uPlRoZSBhdHRyaWJ1dGUgaXMgaW50ZW5kZWQgdG8gYWxsb3cgdGltZSBzYW1wbGVzIG9yIHNwbGluZXMuPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpFbnVtZXJhdGVkVmFsdWU+CiAgICA8b3BjOkVudW1lcmF0ZWRWYWx1ZSBOYW1lPSJVbmlmb3JtIiBWYWx1ZT0iMSI+PG9wYzpEb2N1bWVudGF0aW9uPlRoZSBhdHRyaWJ1dGUgaXMgaW50ZW5kZWQgdG8gaGF2ZSBvbmx5IGEgZGVmYXVsdCB2YWx1ZS48L29wYzpEb2N1bWVudGF0aW9uPjwvb3BjOkVudW1lcmF0ZWRWYWx1ZT4KICA8L29wYzpFbnVtZXJhdGVkVHlwZT4KCiAgPG9wYzpFbnVtZXJhdGVkVHlwZSBOYW1lPSJVc2RQcmltS2luZEVudW0iIExlbmd0aEluQml0cz0iMzIiPgogICAgPG9wYzpEb2N1bWVudGF0aW9uPlVTRCBtb2RlbCBraW5kIG1ldGFkYXRhLjwvb3BjOkRvY3VtZW50YXRpb24+CiAgICA8b3BjOkVudW1lcmF0ZWRWYWx1ZSBOYW1lPSJVbnNwZWNpZmllZCIgVmFsdWU9IjAiPjxvcGM6RG9jdW1lbnRhdGlvbj5UaGUgY29tcG9zZWQga2luZCB0b2tlbiBpcyBlbXB0eS48L29wYzpEb2N1bWVudGF0aW9uPjwvb3BjOkVudW1lcmF0ZWRWYWx1ZT4KICAgIDxvcGM6RW51bWVyYXRlZFZhbHVlIE5hbWU9Ik1vZGVsIiBWYWx1ZT0iMSI+PG9wYzpEb2N1bWVudGF0aW9uPlRoZSBzdGFuZGFyZCBtb2RlbCBraW5kIHRva2VuLjwvb3BjOkRvY3VtZW50YXRpb24+PC9vcGM6RW51bWVyYXRlZFZhbHVlPgogICAgPG9wYzpFbnVtZXJhdGVkVmFsdWUgTmFtZT0iR3JvdXAiIFZhbHVlPSIyIj48b3BjOkRvY3VtZW50YXRpb24+QSBtb2RlbCB0aGF0IGNvbnRhaW5zIG90aGVyIG1vZGVscy48L29wYzpEb2N1bWVudGF0aW9uPjwvb3BjOkVudW1lcmF0ZWRWYWx1ZT4KICAgIDxvcGM6RW51bWVyYXRlZFZhbHVlIE5hbWU9IkFzc2VtYmx5IiBWYWx1ZT0iMyI+PG9wYzpEb2N1bWVudGF0aW9uPkEgc2lnbmlmaWNhbnQgZ3JvdXAgbW9kZWwsIG9mdGVuIGEgcHVibGlzaGVkIGFzc2V0Ljwvb3BjOkRvY3VtZW50YXRpb24+PC9vcGM6RW51bWVyYXRlZFZhbHVlPgogICAgPG9wYzpFbnVtZXJhdGVkVmFsdWUgTmFtZT0iQ29tcG9uZW50IiBWYWx1ZT0iNCI+PG9wYzpEb2N1bWVudGF0aW9uPkEgdGVybWluYWwgbW9kZWwgaW4gdGhlIG1vZGVsIGhpZXJhcmNoeS48L29wYzpEb2N1bWVudGF0aW9uPjwvb3BjOkVudW1lcmF0ZWRWYWx1ZT4KICAgIDxvcGM6RW51bWVyYXRlZFZhbHVlIE5hbWU9IlN1YmNvbXBvbmVudCIgVmFsdWU9IjUiPjxvcGM6RG9jdW1lbnRhdGlvbj5BIHNpZ25pZmljYW50IHN1YnRyZWUgd2l0aGluIGEgY29tcG9uZW50IG1vZGVsLjwvb3BjOkRvY3VtZW50YXRpb24+PC9vcGM6RW51bWVyYXRlZFZhbHVlPgogIDwvb3BjOkVudW1lcmF0ZWRUeXBlPgoKICA8b3BjOkVudW1lcmF0ZWRUeXBlIE5hbWU9IlVzZExpc3RPcFR5cGVFbnVtIiBMZW5ndGhJbkJpdHM9IjMyIj4KICAgIDxvcGM6RG9jdW1lbnRhdGlvbj5VU0Qgb3BlcmF0aW9uIHRoYXQgYXBwbGllcyB0aGUgc3BlY2lmaWVkIGl0ZW1zIHRvIGEgbGlzdC48L29wYzpEb2N1bWVudGF0aW9uPgogICAgPG9wYzpFbnVtZXJhdGVkVmFsdWUgTmFtZT0iRXhwbGljaXQiIFZhbHVlPSIwIj48b3BjOkRvY3VtZW50YXRpb24+UmVwbGFjZW1lbnQgb2YgdGhlIGNvbXBvc2VkIGxpc3Qgd2l0aCB0aGUgc3BlY2lmaWVkIGl0ZW1zLjwvb3BjOkRvY3VtZW50YXRpb24+PC9vcGM6RW51bWVyYXRlZFZhbHVlPgogICAgPG9wYzpFbnVtZXJhdGVkVmFsdWUgTmFtZT0iUHJlcGVuZCIgVmFsdWU9IjEiPjxvcGM6RG9jdW1lbnRhdGlvbj5QbGFjZW1lbnQgb2YgdGhlIHNwZWNpZmllZCBpdGVtcyBhdCB0aGUgYmVnaW5uaW5nIG9mIHRoZSBsaXN0Ljwvb3BjOkRvY3VtZW50YXRpb24+PC9vcGM6RW51bWVyYXRlZFZhbHVlPgogICAgPG9wYzpFbnVtZXJhdGVkVmFsdWUgTmFtZT0iQXBwZW5kIiBWYWx1ZT0iMiI+PG9wYzpEb2N1bWVudGF0aW9uPlBsYWNlbWVudCBvZiB0aGUgc3BlY2lmaWVkIGl0ZW1zIGF0IHRoZSBlbmQgb2YgdGhlIGxpc3QuPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpFbnVtZXJhdGVkVmFsdWU+CiAgICA8b3BjOkVudW1lcmF0ZWRWYWx1ZSBOYW1lPSJEZWxldGUiIFZhbHVlPSIzIj48b3BjOkRvY3VtZW50YXRpb24+UmVtb3ZhbCBvZiB0aGUgc3BlY2lmaWVkIGl0ZW1zIGZyb20gdGhlIGxpc3QuPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpFbnVtZXJhdGVkVmFsdWU+CiAgICA8b3BjOkVudW1lcmF0ZWRWYWx1ZSBOYW1lPSJPcmRlcmVkIiBWYWx1ZT0iNCI+PG9wYzpEb2N1bWVudGF0aW9uPlJlb3JkZXJpbmcgb2YgdGhlIHNwZWNpZmllZCBpdGVtcyB1c2luZyB0aGUgbGVnYWN5IG9yZGVyaW5nIG9wZXJhdGlvbi48L29wYzpEb2N1bWVudGF0aW9uPjwvb3BjOkVudW1lcmF0ZWRWYWx1ZT4KICA8L29wYzpFbnVtZXJhdGVkVHlwZT4KCiAgPG9wYzpFbnVtZXJhdGVkVHlwZSBOYW1lPSJVc2RBcmNLaW5kRW51bSIgTGVuZ3RoSW5CaXRzPSIzMiI+CiAgICA8b3BjOkRvY3VtZW50YXRpb24+VVNEIGNvbXBvc2l0aW9uIGFyYyBraW5kLjwvb3BjOkRvY3VtZW50YXRpb24+CiAgICA8b3BjOkVudW1lcmF0ZWRWYWx1ZSBOYW1lPSJSZWZlcmVuY2UiIFZhbHVlPSIwIj48b3BjOkRvY3VtZW50YXRpb24+Q29tcG9zaXRpb24gb2YgYSByZWZlcmVuY2VkIFByaW0gb3IgYXNzZXQuPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpFbnVtZXJhdGVkVmFsdWU+CiAgICA8b3BjOkVudW1lcmF0ZWRWYWx1ZSBOYW1lPSJQYXlsb2FkIiBWYWx1ZT0iMSI+PG9wYzpEb2N1bWVudGF0aW9uPkNvbXBvc2l0aW9uIG9mIGEgcGF5bG9hZCBzdWJqZWN0IHRvIHRoZSBTdGFnZSdzIGxvYWQgcG9saWN5Ljwvb3BjOkRvY3VtZW50YXRpb24+PC9vcGM6RW51bWVyYXRlZFZhbHVlPgogICAgPG9wYzpFbnVtZXJhdGVkVmFsdWUgTmFtZT0iSW5oZXJpdCIgVmFsdWU9IjIiPjxvcGM6RG9jdW1lbnRhdGlvbj5Db21wb3NpdGlvbiBvZiBpbmhlcml0ZWQgb3BpbmlvbnMgZnJvbSBhbm90aGVyIFByaW0uPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpFbnVtZXJhdGVkVmFsdWU+CiAgICA8b3BjOkVudW1lcmF0ZWRWYWx1ZSBOYW1lPSJTcGVjaWFsaXplIiBWYWx1ZT0iMyI+PG9wYzpEb2N1bWVudGF0aW9uPkNvbXBvc2l0aW9uIG9mIHNwZWNpYWxpemVkIG9waW5pb25zIGZyb20gYW5vdGhlciBQcmltLjwvb3BjOkRvY3VtZW50YXRpb24+PC9vcGM6RW51bWVyYXRlZFZhbHVlPgogICAgPG9wYzpFbnVtZXJhdGVkVmFsdWUgTmFtZT0iVmFyaWFudFNldCIgVmFsdWU9IjQiPjxvcGM6RG9jdW1lbnRhdGlvbj5Db21wb3NpdGlvbiBvZiB0aGUgc2VsZWN0ZWQgdmFyaWFudCBmcm9tIGEgdmFyaWFudCBzZXQuPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpFbnVtZXJhdGVkVmFsdWU+CiAgICA8b3BjOkVudW1lcmF0ZWRWYWx1ZSBOYW1lPSJTdWJsYXllciIgVmFsdWU9IjUiPjxvcGM6RG9jdW1lbnRhdGlvbj5Db21wb3NpdGlvbiBvZiBhIHN1YmxheWVyIGludG8gdGhlIExheWVyIHN0YWNrLjwvb3BjOkRvY3VtZW50YXRpb24+PC9vcGM6RW51bWVyYXRlZFZhbHVlPgogICAgPG9wYzpFbnVtZXJhdGVkVmFsdWUgTmFtZT0iSW5zdGFuY2UiIFZhbHVlPSI2Ij48b3BjOkRvY3VtZW50YXRpb24+QW4gaW5zdGFuY2Ugb2Ygc2hhcmVkIHNjZW5lIGNvbnRlbnQuPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpFbnVtZXJhdGVkVmFsdWU+CiAgPC9vcGM6RW51bWVyYXRlZFR5cGU+CgogIDxvcGM6T3BhcXVlVHlwZSBOYW1lPSJVc2RUb2tlbiI+CiAgICA8b3BjOkRvY3VtZW50YXRpb24+VVNEIHRva2VuIHZhbHVlIHJlcHJlc2VudGVkIGJ5IGEgc3VidHlwZSBvZiAqU3RyaW5nKi4gRW5jb2RlZCBhcyB0aGUgU3RyaW5nIGJ1aWx0LWluIHR5cGUgKE9QQyAxMDAwMC02LCA1LjIuMi40KS48L29wYzpEb2N1bWVudGF0aW9uPgogIDwvb3BjOk9wYXF1ZVR5cGU+CgogIDxvcGM6T3BhcXVlVHlwZSBOYW1lPSJVc2RBc3NldFBhdGgiPgogICAgPG9wYzpEb2N1bWVudGF0aW9uPlVTRCBhc3NldCBwYXRoIHJlcHJlc2VudGVkIGJ5IGEgc3VidHlwZSBvZiAqU3RyaW5nKi4gRW5jb2RlZCBhcyB0aGUgU3RyaW5nIGJ1aWx0LWluIHR5cGUgKE9QQyAxMDAwMC02LCA1LjIuMi40KS48L29wYzpEb2N1bWVudGF0aW9uPgogIDwvb3BjOk9wYXF1ZVR5cGU+CgogIDxvcGM6T3BhcXVlVHlwZSBOYW1lPSJVc2RUaW1lQ29kZSIgTGVuZ3RoSW5CaXRzPSI2NCIgQnl0ZU9yZGVyU2lnbmlmaWNhbnQ9InRydWUiPgogICAgPG9wYzpEb2N1bWVudGF0aW9uPlVTRCB0aW1lIGNvZGUgcmVwcmVzZW50ZWQgYnkgYSBzdWJ0eXBlIG9mIERvdWJsZS48L29wYzpEb2N1bWVudGF0aW9uPgogIDwvb3BjOk9wYXF1ZVR5cGU+CgogIDxvcGM6T3BhcXVlVHlwZSBOYW1lPSJVc2RDb2xvcjNmIiBMZW5ndGhJbkJpdHM9IjMyIiBCeXRlT3JkZXJTaWduaWZpY2FudD0idHJ1ZSI+CiAgICA8b3BjOkRvY3VtZW50YXRpb24+VGhpcyBGbG9hdCBzdWJ0eXBlIHJlcHJlc2VudHMgdGhlIGVsZW1lbnRzIG9mIGEgVVNEIGNvbG9yM2YgdmFsdWUsIGEgdGhyZWUtZWxlbWVudCBGbG9hdCBhcnJheSBpbiBSR0Igb3JkZXIuPC9vcGM6RG9jdW1lbnRhdGlvbj4KICA8L29wYzpPcGFxdWVUeXBlPgoKICA8b3BjOk9wYXF1ZVR5cGUgTmFtZT0iVXNkTm9ybWFsM2YiIExlbmd0aEluQml0cz0iMzIiIEJ5dGVPcmRlclNpZ25pZmljYW50PSJ0cnVlIj4KICAgIDxvcGM6RG9jdW1lbnRhdGlvbj5UaGlzIEZsb2F0IHN1YnR5cGUgcmVwcmVzZW50cyB0aGUgZWxlbWVudHMgb2YgYSBVU0Qgbm9ybWFsM2YgdmFsdWUsIGEgdGhyZWUtZWxlbWVudCBGbG9hdCBhcnJheS48L29wYzpEb2N1bWVudGF0aW9uPgogIDwvb3BjOk9wYXF1ZVR5cGU+CgogIDxvcGM6T3BhcXVlVHlwZSBOYW1lPSJVc2RQb2ludDNmIiBMZW5ndGhJbkJpdHM9IjMyIiBCeXRlT3JkZXJTaWduaWZpY2FudD0idHJ1ZSI+CiAgICA8b3BjOkRvY3VtZW50YXRpb24+VGhpcyBGbG9hdCBzdWJ0eXBlIHJlcHJlc2VudHMgdGhlIGVsZW1lbnRzIG9mIGEgVVNEIHBvaW50M2YgdmFsdWUsIGEgdGhyZWUtZWxlbWVudCBGbG9hdCBhcnJheS48L29wYzpEb2N1bWVudGF0aW9uPgogIDwvb3BjOk9wYXF1ZVR5cGU+CgogIDxvcGM6T3BhcXVlVHlwZSBOYW1lPSJVc2RWZWN0b3IzZiIgTGVuZ3RoSW5CaXRzPSIzMiIgQnl0ZU9yZGVyU2lnbmlmaWNhbnQ9InRydWUiPgogICAgPG9wYzpEb2N1bWVudGF0aW9uPlRoaXMgRmxvYXQgc3VidHlwZSByZXByZXNlbnRzIHRoZSBlbGVtZW50cyBvZiBhIFVTRCB2ZWN0b3IzZiB2YWx1ZSwgYSB0aHJlZS1lbGVtZW50IEZsb2F0IGFycmF5Ljwvb3BjOkRvY3VtZW50YXRpb24+CiAgPC9vcGM6T3BhcXVlVHlwZT4KCiAgPG9wYzpPcGFxdWVUeXBlIE5hbWU9IlVzZFRleENvb3JkMmYiIExlbmd0aEluQml0cz0iMzIiIEJ5dGVPcmRlclNpZ25pZmljYW50PSJ0cnVlIj4KICAgIDxvcGM6RG9jdW1lbnRhdGlvbj5UaGlzIEZsb2F0IHN1YnR5cGUgcmVwcmVzZW50cyB0aGUgZWxlbWVudHMgb2YgYSBVU0QgdGV4Q29vcmQyZiB2YWx1ZSwgYSB0d28tZWxlbWVudCBGbG9hdCBhcnJheS48L29wYzpEb2N1bWVudGF0aW9uPgogIDwvb3BjOk9wYXF1ZVR5cGU+CgogIDxvcGM6T3BhcXVlVHlwZSBOYW1lPSJVc2RRdWF0ZiIgTGVuZ3RoSW5CaXRzPSIzMiIgQnl0ZU9yZGVyU2lnbmlmaWNhbnQ9InRydWUiPgogICAgPG9wYzpEb2N1bWVudGF0aW9uPlRoaXMgRmxvYXQgc3VidHlwZSByZXByZXNlbnRzIHRoZSBlbGVtZW50cyBvZiBhIFVTRCBxdWF0ZiBxdWF0ZXJuaW9uLCBhIGZvdXItZWxlbWVudCBGbG9hdCBhcnJheS48L29wYzpEb2N1bWVudGF0aW9uPgogIDwvb3BjOk9wYXF1ZVR5cGU+CgogIDxvcGM6T3BhcXVlVHlwZSBOYW1lPSJVc2RRdWF0ZCIgTGVuZ3RoSW5CaXRzPSI2NCIgQnl0ZU9yZGVyU2lnbmlmaWNhbnQ9InRydWUiPgogICAgPG9wYzpEb2N1bWVudGF0aW9uPlRoaXMgRG91YmxlIHN1YnR5cGUgcmVwcmVzZW50cyB0aGUgZWxlbWVudHMgb2YgYSBVU0QgcXVhdGQgcXVhdGVybmlvbiwgYSBmb3VyLWVsZW1lbnQgRG91YmxlIGFycmF5Ljwvb3BjOkRvY3VtZW50YXRpb24+CiAgPC9vcGM6T3BhcXVlVHlwZT4KCiAgPG9wYzpPcGFxdWVUeXBlIE5hbWU9IlVzZE1hdHJpeDRkIiBMZW5ndGhJbkJpdHM9IjY0IiBCeXRlT3JkZXJTaWduaWZpY2FudD0idHJ1ZSI+CiAgICA8b3BjOkRvY3VtZW50YXRpb24+VGhpcyBEb3VibGUgc3VidHlwZSByZXByZXNlbnRzIHRoZSBlbGVtZW50cyBvZiBhIFVTRCBtYXRyaXg0ZCB2YWx1ZSwgYSAxNi1lbGVtZW50IERvdWJsZSBhcnJheSBpbiByb3ctbWFqb3Igb3JkZXIuPC9vcGM6RG9jdW1lbnRhdGlvbj4KICA8L29wYzpPcGFxdWVUeXBlPgoKICA8b3BjOlN0cnVjdHVyZWRUeXBlIE5hbWU9IlVzZExheWVyT2Zmc2V0RGF0YVR5cGUiIEJhc2VUeXBlPSJ1YTpFeHRlbnNpb25PYmplY3QiPgogICAgPG9wYzpEb2N1bWVudGF0aW9uPlVTRCBsYXllciBvZmZzZXQgYW5kIHNjYWxlLjwvb3BjOkRvY3VtZW50YXRpb24+CiAgICA8b3BjOkZpZWxkIE5hbWU9Ik9mZnNldCIgVHlwZU5hbWU9Im9wYzpEb3VibGUiPjxvcGM6RG9jdW1lbnRhdGlvbj5PZmZzZXQgYWRkZWQgYWZ0ZXIgc2NhbGluZyB0aGUgdGltZSBjb2RlIGZyb20gdGhlIHNvdXJjZSBMYXllci48L29wYzpEb2N1bWVudGF0aW9uPjwvb3BjOkZpZWxkPgogICAgPG9wYzpGaWVsZCBOYW1lPSJTY2FsZSIgVHlwZU5hbWU9Im9wYzpEb3VibGUiPjxvcGM6RG9jdW1lbnRhdGlvbj5NdWx0aXBsaWVyIGFwcGxpZWQgdG8gdGhlIHRpbWUgY29kZSBmcm9tIHRoZSBzb3VyY2UgTGF5ZXIuPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpGaWVsZD4KICA8L29wYzpTdHJ1Y3R1cmVkVHlwZT4KCiAgPG9wYzpTdHJ1Y3R1cmVkVHlwZSBOYW1lPSJVc2RSZWZlcmVuY2VTcGVjRGF0YVR5cGUiIEJhc2VUeXBlPSJ1YTpFeHRlbnNpb25PYmplY3QiPgogICAgPG9wYzpEb2N1bWVudGF0aW9uPlVTRCByZWZlcmVuY2Ugc3BlY2lmaWNhdGlvbi48L29wYzpEb2N1bWVudGF0aW9uPgogICAgPG9wYzpGaWVsZCBOYW1lPSJBc3NldFBhdGgiIFR5cGVOYW1lPSJvcGM6U3RyaW5nIj48b3BjOkRvY3VtZW50YXRpb24+QXV0aG9yZWQgYXNzZXQgcGF0aCBvZiB0aGUgcmVmZXJlbmNlZCBzdGFjaydzIHJvb3QgTGF5ZXIuIEFuIGVtcHR5IGFzc2V0IHBhdGggaWRlbnRpZmllcyBhbiBpbnRlcm5hbCByZWZlcmVuY2UuPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpGaWVsZD4KICAgIDxvcGM6RmllbGQgTmFtZT0iUHJpbVBhdGgiIFR5cGVOYW1lPSJvcGM6U3RyaW5nIj48b3BjOkRvY3VtZW50YXRpb24+UGF0aCBvZiB0aGUgcmVmZXJlbmNlZCBQcmltIGluIHRoZSBMYXllciBzdGFjay4gQW4gZW1wdHkgcGF0aCBpZGVudGlmaWVzIHRoZSByb290IExheWVyJ3MgZGVmYXVsdCBQcmltLjwvb3BjOkRvY3VtZW50YXRpb24+PC9vcGM6RmllbGQ+CiAgICA8b3BjOkZpZWxkIE5hbWU9Ik9mZnNldCIgVHlwZU5hbWU9Im9wYzpEb3VibGUiPjxvcGM6RG9jdW1lbnRhdGlvbj5PZmZzZXQgYWRkZWQgYWZ0ZXIgc2NhbGluZyB0aGUgdGltZSBjb2RlIGZyb20gdGhlIHNvdXJjZSBMYXllci48L29wYzpEb2N1bWVudGF0aW9uPjwvb3BjOkZpZWxkPgogICAgPG9wYzpGaWVsZCBOYW1lPSJTY2FsZSIgVHlwZU5hbWU9Im9wYzpEb3VibGUiPjxvcGM6RG9jdW1lbnRhdGlvbj5NdWx0aXBsaWVyIGFwcGxpZWQgdG8gdGhlIHRpbWUgY29kZSBmcm9tIHRoZSBzb3VyY2UgTGF5ZXIuPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpGaWVsZD4KICA8L29wYzpTdHJ1Y3R1cmVkVHlwZT4KCiAgPG9wYzpTdHJ1Y3R1cmVkVHlwZSBOYW1lPSJVc2RWYXJpYW50U2VsZWN0aW9uRGF0YVR5cGUiIEJhc2VUeXBlPSJ1YTpFeHRlbnNpb25PYmplY3QiPgogICAgPG9wYzpEb2N1bWVudGF0aW9uPlVTRCB2YXJpYW50IHNldCBzZWxlY3Rpb24uPC9vcGM6RG9jdW1lbnRhdGlvbj4KICAgIDxvcGM6RmllbGQgTmFtZT0iU2V0TmFtZSIgVHlwZU5hbWU9Im9wYzpTdHJpbmciPjxvcGM6RG9jdW1lbnRhdGlvbj5OYW1lIG9mIHRoZSB2YXJpYW50IHNldCB0byB3aGljaCB0aGUgc2VsZWN0aW9uIGFwcGxpZXMuPC9vcGM6RG9jdW1lbnRhdGlvbj48L29wYzpGaWVsZD4KICAgIDxvcGM6RmllbGQgTmFtZT0iVmFyaWFudE5hbWUiIFR5cGVOYW1lPSJvcGM6U3RyaW5nIj48b3BjOkRvY3VtZW50YXRpb24+TmFtZSBvZiB0aGUgc2VsZWN0ZWQgdmFyaWFudCB3aXRoaW4gdGhlIHNldC48L29wYzpEb2N1bWVudGF0aW9uPjwvb3BjOkZpZWxkPgogIDwvb3BjOlN0cnVjdHVyZWRUeXBlPgoKPC9vcGM6VHlwZURpY3Rpb25hcnk+Cg==</uax:ByteString></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=182" BrowseName="NamespaceUri" ParentNodeId="ns=1;i=181" ReleaseStatus="Deprecated" DataType="String">
+    <DisplayName>NamespaceUri</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=181</Reference>
+    </References>
+    <Value><uax:String>http://opcfoundation.org/UA/OpenUSD/Scene/</uax:String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=183" BrowseName="Deprecated" ParentNodeId="ns=1;i=181" ReleaseStatus="Deprecated" DataType="Boolean">
+    <DisplayName>Deprecated</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=181</Reference>
+    </References>
+    <Value><uax:Boolean>true</uax:Boolean></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=184" BrowseName="1:UsdLayerOffsetDataType" ParentNodeId="ns=1;i=181" ReleaseStatus="Deprecated" DataType="String">
+    <DisplayName>UsdLayerOffsetDataType</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=69</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=181</Reference>
+      <Reference ReferenceType="HasDescription" IsForward="false">ns=1;i=162</Reference>
+    </References>
+    <Value><uax:String>UsdLayerOffsetDataType</uax:String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=185" BrowseName="1:UsdReferenceSpecDataType" ParentNodeId="ns=1;i=181" ReleaseStatus="Deprecated" DataType="String">
+    <DisplayName>UsdReferenceSpecDataType</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=69</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=181</Reference>
+      <Reference ReferenceType="HasDescription" IsForward="false">ns=1;i=163</Reference>
+    </References>
+    <Value><uax:String>UsdReferenceSpecDataType</uax:String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=186" BrowseName="1:UsdVariantSelectionDataType" ParentNodeId="ns=1;i=181" ReleaseStatus="Deprecated" DataType="String">
+    <DisplayName>UsdVariantSelectionDataType</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=69</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=181</Reference>
+      <Reference ReferenceType="HasDescription" IsForward="false">ns=1;i=164</Reference>
+    </References>
+    <Value><uax:String>UsdVariantSelectionDataType</uax:String></Value>
+  </UAVariable>
+  <UAObject NodeId="ns=1;i=187" BrowseName="Default XML" SymbolicName="DefaultXml">
+    <DisplayName>Default XML</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=76</Reference>
+      <Reference ReferenceType="HasEncoding" IsForward="false">ns=1;i=22</Reference>
+      <Reference ReferenceType="HasDescription">ns=1;i=193</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;i=188" BrowseName="Default XML" SymbolicName="DefaultXml">
+    <DisplayName>Default XML</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=76</Reference>
+      <Reference ReferenceType="HasEncoding" IsForward="false">ns=1;i=23</Reference>
+      <Reference ReferenceType="HasDescription">ns=1;i=194</Reference>
+    </References>
+  </UAObject>
+  <UAObject NodeId="ns=1;i=189" BrowseName="Default XML" SymbolicName="DefaultXml">
+    <DisplayName>Default XML</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=76</Reference>
+      <Reference ReferenceType="HasEncoding" IsForward="false">ns=1;i=24</Reference>
+      <Reference ReferenceType="HasDescription">ns=1;i=195</Reference>
+    </References>
+  </UAObject>
+  <UAVariable NodeId="ns=1;i=190" BrowseName="1:Opc.Ua.OpenUsdScene" SymbolicName="OpcUaOpenUsdScene_XmlSchema" ParentNodeId="i=92" ReleaseStatus="Deprecated" DataType="ByteString">
+    <DisplayName>Opc.Ua.OpenUsdScene</DisplayName>
+    <Description>Legacy XML Schema type dictionary for this namespace.</Description>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=72</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">i=92</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=191</Reference>
+      <Reference ReferenceType="HasProperty">ns=1;i=192</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=193</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=194</Reference>
+      <Reference ReferenceType="HasComponent">ns=1;i=195</Reference>
+    </References>
+    <Value><uax:ByteString>PD94bWwgdmVyc2lvbj0nMS4wJyBlbmNvZGluZz0ndXRmLTgnPz4KPHhzOnNjaGVtYSB4bWxuczp4cz0iaHR0cDovL3d3dy53My5vcmcvMjAwMS9YTUxTY2hlbWEiIHhtbG5zOnVhPSJodHRwOi8vb3BjZm91bmRhdGlvbi5vcmcvVUEvMjAwOC8wMi9UeXBlcy54c2QiIHhtbG5zOnRucz0iaHR0cDovL29wY2ZvdW5kYXRpb24ub3JnL1VBL09wZW5VU0QvU2NlbmUvVHlwZXMueHNkIiB0YXJnZXROYW1lc3BhY2U9Imh0dHA6Ly9vcGNmb3VuZGF0aW9uLm9yZy9VQS9PcGVuVVNEL1NjZW5lL1R5cGVzLnhzZCIgZWxlbWVudEZvcm1EZWZhdWx0PSJxdWFsaWZpZWQiPgogIDx4czphbm5vdGF0aW9uPgogICAgPHhzOmFwcGluZm8+CiAgICAgIDx1YTpNb2RlbCBNb2RlbFVyaT0iaHR0cDovL29wY2ZvdW5kYXRpb24ub3JnL1VBL09wZW5VU0QvU2NlbmUvIiBWZXJzaW9uPSIxLjAuMC1yYzIiIFB1YmxpY2F0aW9uRGF0ZT0iMjAyNi0xMS0xMFQwMDowMDowMFoiIE1vZGVsVmVyc2lvbj0iMS4wLjAtcmMyIi8+CiAgICA8L3hzOmFwcGluZm8+CiAgPC94czphbm5vdGF0aW9uPgoKICA8eHM6aW1wb3J0IG5hbWVzcGFjZT0iaHR0cDovL29wY2ZvdW5kYXRpb24ub3JnL1VBLzIwMDgvMDIvVHlwZXMueHNkIi8+CgogIDx4czpzaW1wbGVUeXBlIG5hbWU9IlVzZFNwZWNpZmllckVudW0iPgogICAgPHhzOmFubm90YXRpb24+CiAgICAgIDx4czpkb2N1bWVudGF0aW9uPlNwZWNpZmllciBvZiBhIFVTRCBQcmltLjwveHM6ZG9jdW1lbnRhdGlvbj4KICAgIDwveHM6YW5ub3RhdGlvbj4KICAgIDx4czpyZXN0cmljdGlvbiBiYXNlPSJ4czpzdHJpbmciPgogICAgICA8eHM6ZW51bWVyYXRpb24gdmFsdWU9IkRlZl8wIj48eHM6YW5ub3RhdGlvbj48eHM6ZG9jdW1lbnRhdGlvbj5BIGNvbmNyZXRlIFByaW0gZGVmaW5pdGlvbi48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZW51bWVyYXRpb24+CiAgICAgIDx4czplbnVtZXJhdGlvbiB2YWx1ZT0iT3Zlcl8xIj48eHM6YW5ub3RhdGlvbj48eHM6ZG9jdW1lbnRhdGlvbj5PcGluaW9ucyB0aGF0IGRvIG5vdCBlc3RhYmxpc2ggYSBjb25jcmV0ZSBQcmltIGRlZmluaXRpb24uPC94czpkb2N1bWVudGF0aW9uPjwveHM6YW5ub3RhdGlvbj48L3hzOmVudW1lcmF0aW9uPgogICAgICA8eHM6ZW51bWVyYXRpb24gdmFsdWU9IkNsYXNzXzIiPjx4czphbm5vdGF0aW9uPjx4czpkb2N1bWVudGF0aW9uPkFuIGFic3RyYWN0IFByaW0gd2hvc2Ugb3BpbmlvbnMgY2FuIGJlIGNvbXBvc2VkIG9udG8gb3RoZXIgUHJpbSBpbnN0YW5jZXMuPC94czpkb2N1bWVudGF0aW9uPjwveHM6YW5ub3RhdGlvbj48L3hzOmVudW1lcmF0aW9uPgogICAgPC94czpyZXN0cmljdGlvbj4KICA8L3hzOnNpbXBsZVR5cGU+CiAgPHhzOmVsZW1lbnQgbmFtZT0iVXNkU3BlY2lmaWVyRW51bSIgdHlwZT0idG5zOlVzZFNwZWNpZmllckVudW0iLz4KCiAgPHhzOmNvbXBsZXhUeXBlIG5hbWU9Ikxpc3RPZlVzZFNwZWNpZmllckVudW0iPgogICAgPHhzOnNlcXVlbmNlPgogICAgICA8eHM6ZWxlbWVudCBuYW1lPSJVc2RTcGVjaWZpZXJFbnVtIiB0eXBlPSJ0bnM6VXNkU3BlY2lmaWVyRW51bSIgbWluT2NjdXJzPSIwIiBtYXhPY2N1cnM9InVuYm91bmRlZCIvPgogICAgPC94czpzZXF1ZW5jZT4KICA8L3hzOmNvbXBsZXhUeXBlPgogIDx4czplbGVtZW50IG5hbWU9Ikxpc3RPZlVzZFNwZWNpZmllckVudW0iIHR5cGU9InRuczpMaXN0T2ZVc2RTcGVjaWZpZXJFbnVtIiBuaWxsYWJsZT0idHJ1ZSIvPgoKICA8eHM6c2ltcGxlVHlwZSBuYW1lPSJVc2RWYXJpYWJpbGl0eUVudW0iPgogICAgPHhzOmFubm90YXRpb24+CiAgICAgIDx4czpkb2N1bWVudGF0aW9uPlVTRCBhdHRyaWJ1dGUgdmFyaWFiaWxpdHkuPC94czpkb2N1bWVudGF0aW9uPgogICAgPC94czphbm5vdGF0aW9uPgogICAgPHhzOnJlc3RyaWN0aW9uIGJhc2U9InhzOnN0cmluZyI+CiAgICAgIDx4czplbnVtZXJhdGlvbiB2YWx1ZT0iVmFyeWluZ18wIj48eHM6YW5ub3RhdGlvbj48eHM6ZG9jdW1lbnRhdGlvbj5UaGUgYXR0cmlidXRlIGlzIGludGVuZGVkIHRvIGFsbG93IHRpbWUgc2FtcGxlcyBvciBzcGxpbmVzLjwveHM6ZG9jdW1lbnRhdGlvbj48L3hzOmFubm90YXRpb24+PC94czplbnVtZXJhdGlvbj4KICAgICAgPHhzOmVudW1lcmF0aW9uIHZhbHVlPSJVbmlmb3JtXzEiPjx4czphbm5vdGF0aW9uPjx4czpkb2N1bWVudGF0aW9uPlRoZSBhdHRyaWJ1dGUgaXMgaW50ZW5kZWQgdG8gaGF2ZSBvbmx5IGEgZGVmYXVsdCB2YWx1ZS48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZW51bWVyYXRpb24+CiAgICA8L3hzOnJlc3RyaWN0aW9uPgogIDwveHM6c2ltcGxlVHlwZT4KICA8eHM6ZWxlbWVudCBuYW1lPSJVc2RWYXJpYWJpbGl0eUVudW0iIHR5cGU9InRuczpVc2RWYXJpYWJpbGl0eUVudW0iLz4KCiAgPHhzOmNvbXBsZXhUeXBlIG5hbWU9Ikxpc3RPZlVzZFZhcmlhYmlsaXR5RW51bSI+CiAgICA8eHM6c2VxdWVuY2U+CiAgICAgIDx4czplbGVtZW50IG5hbWU9IlVzZFZhcmlhYmlsaXR5RW51bSIgdHlwZT0idG5zOlVzZFZhcmlhYmlsaXR5RW51bSIgbWluT2NjdXJzPSIwIiBtYXhPY2N1cnM9InVuYm91bmRlZCIvPgogICAgPC94czpzZXF1ZW5jZT4KICA8L3hzOmNvbXBsZXhUeXBlPgogIDx4czplbGVtZW50IG5hbWU9Ikxpc3RPZlVzZFZhcmlhYmlsaXR5RW51bSIgdHlwZT0idG5zOkxpc3RPZlVzZFZhcmlhYmlsaXR5RW51bSIgbmlsbGFibGU9InRydWUiLz4KCiAgPHhzOnNpbXBsZVR5cGUgbmFtZT0iVXNkUHJpbUtpbmRFbnVtIj4KICAgIDx4czphbm5vdGF0aW9uPgogICAgICA8eHM6ZG9jdW1lbnRhdGlvbj5VU0QgbW9kZWwga2luZCBtZXRhZGF0YS48L3hzOmRvY3VtZW50YXRpb24+CiAgICA8L3hzOmFubm90YXRpb24+CiAgICA8eHM6cmVzdHJpY3Rpb24gYmFzZT0ieHM6c3RyaW5nIj4KICAgICAgPHhzOmVudW1lcmF0aW9uIHZhbHVlPSJVbnNwZWNpZmllZF8wIj48eHM6YW5ub3RhdGlvbj48eHM6ZG9jdW1lbnRhdGlvbj5UaGUgY29tcG9zZWQga2luZCB0b2tlbiBpcyBlbXB0eS48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZW51bWVyYXRpb24+CiAgICAgIDx4czplbnVtZXJhdGlvbiB2YWx1ZT0iTW9kZWxfMSI+PHhzOmFubm90YXRpb24+PHhzOmRvY3VtZW50YXRpb24+VGhlIHN0YW5kYXJkIG1vZGVsIGtpbmQgdG9rZW4uPC94czpkb2N1bWVudGF0aW9uPjwveHM6YW5ub3RhdGlvbj48L3hzOmVudW1lcmF0aW9uPgogICAgICA8eHM6ZW51bWVyYXRpb24gdmFsdWU9Ikdyb3VwXzIiPjx4czphbm5vdGF0aW9uPjx4czpkb2N1bWVudGF0aW9uPkEgbW9kZWwgdGhhdCBjb250YWlucyBvdGhlciBtb2RlbHMuPC94czpkb2N1bWVudGF0aW9uPjwveHM6YW5ub3RhdGlvbj48L3hzOmVudW1lcmF0aW9uPgogICAgICA8eHM6ZW51bWVyYXRpb24gdmFsdWU9IkFzc2VtYmx5XzMiPjx4czphbm5vdGF0aW9uPjx4czpkb2N1bWVudGF0aW9uPkEgc2lnbmlmaWNhbnQgZ3JvdXAgbW9kZWwsIG9mdGVuIGEgcHVibGlzaGVkIGFzc2V0LjwveHM6ZG9jdW1lbnRhdGlvbj48L3hzOmFubm90YXRpb24+PC94czplbnVtZXJhdGlvbj4KICAgICAgPHhzOmVudW1lcmF0aW9uIHZhbHVlPSJDb21wb25lbnRfNCI+PHhzOmFubm90YXRpb24+PHhzOmRvY3VtZW50YXRpb24+QSB0ZXJtaW5hbCBtb2RlbCBpbiB0aGUgbW9kZWwgaGllcmFyY2h5LjwveHM6ZG9jdW1lbnRhdGlvbj48L3hzOmFubm90YXRpb24+PC94czplbnVtZXJhdGlvbj4KICAgICAgPHhzOmVudW1lcmF0aW9uIHZhbHVlPSJTdWJjb21wb25lbnRfNSI+PHhzOmFubm90YXRpb24+PHhzOmRvY3VtZW50YXRpb24+QSBzaWduaWZpY2FudCBzdWJ0cmVlIHdpdGhpbiBhIGNvbXBvbmVudCBtb2RlbC48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZW51bWVyYXRpb24+CiAgICA8L3hzOnJlc3RyaWN0aW9uPgogIDwveHM6c2ltcGxlVHlwZT4KICA8eHM6ZWxlbWVudCBuYW1lPSJVc2RQcmltS2luZEVudW0iIHR5cGU9InRuczpVc2RQcmltS2luZEVudW0iLz4KCiAgPHhzOmNvbXBsZXhUeXBlIG5hbWU9Ikxpc3RPZlVzZFByaW1LaW5kRW51bSI+CiAgICA8eHM6c2VxdWVuY2U+CiAgICAgIDx4czplbGVtZW50IG5hbWU9IlVzZFByaW1LaW5kRW51bSIgdHlwZT0idG5zOlVzZFByaW1LaW5kRW51bSIgbWluT2NjdXJzPSIwIiBtYXhPY2N1cnM9InVuYm91bmRlZCIvPgogICAgPC94czpzZXF1ZW5jZT4KICA8L3hzOmNvbXBsZXhUeXBlPgogIDx4czplbGVtZW50IG5hbWU9Ikxpc3RPZlVzZFByaW1LaW5kRW51bSIgdHlwZT0idG5zOkxpc3RPZlVzZFByaW1LaW5kRW51bSIgbmlsbGFibGU9InRydWUiLz4KCiAgPHhzOnNpbXBsZVR5cGUgbmFtZT0iVXNkTGlzdE9wVHlwZUVudW0iPgogICAgPHhzOmFubm90YXRpb24+CiAgICAgIDx4czpkb2N1bWVudGF0aW9uPlVTRCBvcGVyYXRpb24gdGhhdCBhcHBsaWVzIHRoZSBzcGVjaWZpZWQgaXRlbXMgdG8gYSBsaXN0LjwveHM6ZG9jdW1lbnRhdGlvbj4KICAgIDwveHM6YW5ub3RhdGlvbj4KICAgIDx4czpyZXN0cmljdGlvbiBiYXNlPSJ4czpzdHJpbmciPgogICAgICA8eHM6ZW51bWVyYXRpb24gdmFsdWU9IkV4cGxpY2l0XzAiPjx4czphbm5vdGF0aW9uPjx4czpkb2N1bWVudGF0aW9uPlJlcGxhY2VtZW50IG9mIHRoZSBjb21wb3NlZCBsaXN0IHdpdGggdGhlIHNwZWNpZmllZCBpdGVtcy48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZW51bWVyYXRpb24+CiAgICAgIDx4czplbnVtZXJhdGlvbiB2YWx1ZT0iUHJlcGVuZF8xIj48eHM6YW5ub3RhdGlvbj48eHM6ZG9jdW1lbnRhdGlvbj5QbGFjZW1lbnQgb2YgdGhlIHNwZWNpZmllZCBpdGVtcyBhdCB0aGUgYmVnaW5uaW5nIG9mIHRoZSBsaXN0LjwveHM6ZG9jdW1lbnRhdGlvbj48L3hzOmFubm90YXRpb24+PC94czplbnVtZXJhdGlvbj4KICAgICAgPHhzOmVudW1lcmF0aW9uIHZhbHVlPSJBcHBlbmRfMiI+PHhzOmFubm90YXRpb24+PHhzOmRvY3VtZW50YXRpb24+UGxhY2VtZW50IG9mIHRoZSBzcGVjaWZpZWQgaXRlbXMgYXQgdGhlIGVuZCBvZiB0aGUgbGlzdC48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZW51bWVyYXRpb24+CiAgICAgIDx4czplbnVtZXJhdGlvbiB2YWx1ZT0iRGVsZXRlXzMiPjx4czphbm5vdGF0aW9uPjx4czpkb2N1bWVudGF0aW9uPlJlbW92YWwgb2YgdGhlIHNwZWNpZmllZCBpdGVtcyBmcm9tIHRoZSBsaXN0LjwveHM6ZG9jdW1lbnRhdGlvbj48L3hzOmFubm90YXRpb24+PC94czplbnVtZXJhdGlvbj4KICAgICAgPHhzOmVudW1lcmF0aW9uIHZhbHVlPSJPcmRlcmVkXzQiPjx4czphbm5vdGF0aW9uPjx4czpkb2N1bWVudGF0aW9uPlJlb3JkZXJpbmcgb2YgdGhlIHNwZWNpZmllZCBpdGVtcyB1c2luZyB0aGUgbGVnYWN5IG9yZGVyaW5nIG9wZXJhdGlvbi48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZW51bWVyYXRpb24+CiAgICA8L3hzOnJlc3RyaWN0aW9uPgogIDwveHM6c2ltcGxlVHlwZT4KICA8eHM6ZWxlbWVudCBuYW1lPSJVc2RMaXN0T3BUeXBlRW51bSIgdHlwZT0idG5zOlVzZExpc3RPcFR5cGVFbnVtIi8+CgogIDx4czpjb21wbGV4VHlwZSBuYW1lPSJMaXN0T2ZVc2RMaXN0T3BUeXBlRW51bSI+CiAgICA8eHM6c2VxdWVuY2U+CiAgICAgIDx4czplbGVtZW50IG5hbWU9IlVzZExpc3RPcFR5cGVFbnVtIiB0eXBlPSJ0bnM6VXNkTGlzdE9wVHlwZUVudW0iIG1pbk9jY3Vycz0iMCIgbWF4T2NjdXJzPSJ1bmJvdW5kZWQiLz4KICAgIDwveHM6c2VxdWVuY2U+CiAgPC94czpjb21wbGV4VHlwZT4KICA8eHM6ZWxlbWVudCBuYW1lPSJMaXN0T2ZVc2RMaXN0T3BUeXBlRW51bSIgdHlwZT0idG5zOkxpc3RPZlVzZExpc3RPcFR5cGVFbnVtIiBuaWxsYWJsZT0idHJ1ZSIvPgoKICA8eHM6c2ltcGxlVHlwZSBuYW1lPSJVc2RBcmNLaW5kRW51bSI+CiAgICA8eHM6YW5ub3RhdGlvbj4KICAgICAgPHhzOmRvY3VtZW50YXRpb24+VVNEIGNvbXBvc2l0aW9uIGFyYyBraW5kLjwveHM6ZG9jdW1lbnRhdGlvbj4KICAgIDwveHM6YW5ub3RhdGlvbj4KICAgIDx4czpyZXN0cmljdGlvbiBiYXNlPSJ4czpzdHJpbmciPgogICAgICA8eHM6ZW51bWVyYXRpb24gdmFsdWU9IlJlZmVyZW5jZV8wIj48eHM6YW5ub3RhdGlvbj48eHM6ZG9jdW1lbnRhdGlvbj5Db21wb3NpdGlvbiBvZiBhIHJlZmVyZW5jZWQgUHJpbSBvciBhc3NldC48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZW51bWVyYXRpb24+CiAgICAgIDx4czplbnVtZXJhdGlvbiB2YWx1ZT0iUGF5bG9hZF8xIj48eHM6YW5ub3RhdGlvbj48eHM6ZG9jdW1lbnRhdGlvbj5Db21wb3NpdGlvbiBvZiBhIHBheWxvYWQgc3ViamVjdCB0byB0aGUgU3RhZ2UncyBsb2FkIHBvbGljeS48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZW51bWVyYXRpb24+CiAgICAgIDx4czplbnVtZXJhdGlvbiB2YWx1ZT0iSW5oZXJpdF8yIj48eHM6YW5ub3RhdGlvbj48eHM6ZG9jdW1lbnRhdGlvbj5Db21wb3NpdGlvbiBvZiBpbmhlcml0ZWQgb3BpbmlvbnMgZnJvbSBhbm90aGVyIFByaW0uPC94czpkb2N1bWVudGF0aW9uPjwveHM6YW5ub3RhdGlvbj48L3hzOmVudW1lcmF0aW9uPgogICAgICA8eHM6ZW51bWVyYXRpb24gdmFsdWU9IlNwZWNpYWxpemVfMyI+PHhzOmFubm90YXRpb24+PHhzOmRvY3VtZW50YXRpb24+Q29tcG9zaXRpb24gb2Ygc3BlY2lhbGl6ZWQgb3BpbmlvbnMgZnJvbSBhbm90aGVyIFByaW0uPC94czpkb2N1bWVudGF0aW9uPjwveHM6YW5ub3RhdGlvbj48L3hzOmVudW1lcmF0aW9uPgogICAgICA8eHM6ZW51bWVyYXRpb24gdmFsdWU9IlZhcmlhbnRTZXRfNCI+PHhzOmFubm90YXRpb24+PHhzOmRvY3VtZW50YXRpb24+Q29tcG9zaXRpb24gb2YgdGhlIHNlbGVjdGVkIHZhcmlhbnQgZnJvbSBhIHZhcmlhbnQgc2V0LjwveHM6ZG9jdW1lbnRhdGlvbj48L3hzOmFubm90YXRpb24+PC94czplbnVtZXJhdGlvbj4KICAgICAgPHhzOmVudW1lcmF0aW9uIHZhbHVlPSJTdWJsYXllcl81Ij48eHM6YW5ub3RhdGlvbj48eHM6ZG9jdW1lbnRhdGlvbj5Db21wb3NpdGlvbiBvZiBhIHN1YmxheWVyIGludG8gdGhlIExheWVyIHN0YWNrLjwveHM6ZG9jdW1lbnRhdGlvbj48L3hzOmFubm90YXRpb24+PC94czplbnVtZXJhdGlvbj4KICAgICAgPHhzOmVudW1lcmF0aW9uIHZhbHVlPSJJbnN0YW5jZV82Ij48eHM6YW5ub3RhdGlvbj48eHM6ZG9jdW1lbnRhdGlvbj5BbiBpbnN0YW5jZSBvZiBzaGFyZWQgc2NlbmUgY29udGVudC48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZW51bWVyYXRpb24+CiAgICA8L3hzOnJlc3RyaWN0aW9uPgogIDwveHM6c2ltcGxlVHlwZT4KICA8eHM6ZWxlbWVudCBuYW1lPSJVc2RBcmNLaW5kRW51bSIgdHlwZT0idG5zOlVzZEFyY0tpbmRFbnVtIi8+CgogIDx4czpjb21wbGV4VHlwZSBuYW1lPSJMaXN0T2ZVc2RBcmNLaW5kRW51bSI+CiAgICA8eHM6c2VxdWVuY2U+CiAgICAgIDx4czplbGVtZW50IG5hbWU9IlVzZEFyY0tpbmRFbnVtIiB0eXBlPSJ0bnM6VXNkQXJjS2luZEVudW0iIG1pbk9jY3Vycz0iMCIgbWF4T2NjdXJzPSJ1bmJvdW5kZWQiLz4KICAgIDwveHM6c2VxdWVuY2U+CiAgPC94czpjb21wbGV4VHlwZT4KICA8eHM6ZWxlbWVudCBuYW1lPSJMaXN0T2ZVc2RBcmNLaW5kRW51bSIgdHlwZT0idG5zOkxpc3RPZlVzZEFyY0tpbmRFbnVtIiBuaWxsYWJsZT0idHJ1ZSIvPgoKICA8eHM6ZWxlbWVudCBuYW1lPSJVc2RUb2tlbiIgdHlwZT0ieHM6c3RyaW5nIi8+CgogIDx4czplbGVtZW50IG5hbWU9IlVzZEFzc2V0UGF0aCIgdHlwZT0ieHM6c3RyaW5nIi8+CgogIDx4czplbGVtZW50IG5hbWU9IlVzZFRpbWVDb2RlIiB0eXBlPSJ4czpkb3VibGUiLz4KCiAgPHhzOmVsZW1lbnQgbmFtZT0iVXNkQ29sb3IzZiIgdHlwZT0ieHM6ZmxvYXQiLz4KCiAgPHhzOmVsZW1lbnQgbmFtZT0iVXNkTm9ybWFsM2YiIHR5cGU9InhzOmZsb2F0Ii8+CgogIDx4czplbGVtZW50IG5hbWU9IlVzZFBvaW50M2YiIHR5cGU9InhzOmZsb2F0Ii8+CgogIDx4czplbGVtZW50IG5hbWU9IlVzZFZlY3RvcjNmIiB0eXBlPSJ4czpmbG9hdCIvPgoKICA8eHM6ZWxlbWVudCBuYW1lPSJVc2RUZXhDb29yZDJmIiB0eXBlPSJ4czpmbG9hdCIvPgoKICA8eHM6ZWxlbWVudCBuYW1lPSJVc2RRdWF0ZiIgdHlwZT0ieHM6ZmxvYXQiLz4KCiAgPHhzOmVsZW1lbnQgbmFtZT0iVXNkUXVhdGQiIHR5cGU9InhzOmRvdWJsZSIvPgoKICA8eHM6ZWxlbWVudCBuYW1lPSJVc2RNYXRyaXg0ZCIgdHlwZT0ieHM6ZG91YmxlIi8+CgogIDx4czpjb21wbGV4VHlwZSBuYW1lPSJVc2RMYXllck9mZnNldERhdGFUeXBlIj4KICAgIDx4czphbm5vdGF0aW9uPgogICAgICA8eHM6ZG9jdW1lbnRhdGlvbj5VU0QgbGF5ZXIgb2Zmc2V0IGFuZCBzY2FsZS48L3hzOmRvY3VtZW50YXRpb24+CiAgICA8L3hzOmFubm90YXRpb24+CiAgICA8eHM6c2VxdWVuY2U+CiAgICAgIDx4czplbGVtZW50IG5hbWU9Ik9mZnNldCIgdHlwZT0ieHM6ZG91YmxlIiBtaW5PY2N1cnM9IjAiPjx4czphbm5vdGF0aW9uPjx4czpkb2N1bWVudGF0aW9uPk9mZnNldCBhZGRlZCBhZnRlciBzY2FsaW5nIHRoZSB0aW1lIGNvZGUgZnJvbSB0aGUgc291cmNlIExheWVyLjwveHM6ZG9jdW1lbnRhdGlvbj48L3hzOmFubm90YXRpb24+PC94czplbGVtZW50PgogICAgICA8eHM6ZWxlbWVudCBuYW1lPSJTY2FsZSIgdHlwZT0ieHM6ZG91YmxlIiBtaW5PY2N1cnM9IjAiPjx4czphbm5vdGF0aW9uPjx4czpkb2N1bWVudGF0aW9uPk11bHRpcGxpZXIgYXBwbGllZCB0byB0aGUgdGltZSBjb2RlIGZyb20gdGhlIHNvdXJjZSBMYXllci48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZWxlbWVudD4KICAgIDwveHM6c2VxdWVuY2U+CiAgPC94czpjb21wbGV4VHlwZT4KICA8eHM6ZWxlbWVudCBuYW1lPSJVc2RMYXllck9mZnNldERhdGFUeXBlIiB0eXBlPSJ0bnM6VXNkTGF5ZXJPZmZzZXREYXRhVHlwZSIvPgoKICA8eHM6Y29tcGxleFR5cGUgbmFtZT0iTGlzdE9mVXNkTGF5ZXJPZmZzZXREYXRhVHlwZSI+CiAgICA8eHM6c2VxdWVuY2U+CiAgICAgIDx4czplbGVtZW50IG5hbWU9IlVzZExheWVyT2Zmc2V0RGF0YVR5cGUiIHR5cGU9InRuczpVc2RMYXllck9mZnNldERhdGFUeXBlIiBtaW5PY2N1cnM9IjAiIG1heE9jY3Vycz0idW5ib3VuZGVkIiBuaWxsYWJsZT0idHJ1ZSIvPgogICAgPC94czpzZXF1ZW5jZT4KICA8L3hzOmNvbXBsZXhUeXBlPgogIDx4czplbGVtZW50IG5hbWU9Ikxpc3RPZlVzZExheWVyT2Zmc2V0RGF0YVR5cGUiIHR5cGU9InRuczpMaXN0T2ZVc2RMYXllck9mZnNldERhdGFUeXBlIiBuaWxsYWJsZT0idHJ1ZSIvPgoKICA8eHM6Y29tcGxleFR5cGUgbmFtZT0iVXNkUmVmZXJlbmNlU3BlY0RhdGFUeXBlIj4KICAgIDx4czphbm5vdGF0aW9uPgogICAgICA8eHM6ZG9jdW1lbnRhdGlvbj5VU0QgcmVmZXJlbmNlIHNwZWNpZmljYXRpb24uPC94czpkb2N1bWVudGF0aW9uPgogICAgPC94czphbm5vdGF0aW9uPgogICAgPHhzOnNlcXVlbmNlPgogICAgICA8eHM6ZWxlbWVudCBuYW1lPSJBc3NldFBhdGgiIHR5cGU9InhzOnN0cmluZyIgbWluT2NjdXJzPSIwIiBuaWxsYWJsZT0idHJ1ZSI+PHhzOmFubm90YXRpb24+PHhzOmRvY3VtZW50YXRpb24+QXV0aG9yZWQgYXNzZXQgcGF0aCBvZiB0aGUgcmVmZXJlbmNlZCBzdGFjaydzIHJvb3QgTGF5ZXIuIEFuIGVtcHR5IGFzc2V0IHBhdGggaWRlbnRpZmllcyBhbiBpbnRlcm5hbCByZWZlcmVuY2UuPC94czpkb2N1bWVudGF0aW9uPjwveHM6YW5ub3RhdGlvbj48L3hzOmVsZW1lbnQ+CiAgICAgIDx4czplbGVtZW50IG5hbWU9IlByaW1QYXRoIiB0eXBlPSJ4czpzdHJpbmciIG1pbk9jY3Vycz0iMCIgbmlsbGFibGU9InRydWUiPjx4czphbm5vdGF0aW9uPjx4czpkb2N1bWVudGF0aW9uPlBhdGggb2YgdGhlIHJlZmVyZW5jZWQgUHJpbSBpbiB0aGUgTGF5ZXIgc3RhY2suIEFuIGVtcHR5IHBhdGggaWRlbnRpZmllcyB0aGUgcm9vdCBMYXllcidzIGRlZmF1bHQgUHJpbS48L3hzOmRvY3VtZW50YXRpb24+PC94czphbm5vdGF0aW9uPjwveHM6ZWxlbWVudD4KICAgICAgPHhzOmVsZW1lbnQgbmFtZT0iT2Zmc2V0IiB0eXBlPSJ4czpkb3VibGUiIG1pbk9jY3Vycz0iMCI+PHhzOmFubm90YXRpb24+PHhzOmRvY3VtZW50YXRpb24+T2Zmc2V0IGFkZGVkIGFmdGVyIHNjYWxpbmcgdGhlIHRpbWUgY29kZSBmcm9tIHRoZSBzb3VyY2UgTGF5ZXIuPC94czpkb2N1bWVudGF0aW9uPjwveHM6YW5ub3RhdGlvbj48L3hzOmVsZW1lbnQ+CiAgICAgIDx4czplbGVtZW50IG5hbWU9IlNjYWxlIiB0eXBlPSJ4czpkb3VibGUiIG1pbk9jY3Vycz0iMCI+PHhzOmFubm90YXRpb24+PHhzOmRvY3VtZW50YXRpb24+TXVsdGlwbGllciBhcHBsaWVkIHRvIHRoZSB0aW1lIGNvZGUgZnJvbSB0aGUgc291cmNlIExheWVyLjwveHM6ZG9jdW1lbnRhdGlvbj48L3hzOmFubm90YXRpb24+PC94czplbGVtZW50PgogICAgPC94czpzZXF1ZW5jZT4KICA8L3hzOmNvbXBsZXhUeXBlPgogIDx4czplbGVtZW50IG5hbWU9IlVzZFJlZmVyZW5jZVNwZWNEYXRhVHlwZSIgdHlwZT0idG5zOlVzZFJlZmVyZW5jZVNwZWNEYXRhVHlwZSIvPgoKICA8eHM6Y29tcGxleFR5cGUgbmFtZT0iTGlzdE9mVXNkUmVmZXJlbmNlU3BlY0RhdGFUeXBlIj4KICAgIDx4czpzZXF1ZW5jZT4KICAgICAgPHhzOmVsZW1lbnQgbmFtZT0iVXNkUmVmZXJlbmNlU3BlY0RhdGFUeXBlIiB0eXBlPSJ0bnM6VXNkUmVmZXJlbmNlU3BlY0RhdGFUeXBlIiBtaW5PY2N1cnM9IjAiIG1heE9jY3Vycz0idW5ib3VuZGVkIiBuaWxsYWJsZT0idHJ1ZSIvPgogICAgPC94czpzZXF1ZW5jZT4KICA8L3hzOmNvbXBsZXhUeXBlPgogIDx4czplbGVtZW50IG5hbWU9Ikxpc3RPZlVzZFJlZmVyZW5jZVNwZWNEYXRhVHlwZSIgdHlwZT0idG5zOkxpc3RPZlVzZFJlZmVyZW5jZVNwZWNEYXRhVHlwZSIgbmlsbGFibGU9InRydWUiLz4KCiAgPHhzOmNvbXBsZXhUeXBlIG5hbWU9IlVzZFZhcmlhbnRTZWxlY3Rpb25EYXRhVHlwZSI+CiAgICA8eHM6YW5ub3RhdGlvbj4KICAgICAgPHhzOmRvY3VtZW50YXRpb24+VVNEIHZhcmlhbnQgc2V0IHNlbGVjdGlvbi48L3hzOmRvY3VtZW50YXRpb24+CiAgICA8L3hzOmFubm90YXRpb24+CiAgICA8eHM6c2VxdWVuY2U+CiAgICAgIDx4czplbGVtZW50IG5hbWU9IlNldE5hbWUiIHR5cGU9InhzOnN0cmluZyIgbWluT2NjdXJzPSIwIiBuaWxsYWJsZT0idHJ1ZSI+PHhzOmFubm90YXRpb24+PHhzOmRvY3VtZW50YXRpb24+TmFtZSBvZiB0aGUgdmFyaWFudCBzZXQgdG8gd2hpY2ggdGhlIHNlbGVjdGlvbiBhcHBsaWVzLjwveHM6ZG9jdW1lbnRhdGlvbj48L3hzOmFubm90YXRpb24+PC94czplbGVtZW50PgogICAgICA8eHM6ZWxlbWVudCBuYW1lPSJWYXJpYW50TmFtZSIgdHlwZT0ieHM6c3RyaW5nIiBtaW5PY2N1cnM9IjAiIG5pbGxhYmxlPSJ0cnVlIj48eHM6YW5ub3RhdGlvbj48eHM6ZG9jdW1lbnRhdGlvbj5OYW1lIG9mIHRoZSBzZWxlY3RlZCB2YXJpYW50IHdpdGhpbiB0aGUgc2V0LjwveHM6ZG9jdW1lbnRhdGlvbj48L3hzOmFubm90YXRpb24+PC94czplbGVtZW50PgogICAgPC94czpzZXF1ZW5jZT4KICA8L3hzOmNvbXBsZXhUeXBlPgogIDx4czplbGVtZW50IG5hbWU9IlVzZFZhcmlhbnRTZWxlY3Rpb25EYXRhVHlwZSIgdHlwZT0idG5zOlVzZFZhcmlhbnRTZWxlY3Rpb25EYXRhVHlwZSIvPgoKICA8eHM6Y29tcGxleFR5cGUgbmFtZT0iTGlzdE9mVXNkVmFyaWFudFNlbGVjdGlvbkRhdGFUeXBlIj4KICAgIDx4czpzZXF1ZW5jZT4KICAgICAgPHhzOmVsZW1lbnQgbmFtZT0iVXNkVmFyaWFudFNlbGVjdGlvbkRhdGFUeXBlIiB0eXBlPSJ0bnM6VXNkVmFyaWFudFNlbGVjdGlvbkRhdGFUeXBlIiBtaW5PY2N1cnM9IjAiIG1heE9jY3Vycz0idW5ib3VuZGVkIiBuaWxsYWJsZT0idHJ1ZSIvPgogICAgPC94czpzZXF1ZW5jZT4KICA8L3hzOmNvbXBsZXhUeXBlPgogIDx4czplbGVtZW50IG5hbWU9Ikxpc3RPZlVzZFZhcmlhbnRTZWxlY3Rpb25EYXRhVHlwZSIgdHlwZT0idG5zOkxpc3RPZlVzZFZhcmlhbnRTZWxlY3Rpb25EYXRhVHlwZSIgbmlsbGFibGU9InRydWUiLz4KCjwveHM6c2NoZW1hPgo=</uax:ByteString></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=191" BrowseName="NamespaceUri" ParentNodeId="ns=1;i=190" ReleaseStatus="Deprecated" DataType="String">
+    <DisplayName>NamespaceUri</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=190</Reference>
+    </References>
+    <Value><uax:String>http://opcfoundation.org/UA/OpenUSD/Scene/Types.xsd</uax:String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=192" BrowseName="Deprecated" ParentNodeId="ns=1;i=190" ReleaseStatus="Deprecated" DataType="Boolean">
+    <DisplayName>Deprecated</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=68</Reference>
+      <Reference ReferenceType="HasProperty" IsForward="false">ns=1;i=190</Reference>
+    </References>
+    <Value><uax:Boolean>true</uax:Boolean></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=193" BrowseName="1:UsdLayerOffsetDataType" ParentNodeId="ns=1;i=190" ReleaseStatus="Deprecated" DataType="String">
+    <DisplayName>UsdLayerOffsetDataType</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=69</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=190</Reference>
+      <Reference ReferenceType="HasDescription" IsForward="false">ns=1;i=187</Reference>
+    </References>
+    <Value><uax:String>/xs:schema/xs:element[@name='UsdLayerOffsetDataType']</uax:String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=194" BrowseName="1:UsdReferenceSpecDataType" ParentNodeId="ns=1;i=190" ReleaseStatus="Deprecated" DataType="String">
+    <DisplayName>UsdReferenceSpecDataType</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=69</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=190</Reference>
+      <Reference ReferenceType="HasDescription" IsForward="false">ns=1;i=188</Reference>
+    </References>
+    <Value><uax:String>/xs:schema/xs:element[@name='UsdReferenceSpecDataType']</uax:String></Value>
+  </UAVariable>
+  <UAVariable NodeId="ns=1;i=195" BrowseName="1:UsdVariantSelectionDataType" ParentNodeId="ns=1;i=190" ReleaseStatus="Deprecated" DataType="String">
+    <DisplayName>UsdVariantSelectionDataType</DisplayName>
+    <References>
+      <Reference ReferenceType="HasTypeDefinition">i=69</Reference>
+      <Reference ReferenceType="HasComponent" IsForward="false">ns=1;i=190</Reference>
+      <Reference ReferenceType="HasDescription" IsForward="false">ns=1;i=189</Reference>
+    </References>
+    <Value><uax:String>/xs:schema/xs:element[@name='UsdVariantSelectionDataType']</uax:String></Value>
   </UAVariable>
 </UANodeSet>

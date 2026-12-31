@@ -324,7 +324,8 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 {
                     new()
                     {
-                        Name = "dim",
+                        CharacteristicId = "fixture/12",
+                        Name = new LocalizedText("en-GB", "dim"),
                         Status = Vision.Perception.VisionToleranceStatusEnum.InTolerance,
                         Deviation = 0.01
                     }
@@ -347,7 +348,9 @@ namespace Opc.Ua.Tools.Tests.Mcp
                 Assert.That(result.Inspection, Is.Not.Null);
                 Assert.That(result.Inspection!.Evaluation,
                     Is.EqualTo(Vision.Perception.VisionResultEvaluationEnum.Ok));
+                Assert.That(result.Inspection.Items[0].CharacteristicId, Is.EqualTo("fixture/12"));
                 Assert.That(result.Inspection.Items[0].Name, Is.EqualTo("dim"));
+                Assert.That(result.Inspection.Items[0].NameLocale, Is.EqualTo("en-GB"));
             });
         }
 

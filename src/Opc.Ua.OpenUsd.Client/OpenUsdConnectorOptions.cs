@@ -25,10 +25,10 @@ namespace Opc.Ua.OpenUsd.Client
         public bool EnableCommands { get; set; }
 
         /// <summary>
-        /// Optional factory that opens sessions to other servers for cross-server
-        /// components (§5.14). When <c>null</c>, a cross-server component is composed
-        /// structurally (its reference prim is authored) but its remote bindings are not
-        /// driven.
+        /// Optional factory for independently trusted, integrity-protected remote sessions.
+        /// The endpoint argument is a routing hint, not proof of identity. The connector
+        /// owns the returned session and verifies the peer before resolving any component.
+        /// Without a configured route nothing is authored for the remote descriptor.
         /// </summary>
         public Func<string, CancellationToken, Task<ISession>>? RemoteSessionFactory { get; set; }
 
@@ -43,15 +43,6 @@ namespace Opc.Ua.OpenUsd.Client
         /// 256 MiB.
         /// </summary>
         public long MaxTotalAssetBytes { get; set; } = 256L * 1024 * 1024;
-
-        /// <summary>
-        /// §5.15 requires the connector to verify each delivered asset's digest and to
-        /// never silently mix unverified bytes into the stage. When <c>true</c> (the
-        /// default) an asset delivered without a digest is refused; when <c>false</c> it
-        /// is cached but reported with <c>DigestVerified = false</c> and is never
-        /// composed. Fail-closed by default.
-        /// </summary>
-        public bool RequireAssetDigests { get; set; } = true;
 
         /// <summary>
         /// Publishing interval of the live subscription, in milliseconds. This is the

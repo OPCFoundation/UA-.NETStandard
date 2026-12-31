@@ -135,7 +135,7 @@ namespace Opc.Ua.WotCon.Tests
                 bool tdMetadataProjected = await WaitForAsync(() =>
                     string.Equals(projectedTd.ThingId?.Value, "urn:legacy", StringComparison.Ordinal) &&
                     string.Equals(
-                        projectedTd.ThingTitle?.Value,
+                        projectedTd.ThingTitle?.Value.Text,
                         "urn:legacy-1",
                         StringComparison.Ordinal)).ConfigureAwait(false);
 
@@ -152,7 +152,7 @@ namespace Opc.Ua.WotCon.Tests
                     model.ResourceNodeId)!;
                 bool modelMetadataProjected = await WaitForAsync(() =>
                     string.Equals(
-                        projectedModel.ModelTitle?.Value,
+                        projectedModel.ModelTitle?.Value.Text,
                         "urn:legacy-model-1",
                         StringComparison.Ordinal)).ConfigureAwait(false);
 
@@ -182,7 +182,7 @@ namespace Opc.Ua.WotCon.Tests
                             evt.Xid == stored.Xid &&
                             evt.ResourceId == "legacy"),
                         Is.False);
-                    var abstractResourceEvent = ExpandedNodeId.ToNodeId(
+                    NodeId abstractResourceEvent = ExpandedNodeId.ToNodeId(
                         ObjectTypeIds.WoTResourceEventType, server.CurrentInstance.NamespaceUris);
                     Assert.That(reportedEvents.Any(evt =>
                         evt.EventType!.Value == abstractResourceEvent), Is.False);

@@ -3,6 +3,12 @@
 
 # OPC UA WoT Connectivity (OPC 10100-1)
 
+The [companion inventory](../tests/Conformance/readme.md) targets the combined
+WoT Connectivity model with `NamespaceVersion` 1.1 and `ModelVersion` 2.0.0.
+The SDK build does not yet include that model. In particular, do not infer
+the parent of `i=66` or the type hierarchy of `i=105` from the namespace
+version alone. The combined model is not an erratum to the published 1.02 model.
+
 This repository implements the OPC UA **WoT Connectivity** companion specification (OPC 10100-1, "WoT Connectivity for OPC UA") through the model, client, server, and protocol-binding libraries plus integration tests and runnable aggregation samples:
 
 | Project                          | Purpose                                                       |
@@ -10,7 +16,7 @@ This repository implements the OPC UA **WoT Connectivity** companion specificati
 | `Opc.Ua.WotCon`                  | Source-generated information model (NodeStates, NodeIds, generated ObjectType client proxies) generated once from the combined **WoT Connectivity 1.1** NodeSet2 (incorporating the OPC 10100-1 v1.02 model plus additive registry nodes in one namespace) and the draft **xRegistry** base NodeSet2 (see §11) |
 | `Opc.Ua.WotCon.Server`           | Server-side node manager (`WotConnectivityNodeManager` → `AsyncCustomNodeManager`) and the extensible provider model |
 | `Opc.Ua.WotCon.Client`           | Client wrappers + extension methods that compose the generated proxies without inheritance, covering both the OPC 10100-1 v1.02 asset-connection surface (`WotConnectivityClient`) and the WoT Connectivity 1.1 registry surface (`WotRegistryClient`, see §11.8) |
-| `Opc.Ua.WotCon.Bindings`         | Protocol-binding abstractions, planners, codecs, credential references, HTTP/Modbus/OPC UA executors on net10+, and the generic target-mapping channel factory |
+| `Opc.Ua.WotCon.Bindings`         | Protocol-binding abstractions, planners, codecs, credential references, OPC UA, Modbus TCP, and HTTP executors on all targets, and the generic target-mapping channel factory |
 | `Opc.Ua.WotCon.Bindings.Mqtt`    | Optional MQTT executor package |
 | `Opc.Ua.WotCon.Tests`            | NUnit tests covering the TD parser, mappers, simulated provider, discovery facade |
 
@@ -616,7 +622,7 @@ may be exposed over `MessageSecurityMode.None` by deployment policy.
 
 ## 11. WoT Connectivity 1.1 registry and materialization (preview)
 
-The `Opc.Ua.WotCon` assembly is source-generated once from the combined **WoT Connectivity 1.1** NodeSet2, which incorporates the published OPC 10100-1 v1.02 model (NodeIds `1..172`, superseded in capability but **not** deprecated) plus the additive registry nodes (`64000+`) in one namespace, and from the abstract **xRegistry** base model the registry types build on:
+The `Opc.Ua.WotCon` assembly is source-generated once from the combined **WoT Connectivity 1.1** NodeSet2, which incorporates the published OPC 10100-1 v1.02 model plus registry extensions in the same namespace. The extensions use the checked-in RC allocations rather than the earlier `64000+` draft range. They build on the abstract **xRegistry** base model:
 
 | Model | Namespace | Emitted C# namespace |
 |-------|-----------|----------------------|
@@ -757,19 +763,22 @@ Resource bounds (`WotRegistryPersistenceBounds`) cap document size, versions per
 
 #### Manifest schema
 
-Schema 6 is the local `manifest.json` format, not the vocabulary/NodeSet/JSON
+Schema 8 is the local `manifest.json` format, not the vocabulary/NodeSet/JSON
 Schema version. It retains exact authorities, Version metadata/selections,
 validation observations, and committed publication state. `DependencyGraphs`
 stores distinct ordered graphs once; each Version observation keeps its own
 source/request/time/generation/digest and a `GraphIndex`. Invalid/conflicting or
 out-of-range indexes fail loading.
 
-Schemas 3-5 remain readable; older records without authority stay explicitly
-unbound unless configured identity bindings establish an unambiguous mapping.
-The next durable commit writes schema 6. Downgrade requires a compatible manifest
-and its referenced blobs. [Prepared metadata commits](#prepared-registry-store)
+Schema 8 stores `Validation` on each Version and keeps reason text and locale
+separately. The store rejects a non-null `Validation` on a Resource.
+As with OPC UA `LocalizedText`, empty text or locale is equivalent to an absent
+field; a locale without text is retained. [Prepared metadata commits](#prepared-registry-store)
 retain verified content evidence rather than rereading unchanged independent blobs;
 their immutable leases and commit outcomes are separate provider contracts.
+
+Group and Resource Xids use the declared collection names. The store rejects
+manifests other than schema 8 and records without explicit collection-qualified Xids.
 
 #### Deleting a document, and the documents that could not be read
 
@@ -794,7 +803,8 @@ The target's own blob is the one exception: it is being removed anyway, so its r
 
 1. Parses/validates each registry document with `Opc.Ua.Wot`.
 2. Builds the TD/TM dependency graph from `links` (`rel = tm:extends /
-   type / tm:submodel`), a top-level `tm:extends`, and `tm:ref` pointers,
+   type / tm:submodel`), a top-level `tm:extends`, `tm:ref` and `wot:ref`
+   pointers, and projection sources in `wot:projects`,
    resolving references against the registry by Thing id / xid / resource
    id. It never follows an arbitrary external URL; an unresolved absolute
    URL remains a missing dependency unless a configured xRegistry
@@ -871,7 +881,13 @@ for arbitrary federated or non-registry providers. Validate reports unperformed 
 
 ### 11.4 Binder integration seam
 
-`IWotBinderRegistry` is the runtime-neutral seam the coordinator uses during Prepare/Activate/Deactivate. `WotProtocolBinderRegistry` implements that seam and `IWotBindingChannelFactory`, compiling immutable plans from the registered binders and opening channels through independently registered executors. The base `Opc.Ua.WotCon.Bindings` package ships all eight planners and bundles HTTP, Modbus TCP, and OPC UA executors on `net10.0` and `net11.0`; MQTT remains in `Opc.Ua.WotCon.Bindings.Mqtt`. The base package retains the full `net48;net10.0;net11.0` matrix, where planner-only validation remains available even when concrete executor namespaces are not compiled.
+`IWotBinderRegistry` is the runtime-neutral seam the coordinator uses during
+Prepare/Activate/Deactivate. `WotProtocolBinderRegistry` implements that seam
+and `IWotBindingChannelFactory`, compiling immutable plans from the registered
+binders and opening channels through independently registered executors. The
+base `Opc.Ua.WotCon.Bindings` package ships all eight planners and the OPC UA,
+Modbus TCP, and HTTP executors on `net48`, `net10.0`, and `net11.0`. The separate
+`Opc.Ua.WotCon.Bindings.Mqtt` executor targets those same frameworks.
 
 The generic projection runtime is implemented in `Opc.Ua.WotCon.Server.Materialization`. It resolves affordance-level OPC 10101 target mappings against freshly imported runtime NodeSets, wires async read/write handlers, opens one lazy channel per compiled form per generation, lets local monitored items sample the same read handler, supports reflection-free structured field mapping, and disposes channels with their owning generation.
 
@@ -1133,16 +1149,16 @@ adopted verbatim rather than maintained by hand.
 |---|---|---|
 | WoT Connectivity | `1.1` | 2026-09-21 |
 | WoT Binding (OPC 10101-1) | `1.1` | 2026-07-29 |
-| xRegistry (`RequiredModel`) | `0.7.0` | 2026-09-12 |
-| OPC UA Core (`RequiredModel`) | `1.05.04` | 2025-01-08 |
+| xRegistry (`RequiredModel`) | `1.0.0` RC | 2026-11-07 |
+| OPC UA Core (`RequiredModel`) | `1.05.06` | 2025-11-08 |
 
-xRegistry contributes 131 nodes and the combined Connectivity model 349. The registry honours its
+xRegistry contributes 436 nodes and the combined Connectivity model 392. The registry honours its
 reverse-authority construction algorithm for `GroupId` and `ResourceId` (§ 11.4),
 `SignAndEncrypt` on every mutating operation, and optional generic event semantics.
 OPC 10101-2 (WoT Projections) defines the projection-plan conformance unit used
 alongside the separate Connectivity projection-materialization unit; it adds no
 NodeSet model. The
-[Part 2 implementation and evidence map](WotBindings.md#opc-10101-2-wot-projections)
+[Part 2 implementation and evidence map](WotBindings.md#opc-10101-2-projection-mapping)
 records the resolver/View behavior and the mandatory result-validation blocker.
 It does not claim full `WoT-Projection` conformance.
 
@@ -1209,17 +1225,19 @@ projection document is that construct in WoT.
 
 A plan is stored as an ordinary Thing Description or Thing Model, with
 the corresponding TD/TM format and media type. Its `@type` contains
-`uav:projection` and exactly one ordinary root role: `Thing` or
-`tm:ThingModel`. It declares:
+`wot:projection` and exactly one ordinary root role: `Thing` or
+`tm:ThingModel`. Bind `wot` to `http://opcfoundation.org/UA/WoT#` using
+`https://opcfoundation.org/UA/WoT/1.1/opc-wot-common.context.jsonld` or an
+explicit prefix declaration. The plan declares:
 
 | Term | Meaning |
 |---|---|
-| `uav:scenario` | absolute IRI naming the purpose the view serves |
-| `uav:projects` | non-empty manifest of the documents it projects |
-| `uav:sourceName` | alias for a source, unique in the manifest |
-| `uav:routing` | `source` (default) or `projection` |
-| `uav:sourceDigest` | `sha-256:<hex>` pinning a source revision |
-| `uav:namePrefix` | prefix applied to bulk-selected names |
+| `wot:scenario` | absolute IRI naming the purpose the view serves |
+| `wot:projects` | non-empty manifest of the documents it projects |
+| `wot:sourceName` | alias for a source, unique in the manifest |
+| `wot:routing` | `source` (default) or `projection` |
+| `wot:sourceDigest` | `sha-256:` followed by 64 lowercase hexadecimal digits pinning a source revision |
+| `wot:namePrefix` | prefix applied to bulk-selected names |
 
 Direct upserts supply Format, ContentType, and result Kind.
 `DetectProjectionFormat` classifies role; the registry FileType adapter uses
@@ -1232,17 +1250,29 @@ Enumerated selections author their own forms. Provider output describes endpoint
 does not publish them, and changing it does not itself invalidate generations.
 Host security does not grant credentials on copied source endpoints.
 
-Selection has three source-selection forms. An enumerated `tm:ref` that names
-an affordance in a manifest source is the only form that can annotate it;
-`uav:selectAll` takes every affordance of a source; and `uav:select` filters on
-affordance kind, semantic identifier and type tokens. The predicate set is
-closed — a filter carrying any other key is rejected rather than ignored — so a
-filter stays decidable by inspection.
+A `wot:ref` directly on a plan affordance selects one member of a TD or TM
+listed in `wot:projects`. Its URI fragment is a JSON Pointer into the same
+affordance map, for example `./pump.td.json#/properties/speed`. The resolver
+rejects a missing pointer, a cross-kind or nested pointer, and an undeclared
+source. It never interprets a malformed selector as a local definition.
+`wot:selectAll` selects the source's affordances in bulk. `wot:select` takes a
+non-empty array of filters whose only allowed keys are `wot:affordanceKind`
+and `@type`. All constraints within a filter must match; any matching filter
+selects the affordance.
 
-A complete affordance definition without a source-selection `tm:ref` is local
-to the projection. A `tm:ref` that does not select an affordance in a manifest
-source retains its ordinary TD/TM reference meaning and remains part of that
-local definition. Local definitions take precedence over imported selections
+For an ordinary manifest import, the resolver checks a declared
+`wot:sourceDigest` against the exact bytes supplied by `IWotThingResolver`.
+The view carries a `wot:resolvedSource` link with the absolute source URI and
+verified digest for each distinct pinned manifest source that contributes.
+The byte-only resolver does not accept a parsed value in lieu of those bytes.
+
+A complete affordance definition without a source-selection `wot:ref` is local
+to the projection. A `tm:ref` is never a selector, even when the same document
+appears in the manifest. For example, a local event's `tm:ref` can identify
+an EventType definition. The resolver consumes the plan selector, retains
+references in the selected source definition (`tm:ref` or `wot:ref`) relative
+to their original owner, and records `wot:resolvedFrom` on imports only.
+Local definitions take precedence over imported selections
 with the same affordance name. During server materialization, local definitions
 are converted through the ordinary TD/TM and Binding path into Nodes owned by
 the projection resource. The canonical View remains separately identified and
@@ -1259,16 +1289,21 @@ bindings still target their converter-resolved identities in their own
 namespaces. A document without portable root evidence retains the runtime
 NodeSet builder's normal namespace inference.
 
-An enumerated selection may annotate the affordance it names, but OPC 10101-2
-closes the set of members it may annotate with. Permitted beside `tm:ref` are
-`title`, `titles`, `description`, `descriptions`, additional `@type` values,
-`uav:semanticId` and `uav:metadata` — presentation and semantics — plus `forms`
-and `security` where `uav:routing` is `projection`. Every other member is
-rejected with `ProjectionAnnotationNotPermitted`, including a restated `type`,
-`unit`, `minimum`, `maximum` or `enum`. Merging one of those would silently
+An enumerated selection may annotate the affordance it names. The resolver
+accepts `title`, `titles`, `description`, `descriptions` and additional
+`@type` values beside `wot:ref`. Under `wot:routing: "projection"` it also
+accepts `forms`, `security` and, for events, `uav:eventIdentityMode`.
+Compact-IRI vendor keys must have a known binding outside reserved WoT and
+OPC UA namespaces. If
+the source and selector bindings would give the same prefix different meanings
+on the merged affordance, resolution reports `ProjectionContextConflict`.
+Different prefix meanings may coexist at the plan root and the affordance
+when the scopes stay separate. Other members are rejected with
+`ProjectionAnnotationNotPermitted`, including a restated `type`, `unit`,
+`minimum`, `maximum` or `enum`. Merging one of those would silently
 override what the source says about the Node, which is exactly what a document
 that declares rather than defines must not be able to do. The rule mirrors the
-closed predicate set of `uav:select`: both are decidable by inspection.
+closed predicate set of `wot:select`: both are decidable by inspection.
 
 A member selected from a **`source`-routed** source carries the source's own
 form, so one that states `forms` or `security` of its own makes the document
@@ -1278,20 +1313,27 @@ not dropped: a dropped form is one the author wrote and the consumer silently
 did not use, which reads at run time as the source endpoint answering a request
 the document appeared to address elsewhere.
 
-Selections are applied in the total order defined by OPC 10101-2, and the **first**
-selection of a name wins: by the position of the source in `uav:projects`;
+Selections are applied in the total order defined by OPC 10101-3, and the **first**
+selection of a name wins: by the position of the source in `wot:projects`;
 within one source, every enumerated selection before every bulk one; within each
 group, by affordance kind in the fixed order `properties`, `actions`, `events`;
 within one kind, by ascending Unicode code point of the name the selection takes
 **in the view**; and, where two selections still compare equal, by ascending
 Unicode code point of the affordance's name **in the source**. The last key
-makes the order total: `uav:namePrefix` upper-cases the first character of
-the source name, so `serialNumber` and `SerialNumber` in one source both become
+makes the order total: `wot:namePrefix` appends the Unicode 15.0.0 full uppercase
+mapping of the first source-name code point and the unchanged remainder. Thus
+`serialNumber` and `SerialNumber` in one source both become
 `deviceSerialNumber` in the view and nothing before it separates them. The order
 is stated over names rather than over document order because `properties`,
 `actions` and `events` are JSON objects, which RFC 8259 defines as unordered — a
 rule that ranked selections by member position would let two conforming
 consumers resolve identical bytes into different views.
+
+Registry activation orders projection plans by both `wot:projects` selections
+and `ua:Organizes` links to other plans. Two plans can resolve separately but
+form a cycle together. Refresh rejects that cycle at `DependencyResolution`
+without publishing a View or group occurrence. Ordinary grouping references
+between non-projection documents do not impose an activation order.
 
 Materialization produces a `View` Node that `Organizes` imported and locally
 materialized Nodes. The View graph itself owns only the View and any
@@ -1352,21 +1394,14 @@ can tell a complete View from a partial one without diffing its membership.
 
 Two omission causes are distinguished, because they have different remedies.
 
-**A source that is itself a projection.** `uav:resolvedFrom` names, per *WoT
-Projections* §12, "the reference the selection was made by" — the immediate
-selection, not the ultimate origin. A projection that selects from another
-projection therefore names an intermediate document. Its imported affordances
-refer to existing Nodes rather than clones; its local definitions materialize
-their own Nodes. The conversion records exactly that
-immediate reference: a `uav:resolvedFrom` the selected source already carries is
-validated (it must be a non-empty string, otherwise `ProjectionSourceUnresolved`
-is reported) but is not propagated as the new
-selection's provenance, so the ultimate origin stays reachable by walking the
-intermediate's own metadata. Resolution follows the chain depth-first
-to the Nodes the source materialized, stopping at a projection-local Node when
-applicable, as WoT Connectivity §7.13
-requires; only when no document in the chain materialized the affordance is the
-member omitted, and the omission names the deepest source the walk reached.
+**A source that is itself a projection.** `wot:resolvedFrom` identifies an
+imported affordance's original document and JSON Pointer. Relative provenance
+is resolved against the containing source's acquired location before the
+affordance moves; local affordances get no synthetic provenance. The native
+View builder instead follows the resolver's admitted immediate selections,
+not the published provenance URI. It stops at the source that materialized
+the Node, including an intermediate projection's local Node. When none did,
+the omission names the deepest admitted source reached.
 
 **A member whose Node does not exist.** An affordance resolves to a NodeId by
 its authored `uav:id` when it has one and by the converter's recorded identity
@@ -1467,7 +1502,7 @@ structural support, not members the projection selected.
 collection, which affordances were carried only as support. The state is
 not serialized, is set only by `WotProjectionResolver`, and is `false` for any
 document it did not produce. An affordance the projection selects explicitly is never
-support-only, including through an explicit `uav:selectAll` of an outer projection over an
+support-only, including through an explicit `wot:selectAll` of an outer projection over an
 inner one. A value-only selection from an inner projection keeps its carried unit
 support-only in the outer. The View builder organizes only affordances that are not
 support-only, so the View lists the selected measurements and not their units unless

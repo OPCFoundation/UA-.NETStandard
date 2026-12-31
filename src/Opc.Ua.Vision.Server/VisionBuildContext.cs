@@ -37,6 +37,8 @@ namespace Opc.Ua.Vision.Server
             Root = root ?? throw new ArgumentNullException(nameof(root));
             Context = manager.SystemContext;
             CancellationToken = cancellationToken;
+            MaxInlineFeedbackImageSize = options.MaxInlineFeedbackImageSize;
+            OverlayEnabled = options.OverlayEnabled;
             m_services = services;
             int instanceIndex = Context.NamespaceUris.GetIndex(options.InstanceNamespaceUri);
             if (instanceIndex < 0)
@@ -76,6 +78,16 @@ namespace Opc.Ua.Vision.Server
 
         public IVisionNodeBuilder Nodes { get; }
 
+        /// <summary>
+        /// The configured inline image cap for feedback objects built in this context.
+        /// </summary>
+        internal uint? MaxInlineFeedbackImageSize { get; }
+
+        /// <summary>
+        /// The configured initial overlay state for feedback objects built in this context.
+        /// </summary>
+        internal bool? OverlayEnabled { get; }
+
         internal VisionRegistry Registry { get; }
 
         public CancellationToken CancellationToken { get; }
@@ -99,6 +111,31 @@ namespace Opc.Ua.Vision.Server
             return m_services?.GetService<T>();
         }
 
+        /// <summary>
+        /// Resolves the uniquely registered media provider for a sensor with no explicit binding.
+        /// </summary>
+        internal IVisionMediaProvider? GetMediaProvider(string sensorBrowseName)
+        {
+            IVisionMediaProvider? provider = null;
+            if (GetService<IEnumerable<Hosting.VisionMediaProviderRegistration>>() is { } registrations)
+            {
+                foreach (Hosting.VisionMediaProviderRegistration registration in registrations)
+                {
+                    if (!string.Equals(registration.SensorBrowseName, sensorBrowseName, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    if (provider != null)
+                    {
+                        throw ServiceResultException.Create(StatusCodes.BadConfigurationError,
+                            "More than one Vision media provider is registered for sensor '{0}'.", sensorBrowseName);
+                    }
+                    provider = registration.Provider;
+                }
+            }
+            return provider;
+        }
+
         internal void EnqueueForRegistration(NodeState node)
         {
             if (node == null || node.NodeId.IsNull)
@@ -109,6 +146,15 @@ namespace Opc.Ua.Vision.Server
             {
                 m_pendingRegistrations.Add(node);
             }
+        }
+
+        /// <summary>
+        /// Sets the forward mount and defers the local inverse until both endpoints are indexed.
+        /// </summary>
+        internal void EnqueueMount(VisionSensorState sensor, NodeId frameId, NodeId referenceTypeId)
+        {
+            sensor.AddReferenceIfMissing(referenceTypeId, false, frameId);
+            m_pendingMounts.Add((sensor, frameId, referenceTypeId));
         }
 
         internal async ValueTask FlushPendingRegistrationsAsync(CancellationToken cancellationToken)
@@ -122,6 +168,16 @@ namespace Opc.Ua.Vision.Server
                     await Manager.AddressSpace.AddNodeAsync(node, cancellationToken).ConfigureAwait(false);
                 }
             }
+            foreach ((VisionSensorState sensor, NodeId frameId, NodeId referenceTypeId) in m_pendingMounts)
+            {
+                if (Manager.FindPredefinedNode<CoordinateFrameState>(frameId) != null)
+                {
+                    await Manager.AddressSpace.AddReferenceAsync(
+                        frameId, referenceTypeId, isInverse: true, sensor.NodeId, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+            }
+            m_pendingMounts.Clear();
             m_pendingRegistrations.Clear();
             m_pendingRegistrationSet.Clear();
         }
@@ -144,5 +200,6 @@ namespace Opc.Ua.Vision.Server
         private readonly IServiceProvider? m_services;
         private readonly List<NodeState> m_pendingRegistrations = [];
         private readonly HashSet<NodeState> m_pendingRegistrationSet = [];
+        private readonly List<(VisionSensorState Sensor, NodeId FrameId, NodeId ReferenceTypeId)> m_pendingMounts = [];
     }
 }

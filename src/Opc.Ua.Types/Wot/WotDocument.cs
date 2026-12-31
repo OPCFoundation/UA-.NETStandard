@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
@@ -128,6 +129,32 @@ namespace Opc.Ua.Wot
         /// Gets the document <c>id</c>, if present.
         /// </summary>
         public string? Id => GetRootString("id");
+
+        /// <summary>
+        /// Checks whether an ordinary Thing Description's version object declares its instance version.
+        /// </summary>
+        /// <param name="defaultKind">The admitted document kind when no root role was declared.</param>
+        /// <returns>The version diagnostic, or null when the rule is satisfied or does not apply.</returns>
+        public WotDiagnostic? GetOrdinaryVersionDiagnostic(WotDocumentKind defaultKind = WotDocumentKind.Unknown)
+        {
+            WotDocumentKind kind = Kind;
+            if (kind == WotDocumentKind.Unknown && TypeTokens.Count == 0)
+            {
+                kind = defaultKind;
+            }
+            if (kind != WotDocumentKind.ThingDescription ||
+                WotProjection.IsProjection(this) ||
+                !TryGetRootProperty("version", out JsonElement version) ||
+                version.ValueKind != JsonValueKind.Object ||
+                version.TryGetProperty("instance", out _))
+            {
+                return null;
+            }
+            return new WotDiagnostic(
+                WotDiagnosticSeverity.Error, WotDiagnosticCode.MissingThingDescriptionInstanceVersion,
+                "An ordinary Thing Description with a version object must declare version.instance.",
+                WotLocation.FromPointer("/version/instance"));
+        }
 
         /// <summary>
         /// Attempts to get the <c>@context</c> element.
@@ -402,7 +429,8 @@ namespace Opc.Ua.Wot
                 return ContextTermState.Defined;
             }
             if ((context.ValueKind == JsonValueKind.String &&
-                context.GetString() is not (WotVocabulary.WotContext or WotVocabulary.BindingContext)) ||
+                context.GetString() is not (WotVocabulary.WotContext or WotVocabulary.CommonContext or
+                    WotVocabulary.BindingContext)) ||
                 (context.ValueKind == JsonValueKind.Object && context.TryGetProperty("@import", out _)))
             {
                 return ContextTermState.Unknown;
@@ -485,6 +513,7 @@ namespace Opc.Ua.Wot
             {
                 "ua" => WotVocabulary.OpcUaNamespace,
                 "uav" => WotVocabulary.VocabularyNamespace,
+                "wot" => WotVocabulary.CommonNamespace,
                 _ => string.Empty
             };
         }
@@ -495,7 +524,7 @@ namespace Opc.Ua.Wot
             out JsonElement definition)
         {
             if (context.ValueKind == JsonValueKind.String &&
-                context.GetString() == WotVocabulary.WotContext &&
+                context.GetString() is WotVocabulary.WotContext or WotVocabulary.CommonContext &&
                 s_tdScopedTerms.TryGetProperty(term, out definition))
             {
                 return true;
@@ -548,6 +577,31 @@ namespace Opc.Ua.Wot
             {
                 (m_supportOnly ??= []).Add((kind, name));
             }
+        }
+
+        /// <summary>
+        /// Records the admitted immediate sources without serializing them as published provenance.
+        /// </summary>
+        internal void CaptureProjectionSelections(
+            ImmutableDictionary<(WotAffordanceKind Kind, string Name), (string Href, string Name)> selections)
+        {
+            m_projectionSelections = selections;
+        }
+
+        /// <summary>
+        /// Gets the admitted immediate source for a resolved affordance, if one was selected.
+        /// </summary>
+        internal bool TryGetProjectionSelection(
+            WotAffordanceKind kind,
+            string name,
+            out (string Href, string Name) source)
+        {
+            if (m_projectionSelections is not null)
+            {
+                return m_projectionSelections.TryGetValue((kind, name), out source);
+            }
+            source = default;
+            return false;
         }
 
         /// <summary>
@@ -1623,7 +1677,9 @@ namespace Opc.Ua.Wot
         private readonly byte[] m_utf8Json;
         private readonly JsonDocument m_document;
 
-        /// <summary>Original source authority retained only for this live resolution result.</summary>
+        /// <summary>
+        /// Original source authority retained only for this live resolution result.
+        /// </summary>
         private readonly Dictionary<JsonElement, (string Receiver, string Endpoint)> m_sourceCallReceivers = [];
         private readonly Dictionary<JsonElement, string> m_sourceCallComponentOf = [];
 
@@ -1631,6 +1687,10 @@ namespace Opc.Ua.Wot
             m_payloadSchemas;
 
         private HashSet<(WotAffordanceKind Kind, string Name)>? m_supportOnly;
+
+        private ImmutableDictionary<(WotAffordanceKind Kind, string Name), (string Href, string Name)>?
+            m_projectionSelections;
+
         private IReadOnlyList<string>? m_typeTokens;
         private IReadOnlyDictionary<string, JsonElement>? m_properties;
         private IReadOnlyDictionary<string, JsonElement>? m_actions;

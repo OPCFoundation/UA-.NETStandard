@@ -219,6 +219,11 @@ other modelled event types, or any custom
 `SimpleAttributeOperand`-based filter; see
 [Alarms and Conditions](AlarmsAndConditions.md).
 
+For error-free event filters, `CreateMonitoredItems` and `ModifyMonitoredItems`
+return a null `FilterResult` (OPC 10000-4 §5.13.2.2). If a select clause is
+rejected, `EventFilterResult` reports one status per clause in request order,
+including `Good` for the accepted clauses (§7.22.3).
+
 ### Composing streams
 
 `StreamingSubscriptionExtensions` ships four LINQ-style helpers
@@ -1116,6 +1121,10 @@ capability and servers whose limit changes between session lifetimes.
 
 ### Snapshot, save / load, and transfer
 
+`MonitoredItemStateSnapshot` preserves the exact requested sampling interval
+when you edit unrelated settings. Assigning `SamplingIntervalMs` replaces it
+with whole milliseconds, even when the new value is `0` or `-1`.
+
 Multi-partition logical subscriptions snapshot every partition. The
 capture path is:
 
@@ -1250,6 +1259,15 @@ participate in a triggering relationship; the engine will keep the
 group co-located for the lifetime of the wrapper.
 
 ## Classic → V2 surface mapping
+
+For classic monitored items, set `SamplingIntervalMilliseconds` to request
+fractional milliseconds (for example, `0.5`). Create, modify, and recreation
+send that value as an OPC UA `Duration`. `SamplingInterval` remains the
+whole-millisecond API; setting it replaces the previous request.
+`MonitoredItem.Status.SamplingInterval` reports the server's revised interval
+after a successful create or modify. Versioned SDK saves preserve the exact
+request and still load older whole-millisecond records. Raw positional
+`IEncodeable` snapshots retain their existing whole-millisecond field.
 
 This section is the working reference for porting classic
 (`Opc.Ua.Client.Subscription` / `Opc.Ua.Client.MonitoredItem`) code to

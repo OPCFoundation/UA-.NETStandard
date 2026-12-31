@@ -397,7 +397,7 @@ namespace Opc.Ua.Vision.Tests
                 // StartContinuous and Stop deliberately left null.
             };
             var registration = new PipelineRegistration(
-                "pipe", new NodeId(730, 4), pipeline, new HashSet<string>(StringComparer.Ordinal));
+                "pipe", new NodeId(730, 4), pipeline);
             var registry = new VisionRegistry();
             registry.AddPipeline(registration);
             var dispatcher = new VisionMethodDispatcher(registry, NullLogger.Instance);
@@ -440,21 +440,20 @@ namespace Opc.Ua.Vision.Tests
                 };
                 if (!sensorNodeId.IsNull)
                 {
-                    var sensor = PropertyState<NodeId>.With<VariantBuilder>(pipeline);
+                    PropertyState<NodeId> sensor = PropertyState<NodeId>.With<VariantBuilder>(pipeline);
                     sensor.Value = sensorNodeId;
                     pipeline.Sensor = sensor;
                 }
                 if (!deploymentNodeId.IsNull)
                 {
-                    var deployment = PropertyState<NodeId>.With<VariantBuilder>(pipeline);
+                    PropertyState<NodeId> deployment = PropertyState<NodeId>.With<VariantBuilder>(pipeline);
                     deployment.Value = deploymentNodeId;
                     pipeline.Deployment = deployment;
                 }
                 var registration = new PipelineRegistration(
                     "pipe",
                     pipelineNodeId,
-                    pipeline,
-                    new HashSet<string>(StringComparer.Ordinal))
+                    pipeline)
                 {
                     InferenceProvider = inferenceProvider
                 };

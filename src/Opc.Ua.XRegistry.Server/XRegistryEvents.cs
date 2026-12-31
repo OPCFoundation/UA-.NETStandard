@@ -307,17 +307,12 @@ namespace Opc.Ua.XRegistry.Server
                     break;
                 case RegistryUpdatedEventState state:
                     state.Epoch!.Value = Required(change.Epoch, change.Kind);
-                    SetChanged(state.AddChanged(m_context).Changed, change.Changed);
-                    break;
-                case CapabilitiesUpdatedEventState state:
-                    SetChanged(state.AddChanged(m_context).Changed, change.Changed);
                     break;
                 case GroupCreatedEventState state:
                     state.Epoch!.Value = Required(change.Epoch, change.Kind);
                     break;
                 case GroupUpdatedEventState state:
                     state.Epoch!.Value = Required(change.Epoch, change.Kind);
-                    SetChanged(state.AddChanged(m_context).Changed, change.Changed);
                     break;
                 case ResourceCreatedEventState state:
                     state.Epoch!.Value = Required(change.Epoch, change.Kind);
@@ -326,14 +321,12 @@ namespace Opc.Ua.XRegistry.Server
                 case ResourceUpdatedEventState state:
                     state.Epoch!.Value = Required(change.Epoch, change.Kind);
                     state.MetaEpoch!.Value = Required(change.MetaEpoch, change.Kind);
-                    SetChanged(state.AddChanged(m_context).Changed, change.Changed);
                     break;
                 case VersionCreatedEventState state:
                     state.Epoch!.Value = Required(change.Epoch, change.Kind);
                     break;
                 case VersionUpdatedEventState state:
                     state.Epoch!.Value = Required(change.Epoch, change.Kind);
-                    SetChanged(state.AddChanged(m_context).Changed, change.Changed);
                     break;
             }
         }
@@ -343,16 +336,6 @@ namespace Opc.Ua.XRegistry.Server
             return value ??
                 throw new InvalidOperationException(
                     $"{kind} requires an epoch value.");
-        }
-
-        private static void SetChanged(
-            PropertyState<ArrayOf<string>>? property,
-            ImmutableArray<string> changed)
-        {
-            if (property is not null && !changed.IsDefaultOrEmpty)
-            {
-                property.Value = new ArrayOf<string>(changed.ToArray());
-            }
         }
 
         private readonly ISystemContext m_context;

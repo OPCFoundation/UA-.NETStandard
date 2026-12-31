@@ -24,26 +24,15 @@ namespace Opc.Ua.OpenUsd.Tests
         private const double Longitude = -122.3321;
         private const double Height = 56.0;
 
-        // ---- Typed georeference prim (Annex B.1 spelling) ------------------------------
-
         [Test]
-        public void TypedGeoreferencePrim_DualAuthorsPortableAnchor()
+        public void TypedGeoreferencePrimRespectsTheModelGeoreferenceContract()
         {
             MaterializedScene ms = MaterializationHarness.Materialize(TypedGeoreferenceScene());
 
             List<UsdGeoreferenceApiState> portable =
                 ms.AppliedSchemas<UsdGeoreferenceApiState>("/World");
-            Assert.That(portable, Has.Count.EqualTo(1));
-
-            UsdGeoreferenceApiState node = portable[0];
-            Assert.That(
-                node.BrowseName.Name,
-                Is.EqualTo(Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGeoreferenceApiType));
-            Assert.That(node.Latitude!.Value, Is.EqualTo(Latitude));
-            Assert.That(node.Longitude!.Value, Is.EqualTo(Longitude));
-            Assert.That(node.Height!.Value, Is.EqualTo(Height));
-            Assert.That(node.EpsgCode!.Value, Is.EqualTo((uint)4326));
-            Assert.That(node.TangentPlane!.Value, Is.EqualTo("ENU"));
+            Assert.That(portable, Is.Empty);
+            GeoreferenceTests.AssertVendorCoordinates(ms, "/World", Latitude, Longitude, Height);
         }
 
         [Test]
@@ -59,19 +48,13 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(
                 world.TypeDefinitionId,
                 Is.EqualTo(new NodeId(Opc.Ua.OpenUsd.Scene.ObjectTypes.UsdPrimType, ms.Namespace)));
-            // A typed georeference prim declares no applied apiSchemas, so the only AddIn in the
-            // folder is the portable anchor the materializer dual-authored — the vendor schema is
-            // *not* invented as a phantom applied schema.
             List<UsdApiSchemaState> all = ms.AppliedSchemas<UsdApiSchemaState>("/World");
-            Assert.That(all, Has.Count.EqualTo(1));
-            Assert.That(all.Any(s => s.SchemaName!.Value == "CesiumGeoreferencePrim"), Is.False);
-            Assert.That(
-                all[0].SchemaName!.Value,
-                Is.EqualTo(Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGeoreferenceApiType));
+            Assert.That(all, Is.Empty, "A vendor type token does not declare an applied schema.");
+            Assert.That(ms.AppliedSchemas<UsdGeoreferenceApiState>("/World"), Is.Empty);
         }
 
         [Test]
-        public void TypedGlobeAnchorPrim_DualAuthorsPortableAnchor()
+        public void TypedGlobeAnchorPrimRespectsTheStageGeoreferenceContract()
         {
             var stage = new UsdStage("Geo") { DefaultPrim = "Anchor" };
             var anchor = new UsdPrim("Anchor", "CesiumGlobeAnchorAPI");
@@ -84,13 +67,9 @@ namespace Opc.Ua.OpenUsd.Tests
 
             List<UsdGlobeAnchorApiState> portable =
                 ms.AppliedSchemas<UsdGlobeAnchorApiState>("/Anchor");
-            Assert.That(portable, Has.Count.EqualTo(1));
-            Assert.That(portable[0].Latitude!.Value, Is.EqualTo(Latitude));
-            Assert.That(portable[0].Longitude!.Value, Is.EqualTo(Longitude));
-            Assert.That(portable[0].Height!.Value, Is.EqualTo(Height));
+            Assert.That(portable, Is.Empty);
+            GeoreferenceTests.AssertVendorCoordinates(ms, "/Anchor", Latitude, Longitude, Height);
         }
-
-        // ---- Fail closed on a typed prim with a partial anchor -------------------------
 
         [Test]
         public void TypedGeoreferencePrim_MissingLongitude_PublishesNoPortableAnchor()
@@ -110,8 +89,6 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(ms.Prim("/World").TypeName!.Value, Is.EqualTo("CesiumGeoreferencePrim"));
         }
 
-        // ---- Suppression by option still honoured for the typed spelling ---------------
-
         [Test]
         public void TypedGeoreferencePrim_DualAuthorDisabled_PublishesNoPortableAnchor()
         {
@@ -125,11 +102,14 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(ms.Prim("/World").AppliedSchemas, Is.Null);
         }
 
-        // ---- helpers -------------------------------------------------------------------
-
         private static UsdStage TypedGeoreferenceScene()
         {
-            var stage = new UsdStage("Geo") { DefaultPrim = "World", UpAxis = "Z", MetersPerUnit = 1.0 };
+            var stage = new UsdStage("Geo")
+            {
+                DefaultPrim = "World",
+                UpAxis = UsdStageUpAxis.Authored("Z"),
+                MetersPerUnit = UsdStageLinearUnits.Authored(1.0)
+            };
             var world = new UsdPrim("World", "CesiumGeoreferencePrim");
             world.Attributes.Add(new UsdAttribute("cesium:anchor:latitude", "double") { Value = UsdValue.From(Latitude) });
             world.Attributes.Add(new UsdAttribute("cesium:anchor:longitude", "double") { Value = UsdValue.From(Longitude) });

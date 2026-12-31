@@ -35,7 +35,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     "The empty list has to read as a statement rather than as a " +
                     "binding that happens to declare nothing.");
                 Assert.That(projected.BindingUri, Is.EqualTo("http://example.com/binding"));
-                Assert.That(projected.Title, Is.EqualTo("Example"));
+                Assert.That(projected.Title.Text, Is.EqualTo("Example"));
+                Assert.That(projected.Title.Locale, Is.Null);
             });
         }
 

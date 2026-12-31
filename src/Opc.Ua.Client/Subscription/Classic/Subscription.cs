@@ -2511,7 +2511,7 @@ namespace Opc.Ua.Client
                     entry.RepublishInProgress ||
                     (!entry.Processed &&
                         (entry.Delivery != null ||
-                        !entry.Republished ||
+                            !entry.Republished ||
                             (entry.RepublishStatus == StatusCodes.Good &&
                                 m_timeProvider.GetElapsedTime(entry.MonotonicTimestamp)
                                     .TotalMilliseconds <= kRepublishMessageExpiredTimeout))))
@@ -4071,7 +4071,7 @@ namespace Opc.Ua.Client
                     request.MonitoringMode = options.MonitoringMode;
 
                     request.RequestedParameters.ClientHandle = monitoredItem.ClientHandle;
-                    request.RequestedParameters.SamplingInterval = options.SamplingInterval;
+                    request.RequestedParameters.SamplingInterval = options.SamplingIntervalMilliseconds;
                     request.RequestedParameters.QueueSize = options.QueueSize;
                     request.RequestedParameters.DiscardOldest = options.DiscardOldest;
 
@@ -4121,7 +4121,7 @@ namespace Opc.Ua.Client
                         MonitoredItemId = monitoredItem.Status.Id
                     };
                     request.RequestedParameters.ClientHandle = monitoredItem.ClientHandle;
-                    request.RequestedParameters.SamplingInterval = monitoredItem.SamplingInterval;
+                    request.RequestedParameters.SamplingInterval = monitoredItem.SamplingIntervalMilliseconds;
                     request.RequestedParameters.QueueSize = monitoredItem.QueueSize;
                     request.RequestedParameters.DiscardOldest = monitoredItem.DiscardOldest;
 
@@ -5038,7 +5038,9 @@ namespace Opc.Ua.Client
             public bool RepublishInProgress;
             public int RepublishFailures;
 
-            /// <summary>Whether the message arrived via Republish, not merely a requested retry.</summary>
+            /// <summary>
+            /// Whether the message arrived via Republish, not merely a requested retry.
+            /// </summary>
             public bool IsRepublishResponse;
             public bool RepublishImmediately;
             public StatusCode RepublishStatus;

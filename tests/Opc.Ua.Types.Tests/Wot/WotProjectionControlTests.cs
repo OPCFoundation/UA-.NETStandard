@@ -3,8 +3,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -22,26 +24,16 @@ namespace Opc.Ua.Types.Tests.Wot
     public sealed class WotProjectionControlTests
     {
         /// <summary>
-        /// Verifies that reviewed malformed semantic iris are rejected before downstream acquisition.
+        /// Verifies that retired predicate keys are rejected before downstream acquisition.
         /// </summary>
         /// <param name="nested">The nested flag for this test case.</param>
         [Test]
-        public async Task ReviewedMalformedSemanticIrisAreRejectedBeforeDownstreamAcquisition(
-            [Values("space", "scheme", "percent", "control")] string failure,
-            [Values] bool nested)
+        public async Task RetiredPredicatesAreRejectedBeforeDownstreamAcquisition([Values] bool nested)
         {
-            string iri = failure switch
-            {
-                "space" => "urn:bad meaning",
-                "scheme" => "\u00e9:meaning",
-                "percent" => "urn:bad%GG",
-                "control" => "urn:\u0001",
-                _ => throw new ArgumentOutOfRangeException(nameof(failure))
-            };
             JsonObject invalid = Projection();
-            invalid["uav:projects"]![0]!["href"] = "urn:review:source";
-            invalid["uav:projects"]![0]!["uav:select"] =
-                new JsonArray(new JsonObject { ["uav:semanticId"] = iri });
+            invalid["wot:projects"]![0]!["href"] = "urn:review:source";
+            invalid["wot:projects"]![0]!["wot:select"] =
+                new JsonArray(new JsonObject { ["uav:semanticId"] = "urn:meaning:temperature" });
             var documents = new Mock<IWotThingResolver>(MockBehavior.Strict);
             documents.Setup(value => value.ResolveThingAsync(
                     "urn:review:source", It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
@@ -52,8 +44,8 @@ namespace Opc.Ua.Types.Tests.Wot
             if (nested)
             {
                 root = Projection();
-                root["uav:projects"]![0]!["href"] = "urn:review:nested";
-                root["uav:projects"]![0]!["type"] = "application/td+json";
+                root["wot:projects"]![0]!["href"] = "urn:review:nested";
+                root["wot:projects"]![0]!["type"] = "application/td+json";
                 documents.Setup(value => value.ResolveThingAsync(
                         "urn:review:nested", It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(invalid.ToJsonString())));
@@ -80,7 +72,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void NumericSourceDigestIsReportedInsteadOfDiscardingThePin()
         {
             JsonObject projection = Projection();
-            projection["uav:projects"]![0]!["uav:sourceDigest"] = 42;
+            projection["wot:projects"]![0]!["wot:sourceDigest"] = 42;
             using WotDocument document = Parse(projection);
             var diagnostics = new List<WotDiagnostic>();
 
@@ -90,31 +82,31 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(diagnostics.Any(diagnostic =>
                 diagnostic.Code == WotDiagnosticCode.ProjectionManifestInvalid &&
                 diagnostic.Severity == WotDiagnosticSeverity.Error &&
-                diagnostic.Message.Contains("uav:sourceDigest", StringComparison.Ordinal)), Is.True);
+                diagnostic.Message.Contains("wot:sourceDigest", StringComparison.Ordinal)), Is.True);
         }
 
         /// <summary>
         /// Verifies that present invalid text controls are not treated as omitted.
         /// </summary>
-        [TestCase("uav:routing", "42")]
-        [TestCase("uav:routing", "null")]
-        [TestCase("uav:routing", "{}")]
-        [TestCase("uav:routing", "[]")]
-        [TestCase("uav:routing", "false")]
-        [TestCase("uav:namePrefix", "42")]
-        [TestCase("uav:namePrefix", "null")]
-        [TestCase("uav:namePrefix", "{}")]
-        [TestCase("uav:namePrefix", "[]")]
-        [TestCase("uav:namePrefix", "false")]
-        [TestCase("uav:namePrefix", "\"\"")]
-        [TestCase("uav:sourceDigest", "null")]
-        [TestCase("uav:sourceDigest", "{}")]
-        [TestCase("uav:sourceDigest", "[]")]
-        [TestCase("uav:sourceDigest", "false")]
+        [TestCase("wot:routing", "42")]
+        [TestCase("wot:routing", "null")]
+        [TestCase("wot:routing", "{}")]
+        [TestCase("wot:routing", "[]")]
+        [TestCase("wot:routing", "false")]
+        [TestCase("wot:namePrefix", "42")]
+        [TestCase("wot:namePrefix", "null")]
+        [TestCase("wot:namePrefix", "{}")]
+        [TestCase("wot:namePrefix", "[]")]
+        [TestCase("wot:namePrefix", "false")]
+        [TestCase("wot:namePrefix", "\"\"")]
+        [TestCase("wot:sourceDigest", "null")]
+        [TestCase("wot:sourceDigest", "{}")]
+        [TestCase("wot:sourceDigest", "[]")]
+        [TestCase("wot:sourceDigest", "false")]
         public void PresentInvalidTextControlsAreNotTreatedAsOmitted(string term, string value)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"]![0]![term] = JsonNode.Parse(value);
+            projection["wot:projects"]![0]![term] = JsonNode.Parse(value);
             using WotDocument document = Parse(projection);
             var diagnostics = new List<WotDiagnostic>();
 
@@ -142,7 +134,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void InvalidTypePredicatesCannotBecomeUnconstrainedFilters(string value)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"]![0]!["uav:select"] =
+            projection["wot:projects"]![0]!["wot:select"] =
                 new JsonArray(new JsonObject { ["@type"] = JsonNode.Parse(value) });
             using WotDocument document = Parse(projection);
             var diagnostics = new List<WotDiagnostic>();
@@ -163,7 +155,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void ExplicitlyEmptySelectorsCannotImplySelectAll(string value)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"]![0]!["uav:select"] = JsonNode.Parse(value);
+            projection["wot:projects"]![0]!["wot:select"] = JsonNode.Parse(value);
             using WotDocument document = Parse(projection);
             var diagnostics = new List<WotDiagnostic>();
 
@@ -175,15 +167,15 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
-        /// Verifies that semantic predicates require an absolute identity.
+        /// Verifies that an unrecognized predicate cannot broaden the other filters.
         /// </summary>
-        [TestCase("")]
-        [TestCase("relative/meaning")]
-        public void SemanticPredicatesRequireAnAbsoluteIdentity(string value)
+        [TestCase("uav:affordanceKind")]
+        [TestCase("wot:semanticId")]
+        public void UnknownPredicatesAreRejected(string term)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"]![0]!["uav:select"] =
-                new JsonArray(new JsonObject { ["uav:semanticId"] = value });
+            projection["wot:projects"]![0]!["wot:select"] =
+                new JsonArray(new JsonObject { ["@type"] = "urn:meaning:temperature", [term] = "property" });
             using WotDocument document = Parse(projection);
             var diagnostics = new List<WotDiagnostic>();
 
@@ -210,15 +202,14 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(defaults.Sources[0].NamePrefix, Is.Null);
             Assert.That(defaults.Sources[0].Filters.Count, Is.Zero);
 
-            JsonNode source = projection["uav:projects"]![0]!;
+            JsonNode source = projection["wot:projects"]![0]!;
             const string digest = "sha-256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-            source["uav:sourceDigest"] = digest;
-            source["uav:routing"] = "projection";
-            source["uav:namePrefix"] = "selected";
-            source["uav:select"] = new JsonArray(new JsonObject
+            source["wot:sourceDigest"] = digest;
+            source["wot:routing"] = "projection";
+            source["wot:namePrefix"] = "selected";
+            source["wot:select"] = new JsonArray(new JsonObject
             {
-                ["uav:affordanceKind"] = "property",
-                ["uav:semanticId"] = "urn:meaning:temperature",
+                ["wot:affordanceKind"] = "property",
                 ["@type"] = new JsonArray("urn:Sensor", "urn:Calibrated")
             });
             using WotDocument configured = Parse(projection);
@@ -232,7 +223,6 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(actual.NamePrefix, Is.EqualTo("selected"));
             Assert.That(actual.Filters.Count, Is.EqualTo(1));
             Assert.That(actual.Filters[0].AffordanceKind, Is.EqualTo(WotAffordanceKind.Property));
-            Assert.That(actual.Filters[0].SemanticId, Is.EqualTo("urn:meaning:temperature"));
             Assert.That(actual.Filters[0].TypeTokens.ToArray(),
                 Is.EqualTo(s_expectedTypes));
         }
@@ -240,13 +230,16 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that invalid controls fail before source acquisition.
         /// </summary>
-        [TestCase("uav:sourceDigest", "42")]
-        [TestCase("uav:select", /*lang=json,strict*/ "[{\"@type\":42}]")]
-        [TestCase("uav:namePrefix", "{}")]
+        [TestCase("wot:sourceDigest", "42")]
+        [TestCase("uav:sourceDigest", "\"sha-256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"")]
+        [TestCase("uav:routing", "\"projection\"")]
+        [TestCase("wot:sourceDigest", "\"sha-256:0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF\"")]
+        [TestCase("wot:select", /*lang=json,strict*/ "[{\"@type\":42}]")]
+        [TestCase("wot:namePrefix", "{}")]
         public async Task InvalidControlsFailBeforeSourceAcquisition(string term, string value)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"]![0]![term] = JsonNode.Parse(value);
+            projection["wot:projects"]![0]![term] = JsonNode.Parse(value);
             using WotDocument document = Parse(projection);
             var source = new Mock<IWotThingResolver>();
             source.Setup(resolver => resolver.ResolveThingAsync(
@@ -271,9 +264,9 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task InvalidNestedControlsCannotAcquireTheirUnpinnedSource()
         {
             JsonObject nested = Projection();
-            nested["uav:projects"]![0]!["uav:sourceDigest"] = 42;
+            nested["wot:projects"]![0]!["wot:sourceDigest"] = 42;
             JsonObject root = Projection();
-            root["uav:projects"]![0]!["href"] = "urn:nested:projection";
+            root["wot:projects"]![0]!["href"] = "urn:nested:projection";
             using WotDocument document = Parse(root);
             var source = new Mock<IWotThingResolver>();
             source.Setup(resolver => resolver.ResolveThingAsync(
@@ -299,20 +292,27 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
-        /// Verifies that prefix capitalizes the first unicode scalar without changing the remainder.
+        /// Verifies frozen Unicode 15 first-code-point mapping on actual bulk selections.
         /// </summary>
-        [Test]
-        public async Task PrefixCapitalizesTheFirstUnicodeScalarWithoutChangingTheRemainder()
+        [TestCase("\U00010428MixedCase", "\U00010400MixedCase")]
+        [TestCase("\u00DFeta", "SSeta")]
+        [TestCase("\u019Btail", "\u019Btail")]
+        [TestCase("\u1C8Apump", "\u1C8Apump")]
+        [TestCase("e\u0301CO", "E\u0301CO")]
+        [TestCase("istanbul", "Istanbul")]
+        [SetCulture("tr-TR")]
+        public async Task PrefixAppliesFrozenUnicodeUppercaseWithoutChangingTheRemainder(
+            string sourceName, string expectedName)
         {
             JsonObject projection = Projection();
-            projection["uav:projects"]![0]!["uav:selectAll"] = true;
-            projection["uav:projects"]![0]!["uav:namePrefix"] = "selected";
+            projection["wot:projects"]![0]!["wot:selectAll"] = true;
+            projection["wot:projects"]![0]!["wot:namePrefix"] = "selected";
             var sourceDocument = new JsonObject
             {
                 ["@type"] = "Thing",
                 ["properties"] = new JsonObject
                 {
-                    ["\U00010428MixedCase"] = new JsonObject { ["type"] = "integer" }
+                    [sourceName] = new JsonObject { ["type"] = "integer" }
                 }
             };
             var source = new Mock<IWotThingResolver>();
@@ -326,19 +326,216 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument? resolved = result.Value;
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            Assert.That(resolved.Required().Properties.Keys, Is.EqualTo(s_expectedPrefixedNames));
-            Assert.That(sourceDocument["properties"]!["\U00010428MixedCase"], Is.Not.Null);
+            Assert.That(resolved.Required().Properties.Keys.Single(), Is.EqualTo("selected" + expectedName));
+        }
+
+        /// <summary>
+        /// Exercises the frozen source, selection-mode, and local precedence controls of ORDER-001.
+        /// </summary>
+        [Test]
+        public async Task FrozenProjectionOrderKeepsTheWinningDefinitionAndReportsDrops()
+        {
+            const string firstUri = "urn:source:controls";
+            const string secondUri = "urn:source:second";
+            const string alternate = firstUri + "#/properties/alternate";
+            const string laterReading = secondUri + "#/properties/reading";
+            JsonObject first = BulkSource("reading", "alternate");
+            first["properties"]!["alternate"]!["type"] = "boolean";
+            JsonObject later = BulkSource("reading");
+            later["properties"]!["reading"]!["type"] = "string";
+
+            foreach ((string? selector, bool includeLater, bool laterBulk, string? winner, string type,
+                string[] drops) in new (string?, bool, bool, string?, string, string[])[]
+            {
+                (null, true, true, null, "number", [firstUri, secondUri]),
+                (alternate, true, true, alternate, "boolean", [firstUri, secondUri]),
+                (alternate, false, false, alternate, "boolean", [firstUri]),
+                (laterReading, true, false, firstUri + "#/properties/reading", "integer", [laterReading])
+            })
+            {
+                JsonObject plan = BulkProjection("p");
+                if (includeLater)
+                {
+                    ((JsonArray)plan["wot:projects"]!).Add(new JsonObject
+                    {
+                        ["wot:sourceName"] = "second",
+                        ["href"] = secondUri,
+                        ["type"] = "application/td+json",
+                        ["wot:namePrefix"] = "p",
+                        ["wot:selectAll"] = laterBulk
+                    });
+                }
+                plan["properties"] = new JsonObject
+                {
+                    ["pReading"] = selector is null
+                        ? new JsonObject { ["type"] = "number", ["const"] = 0 }
+                        : new JsonObject { ["wot:ref"] = selector }
+                };
+                if (selector is null)
+                {
+                    plan["actions"] = new JsonObject
+                    {
+                        ["pReading"] = new JsonObject { ["title"] = "Local action", ["forms"] = Forms("invokeaction") }
+                    };
+                }
+
+                WotConversionResult<WotDocument> result = await ResolveBulkAsync(
+                    plan, first, includeLater ? later : null)
+                    .ConfigureAwait(false);
+                using WotDocument? resolved = result.Value;
+                Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+                WotDocument view = resolved.Required();
+                JsonElement reading = view.Properties["pReading"];
+                Assert.That(reading.GetProperty("type").GetString(), Is.EqualTo(type));
+                Assert.That(reading.TryGetProperty("wot:resolvedFrom", out JsonElement origin),
+                    Is.EqualTo(winner is not null));
+                if (winner is not null)
+                {
+                    Assert.That(origin.GetString(), Is.EqualTo(winner));
+                }
+                if (selector is null)
+                {
+                    JsonElement action = view.Actions["pReading"];
+                    Assert.That(action.GetProperty("title").GetString(), Is.EqualTo("Local action"));
+                    Assert.That(action.TryGetProperty("wot:resolvedFrom", out _), Is.False);
+                }
+                Assert.That(result.Diagnostics.All(IsDroppedSelection), Is.True);
+                Assert.That(result.Diagnostics.Select(d => d.Location?.Reference), Is.EqualTo(drops));
+            }
+        }
+
+        /// <summary>
+        /// Observes Unicode scalar candidate order through collision diagnostics, not map enumeration.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task FrozenProjectionOrderComparesScalarsAndBreaksCasingTies(bool reverse)
+        {
+            const string sourceUri = "urn:source:controls";
+            WotConversionResult<WotDocument> casing = await ResolveBulkAsync(
+                BulkProjection("p"), reverse ? BulkSource("Serial", "serial") : BulkSource("serial", "Serial"))
+                .ConfigureAwait(false);
+            using WotDocument? serial = casing.Value;
+            Assert.That(casing.Success, Is.True, string.Join("; ", casing.Diagnostics));
+            Assert.That(serial.Required().Properties.Keys.Single(), Is.EqualTo("pSerial"));
+            Assert.That(serial.Properties["pSerial"].GetProperty("wot:resolvedFrom").GetString(),
+                Is.EqualTo(sourceUri + "#/properties/Serial"));
+            Assert.That(IsDroppedSelection(casing.Diagnostics.Single()), Is.True);
+
+            JsonObject source = reverse ? BulkSource("\uE000", "\U00010000") : BulkSource("\U00010000", "\uE000");
+            JsonObject plan = BulkProjection("p");
+            WotConversionResult<WotDocument> ordinary = await ResolveBulkAsync(plan, source).ConfigureAwait(false);
+            using WotDocument? view = ordinary.Value;
+            Assert.That(ordinary.Success, Is.True, string.Join("; ", ordinary.Diagnostics));
+            Assert.That(ordinary.Diagnostics, Is.Empty);
+            Assert.That(view.Required().Properties.Keys, Is.EquivalentTo(s_scalarOrderNames));
+            Assert.That(view.Properties["p\uE000"].GetProperty("wot:resolvedFrom").GetString(),
+                Is.EqualTo(sourceUri + "#/properties/%EE%80%80"));
+            Assert.That(view.Properties["p\U00010000"].GetProperty("wot:resolvedFrom").GetString(),
+                Is.EqualTo(sourceUri + "#/properties/%F0%90%80%80"));
+
+            var locals = new JsonObject();
+            foreach (string key in s_scalarOrderNames)
+            {
+                locals[key] = new JsonObject { ["type"] = "number", ["const"] = 0 };
+            }
+            plan["properties"] = locals;
+            WotConversionResult<WotDocument> traced = await ResolveBulkAsync(plan, source).ConfigureAwait(false);
+            using WotDocument? tracedView = traced.Value;
+            Assert.That(traced.Success, Is.True, string.Join("; ", traced.Diagnostics));
+            Assert.That(traced.Diagnostics.All(IsDroppedSelection), Is.True);
+            Assert.That(traced.Diagnostics.Select(d => d.Message), Is.EqualTo(s_scalarOrderNames.Select(key =>
+                $"The name '{key}' was already selected; the later bulk candidate is dropped.")));
+        }
+
+        /// <summary>
+        /// Verifies the exact frozen source keys with and without a prefix in both authored locales.
+        /// </summary>
+        [TestCase("en-US", false)]
+        [TestCase("en-US", true)]
+        [TestCase("tr-TR", false)]
+        [TestCase("tr-TR", true)]
+        public async Task FrozenProjectionPrefixUsesTheSameExactKeysInBothLocales(string culture, bool prefixed)
+        {
+            CultureInfo previous = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            try
+            {
+                WotConversionResult<WotDocument> result = await ResolveBulkAsync(
+                    BulkProjection(prefixed ? "p" : null), BulkSource(s_frozenTitleKeys)).ConfigureAwait(false);
+                using WotDocument? view = result.Value;
+                Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+                Assert.That(view.Required().Properties.Keys,
+                    Is.EquivalentTo(prefixed ? s_frozenPrefixedTitleKeys : s_frozenTitleKeys));
+                Assert.That(result.Diagnostics, Is.Empty);
+            }
+            finally
+            {
+                CultureInfo.CurrentCulture = previous;
+            }
+        }
+
+        private static bool IsDroppedSelection(WotDiagnostic diagnostic)
+        {
+            return diagnostic.Severity == WotDiagnosticSeverity.Warning &&
+                diagnostic.Code == WotDiagnosticCode.ProjectionSelectionDropped;
+        }
+
+        private static JsonObject BulkProjection(string? prefix)
+        {
+            JsonObject projection = Projection();
+            JsonNode source = projection["wot:projects"]![0]!;
+            source["wot:selectAll"] = true;
+            if (prefix is not null)
+            {
+                source["wot:namePrefix"] = prefix;
+            }
+            return projection;
+        }
+
+        private static JsonObject BulkSource(params string[] names)
+        {
+            var properties = new JsonObject();
+            foreach (string name in names)
+            {
+                properties.Add(name, new JsonObject { ["type"] = "integer", ["forms"] = Forms("readproperty") });
+            }
+            return new JsonObject { ["@type"] = "Thing", ["properties"] = properties };
+        }
+
+        private static JsonArray Forms(string operation)
+        {
+            return new JsonArray(new JsonObject { ["href"] = "https://sources.invalid/read", ["op"] = operation });
+        }
+
+        private static async Task<WotConversionResult<WotDocument>> ResolveBulkAsync(
+            JsonObject projection,
+            JsonObject first,
+            JsonObject? second = null)
+        {
+            var source = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            source.Setup(resolver => resolver.ResolveThingAsync(
+                    "urn:source:controls", It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(first.ToJsonString())));
+            if (second is not null)
+            {
+                source.Setup(resolver => resolver.ResolveThingAsync(
+                        "urn:source:second", It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(second.ToJsonString())));
+            }
+            using WotDocument document = Parse(projection);
+            return await new WotProjectionResolver(source.Object).ResolveAsync(document).ConfigureAwait(false);
         }
 
         private static JsonObject Projection()
         {
             return new JsonObject
             {
-                ["@type"] = new JsonArray("Thing", "uav:projection"),
-                ["uav:scenario"] = "urn:scenario:controls",
-                ["uav:projects"] = new JsonArray(new JsonObject
+                ["@type"] = new JsonArray("Thing", "wot:projection"),
+                ["wot:scenario"] = "urn:scenario:controls",
+                ["wot:projects"] = new JsonArray(new JsonObject
                 {
-                    ["uav:sourceName"] = "source",
+                    ["wot:sourceName"] = "source",
                     ["href"] = "urn:source:controls",
                     ["type"] = "application/td+json"
                 })
@@ -351,6 +548,234 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         private static readonly string[] s_expectedTypes = ["urn:Sensor", "urn:Calibrated"];
-        private static readonly string[] s_expectedPrefixedNames = ["selected\U00010400MixedCase"];
+        private static readonly string[] s_scalarOrderNames = ["p\uE000", "p\U00010000"];
+        private static readonly string[] s_frozenTitleKeys = ["\u019Btail", "\u00DFeta", "e\u0301tat", "istanbul"];
+
+        private static readonly string[] s_frozenPrefixedTitleKeys =
+            ["p\u019Btail", "pSSeta", "pE\u0301tat", "pIstanbul"];
+
+        /// <summary>
+        /// Observes accepted bulk candidates at the host boundary and all rejected selections at the resolver.
+        /// The manifest order is deliberately opposite to the lexical order of the source URIs.
+        /// </summary>
+        [Test]
+        public async Task ThreeMapCollisionTraceIsIndependentOfJsonMemberOrderAsync()
+        {
+            const string west = "urn:source:west";
+            const string east = "urn:source:east";
+            const string bmp = "plantA\uE000";
+            const string supplementary = "plantA\U00010000";
+            JsonObject plan = BulkProjection("plant");
+            Describe(plan, "https://host.test/plant", "Plant");
+            JsonNode first = plan["wot:projects"]![0]!;
+            first["href"] = west;
+            first["wot:routing"] = "projection";
+            JsonNode second = first.DeepClone();
+            second["href"] = east;
+            second["wot:sourceName"] = "other";
+            second["wot:namePrefix"] = "plantA";
+            plan["wot:projects"]!.AsArray().Add(second);
+            plan["properties"] = new JsonObject
+            {
+                [supplementary] = Reference(east + "#/properties/level"),
+                ["plantALevel"] = Reference(west + "#/properties/Rate"),
+                [bmp] = Reference(east + "#/properties/spare"),
+                ["plantRate"] = Reference(east + "#/properties/level")
+            };
+            plan["actions"] = new JsonObject
+            {
+                ["plantCycle"] = Reference(east + "#/actions/start"),
+                ["plantAStart"] = Reference(west + "#/actions/cycle")
+            };
+            plan["events"] = new JsonObject
+            {
+                ["plantATrip"] = Reference(west + "#/events/notice"),
+                ["plantNotice"] = Reference(east + "#/events/trip")
+            };
+            var westernSource = new JsonObject
+            {
+                ["@type"] = "Thing",
+                ["properties"] = Members("properties",
+                    ("rate", "lower", "boolean"), ("aLevel", "depth", "string"),
+                    ("a\U00010000", "high", "integer"), ("Rate", "flow", "number"), ("a\uE000", "low", "string")),
+                ["actions"] = Members("actions", ("cycle", "flush", "integer"), ("aStart", "start", "boolean")),
+                ["events"] = Members("events", ("aTrip", "fault", "string"), ("notice", "warning", "number"))
+            };
+            var easternSource = new JsonObject
+            {
+                ["@type"] = "Thing",
+                ["events"] = Members("events", ("trip", "breaker", "boolean"), ("spare", "cleared", "string")),
+                ["actions"] = Members("actions", ("spare", "halt", "string"), ("start", "run", "number")),
+                ["properties"] = Members("properties",
+                    ("\uE000", "min", "integer"), ("spare", "buffer", "boolean"),
+                    ("level", "height", "number"), ("\U00010000", "max", "string"))
+            };
+            Describe(westernSource, west, "West");
+            Describe(easternSource, east, "East");
+
+            // The second source's spare key is independent in all three maps.
+            (string Map, string Name, string Title, string Type, string Origin)[] winners =
+            [
+                ("properties", "plantALevel", "flow", "number", west + "#/properties/Rate"),
+                ("properties", "plantRate", "flow", "number", west + "#/properties/Rate"),
+                ("properties", bmp, "low", "string", west + "#/properties/a%EE%80%80"),
+                ("properties", supplementary, "high", "integer", west + "#/properties/a%F0%90%80%80"),
+                ("properties", "plantASpare", "buffer", "boolean", east + "#/properties/spare"),
+                ("actions", "plantAStart", "flush", "integer", west + "#/actions/cycle"),
+                ("actions", "plantCycle", "flush", "integer", west + "#/actions/cycle"),
+                ("actions", "plantASpare", "halt", "string", east + "#/actions/spare"),
+                ("events", "plantATrip", "warning", "number", west + "#/events/notice"),
+                ("events", "plantNotice", "warning", "number", west + "#/events/notice"),
+                ("events", "plantASpare", "cleared", "string", east + "#/events/spare")
+            ];
+            string[] requests =
+            [
+                $"Property:{bmp}:{west}#/properties/a\uE000",
+                $"Property:{supplementary}:{west}#/properties/a\U00010000",
+                $"Property:plantRate:{west}#/properties/Rate",
+                $"Action:plantCycle:{west}#/actions/cycle",
+                $"Event:plantNotice:{west}#/events/notice",
+                $"Property:plantASpare:{east}#/properties/spare",
+                $"Action:plantASpare:{east}#/actions/spare",
+                $"Event:plantASpare:{east}#/events/spare"
+            ];
+            (string, string)[] drops =
+            [
+                BulkDrop("plantALevel", west), BulkDrop("plantRate", west),
+                BulkDrop("plantAStart", west), BulkDrop("plantATrip", west),
+                ExplicitDrop(bmp, east + "#/properties/spare"),
+                ExplicitDrop(supplementary, east + "#/properties/level"),
+                ExplicitDrop("plantRate", east + "#/properties/level"),
+                ExplicitDrop("plantCycle", east + "#/actions/start"),
+                ExplicitDrop("plantNotice", east + "#/events/trip"),
+                BulkDrop("plantALevel", east), BulkDrop(bmp, east), BulkDrop(supplementary, east),
+                BulkDrop("plantAStart", east), BulkDrop("plantATrip", east)
+            ];
+
+            var original = await ResolveCollisionAsync(plan, westernSource, easternSource).ConfigureAwait(false);
+            var permuted = await ResolveCollisionAsync(
+                ReverseMembers(plan), ReverseMembers(westernSource), ReverseMembers(easternSource))
+                .ConfigureAwait(false);
+            foreach (var trace in new[] { original, permuted })
+            {
+                Assert.That(trace.Winners, Is.EquivalentTo(winners));
+                Assert.That(trace.Requests, Is.EqualTo(requests));
+                Assert.That(trace.Drops, Is.EqualTo(drops));
+            }
+            Assert.That(permuted.Winners, Is.EquivalentTo(original.Winners));
+            Assert.That(permuted.Requests, Is.EqualTo(original.Requests));
+            Assert.That(permuted.Drops, Is.EqualTo(original.Drops));
+
+            static (string, string) BulkDrop(string key, string source) =>
+                ($"The name '{key}' was already selected; the later bulk candidate is dropped.", source);
+
+            static (string, string) ExplicitDrop(string key, string reference) =>
+                ($"The selection '{key}' was already made; the later enumerated selection is dropped.", reference);
+
+            static void Describe(JsonObject document, string id, string title)
+            {
+                document["@context"] = new JsonArray("https://www.w3.org/2022/wot/td/v1.1", new JsonObject
+                {
+                    ["tm"] = "https://www.w3.org/2019/wot/tm#",
+                    ["uav"] = "http://opcfoundation.org/UA/WoT-Binding/"
+                });
+                document["id"] = id;
+                document["title"] = title;
+                document["security"] = "none";
+                document["securityDefinitions"] = new JsonObject { ["none"] = new JsonObject { ["scheme"] = "nosec" } };
+            }
+
+            static JsonObject Reference(string pointer) => new()
+            {
+                ["wot:ref"] = pointer,
+                ["forms"] = new JsonArray(new JsonObject { ["href"] = "https://host.test/explicit" })
+            };
+
+            static JsonObject Members(string map, params (string Name, string Title, string Type)[] members)
+            {
+                var result = new JsonObject();
+                foreach ((string name, string title, string type) in members)
+                {
+                    var member = new JsonObject { ["title"] = title };
+                    if (map == "properties")
+                    {
+                        member["type"] = type;
+                    }
+                    else
+                    {
+                        member[map == "actions" ? "input" : "data"] = new JsonObject { ["type"] = type };
+                    }
+                    member["forms"] = new JsonArray(new JsonObject { ["href"] = "https://source.test/" + title });
+                    result[name] = member;
+                }
+                return result;
+            }
+
+            static JsonObject ReverseMembers(JsonObject document)
+            {
+                var reversed = new JsonObject();
+                foreach (KeyValuePair<string, JsonNode?> member in document.Reverse())
+                {
+                    reversed.Add(member.Key, member.Value is JsonObject nested
+                        ? ReverseMembers(nested) : member.Value?.DeepClone());
+                }
+                return reversed;
+            }
+        }
+
+        private static async Task<(
+            List<(string, string, string?, string?, string?)> Winners,
+            List<string> Requests,
+            (string, string?)[] Drops)> ResolveCollisionAsync(JsonObject plan, JsonObject west, JsonObject east)
+        {
+            var documents = new Mock<IWotThingResolver>(MockBehavior.Strict);
+            var acquisitions = new List<string>();
+            foreach ((string uri, JsonObject source) in new[] { ("urn:source:west", west), ("urn:source:east", east) })
+            {
+                documents.Setup(resolver => resolver.ResolveThingAsync(
+                        uri, It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
+                    .Callback(() => acquisitions.Add(uri))
+                    .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(source.ToJsonString())));
+            }
+            var requests = new List<string>();
+            using var form = JsonDocument.Parse("""{"href":"https://host.test/bulk"}""");
+            var provider = new Mock<IWotProjectionFormProvider>(MockBehavior.Strict);
+            provider.Setup(host => host.GetFormsAsync(
+                    It.IsAny<WotProjectionFormContext>(), It.IsAny<CancellationToken>()))
+                .Returns((WotProjectionFormContext request, CancellationToken _) =>
+                {
+                    requests.Add($"{request.Kind}:{request.Name}:{request.SourceLocation}#{request.SourcePointer}");
+                    return new ValueTask<ArrayOf<JsonElement>>([form.RootElement.Clone()]);
+                });
+            using WotDocument document = Parse(plan);
+            var resolver = new WotProjectionResolver(documents.Object,
+                new WotNodeSetConverterOptions { ProjectionFormProvider = provider.Object });
+            WotConversionResult<WotDocument> result = await resolver.ResolveAsync(document).ConfigureAwait(false);
+            using WotDocument? view = result.Value;
+            Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
+            Assert.That(acquisitions, Is.EqualTo(s_collisionSourceOrder));
+            Assert.That(result.Diagnostics.All(IsDroppedSelection), Is.True, string.Join("; ", result.Diagnostics));
+            var winners = new List<(string, string, string?, string?, string?)>();
+            Collect("properties", view.Required().Properties, null);
+            Collect("actions", view.Actions, "input");
+            Collect("events", view.Events, "data");
+            return (winners, requests, result.Diagnostics.Select(d => (d.Message, d.Location?.Reference)).ToArray());
+
+            void Collect(string map, IReadOnlyDictionary<string, JsonElement> members, string? schema)
+            {
+                foreach (KeyValuePair<string, JsonElement> item in members)
+                {
+                    JsonElement value = item.Value;
+                    JsonElement payload = schema is null ? value : value.GetProperty(schema);
+                    string route = item.Key is "plantALevel" or "plantAStart" or "plantATrip" ? "explicit" : "bulk";
+                    Assert.That(value.GetProperty("forms").EnumerateArray().Single().GetProperty("href").GetString(),
+                        Is.EqualTo("https://host.test/" + route));
+                    winners.Add((map, item.Key, value.GetProperty("title").GetString(),
+                        payload.GetProperty("type").GetString(), value.GetProperty("wot:resolvedFrom").GetString()));
+                }
+            }
+        }
+
+        private static readonly string[] s_collisionSourceOrder = ["urn:source:west", "urn:source:east"];
     }
 }

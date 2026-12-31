@@ -31,8 +31,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
     [Category("WoT")]
     public sealed class WotDeletePolicyUnreadableTests : IDisposable
     {
-        private const string ModelXid = "/groups/thingmodels/resources/tm-a";
-        private const string UnrelatedXid = "/groups/thingdescriptions/resources/td-x";
+        private const string Models = "/thingmodelgroups/thingmodels/thingmodels";
+        private const string Descriptions = "/thingdescriptiongroups/thingdescriptions/thingdescriptions";
+        private const string ModelXid = Models + "/tm-a";
+        private const string UnrelatedXid = Descriptions + "/td-x";
 
         private FaultyResourceStore m_faults = null!;
         private WotRegistryService m_registry = null!;
@@ -395,8 +397,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(found.IsComplete, Is.True);
         }
 
-        private static readonly string[] s_dependentOnly =
-            ["/groups/thingdescriptions/resources/td-a"];
+        private static readonly string[] s_dependentOnly = [Descriptions + "/td-a"];
 
         private WotResource? ModelResource()
         {

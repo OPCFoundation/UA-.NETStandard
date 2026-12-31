@@ -440,17 +440,17 @@ namespace Opc.Ua.WotCon.Tests
         /// <summary>
         /// Verifies that close and update rejects projection plans at the td only gate.
         /// </summary>
-        [TestCase("\"uav:projection\"")]
-        [TestCase("[\"Thing\",\"uav:projection\"]")]
-        [TestCase("[\"tm:ThingModel\",\"uav:projection\"]")]
+        [TestCase("\"wot:projection\"")]
+        [TestCase("[\"Thing\",\"wot:projection\"]")]
+        [TestCase("[\"tm:ThingModel\",\"wot:projection\"]")]
         public async Task CloseAndUpdateRejectsProjectionPlansAtTheTdOnlyGate(string types)
         {
             using var harness = new Harness();
             string payload = "{\"name\":\"projection\",\"title\":\"Projection plan\",\"@type\":" +
                 types +
-                ",\"uav:scenario\":\"urn:scenario:projection\"," +
-                "\"uav:projects\":[{\"uav:sourceName\":\"source\",\"href\":\"urn:source\"," +
-                "\"type\":\"application/td+json\",\"uav:selectAll\":true}]}";
+                ",\"wot:scenario\":\"urn:scenario:projection\"," +
+                "\"wot:projects\":[{\"wot:sourceName\":\"source\",\"href\":\"urn:source\"," +
+                "\"type\":\"application/td+json\",\"wot:selectAll\":true}]}";
             uint handle = 0;
             Assert.That(ServiceResult.IsGood(harness.Open(ModeWriteErase, ref handle)), Is.True);
             Assert.That(ServiceResult.IsGood(harness.Write(handle, ByteString.From(Encoding.UTF8.GetBytes(payload)))),
@@ -560,14 +560,14 @@ namespace Opc.Ua.WotCon.Tests
                 {
                   "name": "projection",
                   "title": "Projection plan",
-                  "@type": ["uav:projection"],
+                  "@type": ["wot:projection"],
                   "uav:projectionKind": "ThingDescription",
-                  "uav:scenario": "urn:scenario:projection",
-                  "uav:projects": [{
-                    "uav:sourceName": "source",
+                  "wot:scenario": "urn:scenario:projection",
+                  "wot:projects": [{
+                    "wot:sourceName": "source",
                     "href": "urn:source",
                     "type": "application/td+json",
-                    "uav:selectAll": true
+                    "wot:selectAll": true
                   }]
                 }
                 """);
@@ -698,7 +698,7 @@ namespace Opc.Ua.WotCon.Tests
                 uint fileHandle,
                 CancellationToken cancellationToken = default)
             {
-                CloseAndUpdateIWoTAssetTypeWoTFileMethodStateResult result =
+                CloseAndUpdateMethodStateResult result =
                     await File.CloseAndUpdate!.OnCall!.Invoke(
                         new NodeCallbackContext(Context, cancellationToken),
                         File.CloseAndUpdate,

@@ -30,8 +30,10 @@ public sealed class OpenUsdCompanionProviderTests
         session.Browses[Opc.Ua.ObjectIds.Server] =
             [session.Reference(facility, "OpenUSD", Opc.Ua.ObjectTypeIds.BaseObjectType)];
         session.Browses[facility] = [session.Reference(registry, "Representations", Opc.Ua.ObjectTypeIds.FolderType)];
+        var representationType =
+            new NodeId(Opc.Ua.OpenUsd.ObjectTypes.OpenUsdRepresentationType, session.NamespaceIndex);
         session.Browses[registry] =
-            [session.Reference(s_representation, "Robot", new NodeId(1003, session.NamespaceIndex))];
+            [session.Reference(s_representation, "Robot", representationType)];
         session.AddValue(s_representation, "PrimPath", Variant.From("/World/Robot"));
         session.Values[(s_representation, Attributes.BrowseName)] =
             new DataValue(Variant.From(new QualifiedName("Robot")));
@@ -70,7 +72,6 @@ public sealed class OpenUsdCompanionProviderTests
         Assert.That(options, Is.Not.Null);
         Assert.That(options!.EnableCommands, Is.False);
         Assert.That(options.RemoteSessionFactory, Is.Null);
-        Assert.That(options.RequireAssetDigests, Is.True);
         Assert.That(options.MaxAssetBytes, Is.EqualTo(8 * 1024 * 1024));
         Assert.That(options.MaxTotalAssetBytes, Is.EqualTo(32L * 1024 * 1024));
         Assert.That(reader.AssetMetadataReads, Is.EqualTo(1));

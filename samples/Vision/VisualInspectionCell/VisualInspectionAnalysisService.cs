@@ -87,9 +87,19 @@ namespace Vision.VisualInspectionCell
             string selected = ResolveFixtureName(fixtureName);
             string path = Path.Combine(FixtureDirectory, selected);
             var png = ByteString.From(File.ReadAllBytes(path));
+            return CreateImageReference(selected, timestamp, png);
+        }
+
+        /// <summary>
+        /// Describes one fixture acquisition from the bytes observed at capture.
+        /// </summary>
+        public static VisionImageReferenceDataType CreateImageReference(
+            string fixtureName, DateTimeUtc timestamp, ByteString png)
+        {
             return new VisionImageReferenceDataType
             {
-                Uri = FormattableString.Invariant($"opcua-inline://visual-inspection-cell/fixtures/{selected}"),
+                Uri = FormattableString.Invariant($"opcua-inline://visual-inspection-cell/fixtures/{fixtureName}"),
+                AcquisitionId = Guid.NewGuid().ToString("N"),
                 Digest = ByteString.From(SHA256.HashData(png.Span)),
                 DigestAlgorithm = "SHA-256",
                 Format = VisionClipFormatEnum.Png,

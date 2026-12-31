@@ -1,0 +1,19 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>$(TestsTargetFrameworks)</TargetFrameworks>
+    <IsTestProject>true</IsTestProject>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="NUnit" />
+    <PackageReference Include="NUnit3TestAdapter" />
+    <ProjectReference Include="..\..\src\Opc.Ua.OpenUsd\Opc.Ua.OpenUsd.csproj" />
+    <Content Include="..\..\src\Opc.Ua.XRegistry\Opc.Ua.XRegistry.NodeSet2.xml"
+             Link="Models\Opc.Ua.XRegistry.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Opc.Ua.OpenUsd\Model\Opc.Ua.OpenUsd.NodeSet2.xml"
+             Link="Models\Opc.Ua.OpenUsd.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

@@ -10,6 +10,7 @@ using Opc.Ua.Vision;
 using Opc.Ua.Vision.Client;
 using Opc.Ua.Vision.MachineVision;
 using Opc.Ua.Vision.MachineVision.AMCM;
+using Opc.Ua.Vision.Perception;
 using Opc.Ua.Vision.Server;
 
 namespace Opc.Ua.Aot.Tests
@@ -19,6 +20,46 @@ namespace Opc.Ua.Aot.Tests
     /// </summary>
     public sealed class MachineVisionAotTests
     {
+        /// <summary>
+        /// Exercises the generated Perception declarations and codecs under the NativeAOT test host.
+        /// </summary>
+        [Test]
+        public async Task PerceptionModelAndWireContractsAreReachableAsync()
+        {
+            ITelemetryContext telemetry = DefaultTelemetry.Create(
+                logging => logging.SetMinimumLevel(LogLevel.Warning));
+            var message = ServiceMessageContext.Create(telemetry);
+            message.NamespaceUris.GetIndexOrAppend("urn:vision-test:padding");
+            ushort index = message.NamespaceUris.GetIndexOrAppend(Vision.Perception.Namespaces.Vision);
+            message.Factory.Builder.AddOpcUaVisionPerception().Commit();
+            var context = new SystemContext(telemetry)
+            {
+                NamespaceUris = message.NamespaceUris,
+                EncodeableFactory = message.Factory
+            };
+            var nodes = new NodeStateCollection();
+            nodes.AddOpcUaVisionPerception(context);
+            ObjectDetectedEventState detection = context.CreateInstanceOfObjectDetectedEventType();
+            await Assert.That(detection.TypeDefinitionId).IsEqualTo(new NodeId(235u, index));
+            await Assert.That(detection.AcquisitionTime).IsNotNull();
+            SubmitInspectionResultMethodState inspection = context.CreateInstanceOfSubmitInspectionResultMethodType();
+            await Assert.That(inspection.OutputArguments!.Value[0].Name).IsEqualTo("Reconciliation");
+            await Assert.That(inspection.OutputArguments.Value[0].DataType).IsEqualTo(Opc.Ua.DataTypeIds.NodeId);
+
+            var characteristic = new VisionCharacteristicDataType
+            {
+                CharacteristicId = "fixture/12",
+                Name = new LocalizedText("fr-CA", "Diametre")
+            };
+            await RoundTripAsync(message, characteristic).ConfigureAwait(false);
+            var envelope = new VisionClipEnvelopeDataType
+            {
+                Image = new VisionImageReferenceDataType { AcquisitionId = "acq-17", SizeBytes = 3 },
+                Bytes = ByteString.From(new byte[] { 1, 3, 5 })
+            };
+            await RoundTripAsync(message, envelope).ConfigureAwait(false);
+        }
+
         [Test]
         public async Task ReleasedModelsEncodingsStorageAndHostingAreReachableAsync()
         {

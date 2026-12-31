@@ -17,6 +17,10 @@ at the end lists every specification in the
 [OPC Foundation online reference](https://reference.opcfoundation.org/), its
 latest listed version, and the SDK's support level.
 
+The [companion CTT ledger](../tests/Conformance/readme.md) tracks regression evidence for
+the pinned companion drafts. A profile declaration or a passing subset of
+tests is not evidence of certification.
+
 The SDK provides full or partial support for these core areas:
 
 - Parts 1-3 and 5-6: concepts, security, address-space and information models,
@@ -345,12 +349,22 @@ support gap.
 | [Extrusion Filter](Extrusion.md#filter-profile-discrepancy), OPC 40084-6 | Partial | Filter model/runtime implemented; profile withheld pending clarification of the published requirement for the Part 5 Melt Pump conformance unit |
 
 Implemented draft extensions are separate from the published-specification
-matrix:
+matrix. Generated declarations do not establish runtime conformance.
+
+The [companion inventory](../tests/Conformance/readme.md) distinguishes the
+reviewed target artifacts from those compiled into the SDK. An unchanged
+namespace, date or version does not establish an identical wire layout. Check
+the model pins before connecting applications that use different draft sources.
+The following rows describe the SDK build, not qualification against the target.
 
 | Extension | Implemented behavior and limits |
 | --- | --- |
-| [Perception](Vision.md#perception-model) and [Robot Intent](Robotics.md#robot-intent) | Perception/media/inference/feedback and robot task-intent interfaces; provisional identifiers and provider-dependent behavior |
-| [AI](AI.md), [xRegistry](XRegistry.md), [OpenUSD](OpenUsd.md) | Model/deployment/inference services, registry/version/federation and scene/address-space integration; draft models with backend-specific limits |
+| [Perception](Vision.md#perception-model) | OPC 12001-3 draft 0.5.0; provider-backed media, inference and feedback. Binary Call, Read and new Publish responses honor negotiated inline media limits; RTSP lease expiry is verified in a loopback fixture, not a production deployment. |
+| [Robot Intent](Robotics.md#robot-intent) | OPC 12001-2 draft 0.4.0; provider-backed task intent with provisional IDs. The default host executes supported buffered parallel missions with bounded, compatible executor resource claims. [Retained results](Robotics.md#result-retention-and-client-deletion) require authorized deletion after the minimum interval. Verified in signed simulation, not on a physical controller. |
+| [AI](AI.md), [xRegistry](XRegistry.md), [OpenUSD](OpenUsd.md) | AI 0.7.0, xRegistry 1.0.0 RC, and OpenUSD Binding/Scene RC2 in the normal build; provider-backed inference, durable registry admission and exact stage closure delivery. Live training and deployment require separately authorized providers. |
+| [WoT Connectivity registry extensions](WotCon.md) | The checked-in 1.1 model retains the published 1.02 API. Collection-qualified registry and federation behavior is draft; it does not extend the published conformance claim. |
+| [WoT equipment and physical asset mapping](ISA95.md#wot-mapping-opc-10101-6) | OPC 10101-6 1.1 RC2, partial. Typed placement, assignment, class constants and model exchange use the generated OPC 10030 model. Its target restrictions prevent level and live asset property placement. Source replay is not general export of device associations. |
+| [WoT observability delivery](WotObservability.md) | OPC 10101-5 and OPC 10100-3 1.1 RC2, partial. Opt-in OTLP/HTTP JSON delivery of pre-mapped records with per-route limits, authorization and diagnostics. No automatic observation planning, replay or scrape serving. |
 
 Package preview status is governed by [the release policy](ReleaseProcess.md#terms),
 not by a specification's publication date. The MachineTool/GMS and released

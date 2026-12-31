@@ -91,8 +91,8 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(provider.GetRequiredService<IRobotIntentModelProvider>(), Is.SameAs(family.Object));
                 Assert.That(manager.FindPredefinedNode<NodeState>(new NodeId(
                     "NeutralProvider",
-                    manager.SystemContext.NamespaceUris.GetIndexOrAppend(RecordingDiProvider.NamespaceUri)))
-                    ?.SymbolicName, Is.Null);
+                    manager.SystemContext.NamespaceUris.GetIndexOrAppend(RecordingDiProvider.NamespaceUri)))?
+                    .SymbolicName, Is.Null);
             });
             family.Verify(model => model.AddPredefinedNodes(
                 It.IsAny<NodeStateCollection>(), It.IsAny<ISystemContext>()), Times.Once);
@@ -139,14 +139,10 @@ namespace Opc.Ua.Robotics.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(options.InstanceNamespaceUri, Is.EqualTo("urn:opcfoundation:robot-intent:instances"));
-                Assert.That(options.SpecificationVersion, Is.EqualTo("0.1.0"));
                 Assert.That(() => options.Validate(), Throws.Nothing);
                 Assert.That(
                     () => new RobotIntentServerOptions { InstanceNamespaceUri = " " }.Validate(),
                     Throws.TypeOf<ArgumentException>().With.Property("ParamName").EqualTo("InstanceNamespaceUri"));
-                Assert.That(
-                    () => new RobotIntentServerOptions { SpecificationVersion = string.Empty }.Validate(),
-                    Throws.TypeOf<ArgumentException>().With.Property("ParamName").EqualTo("SpecificationVersion"));
             });
         }
 
@@ -200,7 +196,6 @@ namespace Opc.Ua.Robotics.Tests
                     .AddRobotIntent(options =>
                     {
                         options.InstanceNamespaceUri = "urn:test:intent";
-                        options.SpecificationVersion = "1.2.3";
                     })
                     .AddRobotIntentExecutor<CompletingExecutor>()
                     .ConfigureRobotIntent(_ => { })
@@ -220,7 +215,6 @@ namespace Opc.Ua.Robotics.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(options.InstanceNamespaceUri, Is.EqualTo("urn:test:intent"));
-                Assert.That(options.SpecificationVersion, Is.EqualTo("1.2.3"));
                 Assert.That(provider.GetServices<IRobotIntentModelProvider>(), Has.Exactly(1).Items);
                 Assert.That(provider.GetServices<IServerStartupTask>(), Has.Exactly(1).Items);
                 Assert.That(provider.GetRequiredService<IRobotIntentPostSetupRunner>(), Is.Not.Null);
@@ -235,8 +229,7 @@ namespace Opc.Ua.Robotics.Tests
         {
             var values = new Dictionary<string, string?>
             {
-                ["OpcUa:RobotIntent:InstanceNamespaceUri"] = "urn:configured:intent",
-                ["OpcUa:RobotIntent:SpecificationVersion"] = "9.8.7"
+                ["OpcUa:RobotIntent:InstanceNamespaceUri"] = "urn:configured:intent"
             };
             IConfiguration configuration = new ConfigurationBuilder()
                 .AddInMemoryCollection(values)
@@ -253,7 +246,6 @@ namespace Opc.Ua.Robotics.Tests
             Assert.Multiple(() =>
             {
                 Assert.That(options.InstanceNamespaceUri, Is.EqualTo("urn:configured:intent"));
-                Assert.That(options.SpecificationVersion, Is.EqualTo("9.8.7"));
                 Assert.That(
                     () => ((IOpcUaServerBuilder)null!).AddRobotIntent(),
                     Throws.TypeOf<ArgumentNullException>().With.Property("ParamName").EqualTo("builder"));
@@ -280,8 +272,7 @@ namespace Opc.Ua.Robotics.Tests
             await using var fixture = new IntentServerFixture();
             await fixture.StartAsync(new RobotIntentServerOptions
             {
-                InstanceNamespaceUri = "urn:test:intent:root",
-                SpecificationVersion = "5.0.0"
+                InstanceNamespaceUri = "urn:test:intent:root"
             }, new ControllerSetupRunner()).ConfigureAwait(false);
             RobotIntentNodeManager manager = fixture.Manager;
 
@@ -290,9 +281,14 @@ namespace Opc.Ua.Robotics.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(manager.Root, Is.Not.Null);
-                Assert.That(manager.Root.Controllers, Is.Not.Null);
-                Assert.That(manager.Root.SpecificationVersion!.Value, Is.EqualTo("5.0.0"));
+                ushort modelNamespace = manager.SystemContext.NamespaceUris.GetIndexOrAppend(
+                    Opc.Ua.RobotIntent.Namespaces.RobotIntent);
+                Assert.That(manager.Root.NodeId, Is.EqualTo(new NodeId(173, modelNamespace)));
+                Assert.That(manager.Root.Controllers!.NodeId, Is.EqualTo(new NodeId(286, modelNamespace)));
+                Assert.That(manager.Root.SpecificationVersion!.NodeId, Is.EqualTo(new NodeId(287, modelNamespace)));
+                Assert.That(manager.Root.SpecificationVersion!.Value, Is.EqualTo("0.4.0"));
+                Assert.That(host.Controller.ActiveIntents!.Value.IsNull, Is.False);
+                Assert.That(host.Controller.ActiveIntents.Value.Count, Is.Zero);
                 Assert.That(fixture.ExternalReferences.ContainsKey(global::Opc.Ua.ObjectIds.Server), Is.True);
                 Assert.That(manager.IntentControllerHosts.Count, Is.EqualTo(1));
                 Assert.That(host, Is.SameAs(fixture.Runner.Builder!.Host));
@@ -745,11 +741,6 @@ namespace Opc.Ua.Robotics.Tests
                         controller.AddAxis("Axis1", 1, AxisKindEnum.Prismatic);
                         controller.AddOutput("ReadySignal", global::Opc.Ua.DataTypeIds.Boolean, Variant.From(true));
                         controller.AddProgram("MainProgram", "main");
-                        controller.AddRealTimeChannel(
-                            "FastChannel",
-                            "fast",
-                            RealTimeTransportEnum.OpcUaFx,
-                            "udp://239.0.0.1:4840");
                         controller.WithSafetyState(new StaticSafetySource());
                         controller.WithDescription(description => description
                             .WithKinematicChain(new[]
@@ -788,7 +779,7 @@ namespace Opc.Ua.Robotics.Tests
             var full = (IIntentControllerBuilder)runner.Results![0];
             var minimal = (IIntentControllerBuilder)runner.Results[1];
             IntentControllerState state = full.State;
-            var frameParent = NodeId.Create(
+            NodeId frameParent = NodeId.Create(
                 global::Opc.Ua.RobotIntent.ReferenceTypes.HasFrameParent,
                 global::Opc.Ua.RobotIntent.Namespaces.RobotIntent,
                 fixture.Manager.SystemContext.NamespaceUris);
@@ -805,8 +796,9 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(state.SubmitMission, Is.Not.Null);
                 Assert.That(state.CancelMission, Is.Not.Null);
                 Assert.That(state.UpdateMission, Is.Not.Null);
-                Assert.That(state.OpenRealTimeChannel, Is.Not.Null);
-                Assert.That(state.CloseRealTimeChannel, Is.Not.Null);
+                Assert.That(state.OpenRealTimeChannel, Is.Null);
+                Assert.That(state.CloseRealTimeChannel, Is.Null);
+                Assert.That(state.Capabilities.RealTimeChannelsSupported!.Value, Is.False);
                 Assert.That(state.Pause, Is.Not.Null);
                 Assert.That(state.Resume, Is.Not.Null);
                 Assert.That(state.Retry, Is.Not.Null);
@@ -833,6 +825,8 @@ namespace Opc.Ua.Robotics.Tests
         [TestCase("DuplicateFittedTool")]
         [TestCase("MissingAxisIndex")]
         [TestCase("UnsupportedBufferModes")]
+        [TestCase("UnfencedChannel")]
+        [TestCase("HorizonWithoutMissions")]
         public async Task IntentBuilderRejectsInvalidConfigurations(string scenario)
         {
             await using var fixture = new IntentServerFixture();
@@ -855,6 +849,16 @@ namespace Opc.Ua.Robotics.Tests
                     scenario == "UnsupportedBufferModes"
                         ? StatusCodes.BadInvalidArgument
                         : StatusCodes.BadConfigurationError).Or.EqualTo(StatusCodes.BadInvalidState));
+            if (scenario == "UnfencedChannel")
+            {
+                Assert.That(exception.Message, Does.Contain("bound fencing provider"));
+                Assert.That(fixture.Manager.IntentControllerHosts.Count, Is.Zero);
+            }
+            if (scenario == "HorizonWithoutMissions")
+            {
+                Assert.That(exception.Message, Does.Contain("require mission support"));
+                Assert.That(fixture.Manager.IntentControllerHosts.Count, Is.Zero);
+            }
         }
 
         private static SystemContext CreateSystemContext()
@@ -965,6 +969,19 @@ namespace Opc.Ua.Robotics.Tests
             {
                 controller.AddAxis("Axis1", 1, AxisKindEnum.Revolute);
                 controller.Accepts<JointMoveIntentDataType>();
+                return;
+            }
+            if (scenario == "UnfencedChannel")
+            {
+                controller.Accepts<WaitIntentDataType>();
+                controller.AddRealTimeChannel(
+                    "Unfenced", "unfenced", RealTimeTransportEnum.OpcUaFx, "urn:test:channel");
+                return;
+            }
+            if (scenario == "HorizonWithoutMissions")
+            {
+                controller.Accepts<WaitIntentDataType>();
+                controller.State.Capabilities!.MissionHorizonSupported!.Value = true;
                 return;
             }
             controller.Accepts<WaitIntentDataType>(
@@ -1132,8 +1149,14 @@ namespace Opc.Ua.Robotics.Tests
             "Performance",
             "CA1812:Avoid uninstantiated internal classes",
             Justification = "Instantiated by DI generic registration in hosting tests; TODO: remove if CA1812 tracks DI.")]
-        private sealed class CompletingExecutor : IIntentExecutor
+        private sealed class CompletingExecutor : IIntentExecutor, IRobotIntentCapabilityProvider
         {
+            public ValueTask<RobotIntentProviderCapabilities> GetCapabilitiesAsync(
+                string controllerName, CancellationToken cancellationToken)
+            {
+                return TestIntentExecutor.AttestFixtureCapabilitiesAsync(cancellationToken);
+            }
+
             public ValueTask<IntentOutcome> ExecuteAsync(
                 IntentExecution execution,
                 CancellationToken cancellationToken)

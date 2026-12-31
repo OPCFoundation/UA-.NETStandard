@@ -5,18 +5,38 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.Generators;
 using Opc.Ua.OpenUsd;
+using Opc.Ua.OpenUsd.Samples;
 using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Hosting;
 
 namespace Generators
 {
+    /// <summary>
+    /// Registers the sample's embedded powerhouse before its device manager.
+    /// </summary>
+    public static class GeneratorOpenUsdHosting
+    {
+        /// <summary>
+        /// The powerhouse and the component composed for each set.
+        /// </summary>
+        internal static SampleOpenUsdStage Stage { get; } = new("generators", "PowerhouseStage",
+            [("Powerhouse.usda", ["generator.usda"]), ("generator.usda", [])]);
+
+        /// <summary>
+        /// Adds the sample's Registry and hosted stage.
+        /// </summary>
+        public static IOpcUaServerBuilder AddGeneratorOpenUsd(this IOpcUaServerBuilder builder)
+        {
+            return Stage.Register(builder);
+        }
+    }
+
     /// <summary>
     /// The OpenUSD twin: one independent, live-driven 3D representation per
     /// configured generator set.
@@ -39,7 +59,6 @@ namespace Generators
     /// </remarks>
     public partial class GeneratorNodeManager
     {
-        private const string PowerhouseRootLayerIdentifier = "Powerhouse.usda";
         private const string GeneratorsScopePrimPath = "/Powerhouse/Generators";
         private const string GeneratorAssetReference = "@generator.usda@</Generator>";
         private const double BaySpacingMetres = 6.0;
@@ -56,135 +75,14 @@ namespace Generators
         /// <param name="cancellationToken">Cancellation token.</param>
         private async ValueTask MaterialiseOpenUsdFacilityAsync(CancellationToken cancellationToken)
         {
-            try
-            {
-                ushort ns = (ushort)Context.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-
-                OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
-                    null!,
-                    new QualifiedName("OpenUSD", ns));
-                root.NodeId = new NodeId("OpenUSD", ns);
-
-                FolderState stages = root.Stages
-                    ?? root.CreateOrReplaceStages(SystemContext, null!);
-                _ = root.Representations
-                    ?? root.CreateOrReplaceRepresentations(SystemContext, null!);
-
-                m_powerhouseStage = SystemContext.CreateInstanceOfOpenUsdStageType(
-                    stages,
-                    new QualifiedName("PowerhouseStage", ns));
-                m_powerhouseStage.ReferenceTypeId = ReferenceTypeIds.Organizes;
-                stages.AddChild(m_powerhouseStage);
-                m_powerhouseStage.CreateOrReplaceRootLayerIdentifier(SystemContext, null!)
-                    .Value = PowerhouseRootLayerIdentifier;
-
-                // The digest covers the resolved root-layer content, never the
-                // identifier string, so a connector can detect tampering with the
-                // bytes it actually composes.
-                List<ServedAsset> servedAssets = LoadServedAssets();
-                byte[] rootLayerBytes = servedAssets
-                    .Find(a => a.Kind == OpenUsdAssetKindEnum.RootLayer)!.Bytes;
-                byte[] digest;
-#pragma warning disable CA1850 // Prefer static HashData (net48/netstandard2.0 compatibility)
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                {
-                    digest = sha.ComputeHash(rootLayerBytes);
-                }
-#pragma warning restore CA1850
-                m_powerhouseStage.AddRootLayerDigest(SystemContext)
-                    .AddRootLayerDigestAlgorithm(SystemContext);
-                m_powerhouseStage.RootLayerDigest!.Value = (ByteString)digest;
-                m_powerhouseStage.RootLayerDigestAlgorithm!.Value = OpenUsdDigestAlgorithmEnum.Sha256;
-
-                // The facility is a component of the Server Object so any conformant
-                // connector can browse Server -> OpenUSD -> Representations. The
-                // matching forward reference is added through externalReferences.
-                root.AddReference(ReferenceTypeIds.HasComponent, true, Opc.Ua.ObjectIds.Server);
-
-                UsdAssetDelivery.AttachStageAssets(SystemContext, m_powerhouseStage, ns, servedAssets, "generators");
-
-                SystemContext.AssignInstanceChildNodeIds(root);
-                await AddressSpace.AddNodeAsync(root, cancellationToken)
-                    .ConfigureAwait(false);
-
-                m_openUsdRoot = root;
-            }
-            catch (Exception ex)
-            {
-                m_powerhouseStage = null;
-                m_openUsdRoot = null;
-                m_logger.LogError(ex, "Failed to materialise the OpenUSD facility.");
-            }
+            (m_openUsdRoot, m_powerhouseStage) = await GeneratorOpenUsdHosting.Stage
+                .PublishAsync(OpenUsdMounts, cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
-        /// Loads the embedded USD layers this server serves.
+        /// Gets the sample's explicitly configured native Registry mount provider.
         /// </summary>
-        /// <returns>The served asset closure.</returns>
-        private static List<ServedAsset> LoadServedAssets()
-        {
-            return
-            [
-                new ServedAsset(
-                    "Powerhouse.usda",
-                    OpenUsdAssetKindEnum.RootLayer,
-                    ReadEmbeddedAsset("Powerhouse.usda")),
-                new ServedAsset(
-                    "generator.usda",
-                    OpenUsdAssetKindEnum.Reference,
-                    ReadEmbeddedAsset("generator.usda"))
-            ];
-        }
-
-        /// <summary>
-        /// Reads one embedded USD layer.
-        /// </summary>
-        /// <param name="resourceName">Logical resource name.</param>
-        /// <returns>The layer bytes, or an empty array when absent.</returns>
-        private static byte[] ReadEmbeddedAsset(string resourceName)
-        {
-            using Stream? s = typeof(GeneratorNodeManager).Assembly
-                .GetManifestResourceStream(resourceName);
-            if (s == null)
-            {
-                return [];
-            }
-            using var ms = new MemoryStream();
-            s.CopyTo(ms);
-            return ms.ToArray();
-        }
-
-        /// <inheritdoc/>
-        protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
-        {
-            // The base definition loads the predefined nodes and runs ConfigureAsync,
-            // which materialises the OpenUSD facility; the link step follows it.
-            base.DefineAddressSpace(definition);
-            definition.Configure(LinkOpenUsdRootToServerAsync);
-        }
-
-        /// <summary>
-        /// Adds the Server to OpenUSD forward reference through the address
-        /// space editor, so the facility is browsable from the
-        /// Server Object even though that node belongs to the core node manager.
-        /// </summary>
-        /// <param name="activation">The activation.</param>
-        /// <param name="cancellationToken">The cancellation token.</param>
-        private async ValueTask LinkOpenUsdRootToServerAsync(
-            AddressSpaceActivationContext activation,
-            CancellationToken cancellationToken)
-        {
-            if (m_openUsdRoot == null)
-            {
-                return;
-            }
-            await AddressSpace.AddReferenceAsync(
-                Opc.Ua.ObjectIds.Server,
-                ReferenceTypeIds.HasComponent,
-                false,
-                m_openUsdRoot.NodeId,
-                cancellationToken).ConfigureAwait(false);
-        }
+        internal IOpenUsdHostedStageProvider? OpenUsdMounts { get; init; }
 
         /// <summary>
         /// Attaches one set's representation, its signal Variables and its live
@@ -410,7 +308,11 @@ namespace Generators
             {
                 foreach (GeneratorTwin twin in m_twins.Values)
                 {
-                    twin.Representation?.RegisterInDiscovery(registry);
+                    if (twin.Representation is { } representation)
+                    {
+                        await AddressSpace.AddReferenceAsync(representation.NodeId, ReferenceTypeIds.Organizes, true,
+                            registry.NodeId, cancellationToken).ConfigureAwait(false);
+                    }
                 }
             }
 
@@ -483,7 +385,8 @@ namespace Generators
 
             if (m_openUsdRoot?.Representations is FolderState registry)
             {
-                plant.RegisterInDiscovery(registry);
+                await AddressSpace.AddReferenceAsync(plant.NodeId, ReferenceTypeIds.Organizes, true, registry.NodeId,
+                    cancellationToken).ConfigureAwait(false);
             }
         }
 

@@ -492,6 +492,11 @@ namespace Opc.Ua.Robotics.Client.Intent
         public string CurrentStepId { get; init; } = string.Empty;
 
         /// <summary>
+        /// Gets the executing or cancelling step identifiers reported by the server.
+        /// </summary>
+        public ArrayOf<string> ActiveStepIds { get; init; } = [];
+
+        /// <summary>
         /// Gets the intent id of the currently executing step, or an empty string.
         /// </summary>
         public string CurrentIntentId { get; init; } = string.Empty;
@@ -510,6 +515,11 @@ namespace Opc.Ua.Robotics.Client.Intent
         /// Gets the human-readable failure message when the mission failed.
         /// </summary>
         public LocalizedText FailureMessage { get; init; } = LocalizedText.Null;
+
+        /// <summary>
+        /// Gets the authoritative terminal result, when published by the server.
+        /// </summary>
+        public MissionResultDataType? Result { get; init; }
 
         /// <summary>
         /// Gets per-step operation correlation for the mission. A MissionStep can

@@ -38,6 +38,16 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
         /// </summary>
         public IReadOnlyDictionary<string, string>? Headers { get; }
 
+        /// <summary>
+        /// Delimits the body by closing the connection instead of declaring its length.
+        /// </summary>
+        public bool OmitContentLength { get; init; }
+
+        /// <summary>
+        /// Optionally pauses the response after headers are sent and before the body is written.
+        /// </summary>
+        public Func<Task>? BeforeBodyAsync { get; init; }
+
         public static TestHttpResponse Json(int status, string json)
         {
             return new TestHttpResponse(status, "application/json", Encoding.UTF8.GetBytes(json));
@@ -105,8 +115,11 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
         public void Dispose()
         {
             Volatile.Write(ref m_stopped, 1);
+#if NETFRAMEWORK
             m_listener.Stop();
+#else
             m_listener.Dispose();
+#endif
         }
 
         private async Task AcceptLoopAsync()
@@ -165,13 +178,13 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
 
         private static async Task<TestHttpRequest?> ReadRequestAsync(NetworkStream stream)
         {
-            var header = new MemoryStream();
+            using var header = new MemoryStream();
             byte[] one = new byte[1];
             int matched = 0;
             byte[] terminator = Encoding.ASCII.GetBytes("\r\n\r\n");
             while (matched < terminator.Length)
             {
-                int read = await stream.ReadAsync(one.AsMemory(0, 1)).ConfigureAwait(false);
+                int read = await ReadAsync(stream, one, 0).ConfigureAwait(false);
                 if (read == 0)
                 {
                     return null;
@@ -180,7 +193,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
                 matched = one[0] == terminator[matched] ? matched + 1 : (one[0] == terminator[0] ? 1 : 0);
             }
 
-            string[] lines = Encoding.ASCII.GetString(header.ToArray()).Split("\r\n");
+            string[] lines = Encoding.ASCII.GetString(header.ToArray()).Split(["\r\n"], StringSplitOptions.None);
             string[] requestLine = lines[0].Split(' ');
             string method = requestLine.Length > 0 ? requestLine[0] : "GET";
             string path = requestLine.Length > 1 ? requestLine[1] : "/";
@@ -211,9 +224,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
                 int offset = 0;
                 while (offset < contentLength)
                 {
-                    int read = await stream
-                        .ReadAsync(body.AsMemory(offset, contentLength - offset))
-                        .ConfigureAwait(false);
+                    int read = await ReadAsync(stream, body, offset).ConfigureAwait(false);
                     if (read == 0)
                     {
                         break;
@@ -230,8 +241,11 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
             var builder = new StringBuilder();
             builder.Append("HTTP/1.1 ").Append(response.Status).Append(' ')
                 .Append(Reason(response.Status)).Append("\r\n")
-                .Append("Content-Type: ").Append(response.ContentType).Append("\r\n")
-                .Append("Content-Length: ").Append(body.Length).Append("\r\n");
+                .Append("Content-Type: ").Append(response.ContentType).Append("\r\n");
+            if (!response.OmitContentLength)
+            {
+                builder.Append("Content-Length: ").Append(body.Length).Append("\r\n");
+            }
             if (response.Headers is { Count: > 0 })
             {
                 foreach (KeyValuePair<string, string> extra in response.Headers)
@@ -241,12 +255,35 @@ namespace Opc.Ua.WotCon.Bindings.Tests.Support
             }
             builder.Append("Connection: close\r\n\r\n");
             byte[] head = Encoding.ASCII.GetBytes(builder.ToString());
-            await stream.WriteAsync(head).ConfigureAwait(false);
+            await WriteAsync(stream, head).ConfigureAwait(false);
+            if (response.BeforeBodyAsync is { } beforeBody)
+            {
+                await stream.FlushAsync().ConfigureAwait(false);
+                await beforeBody().ConfigureAwait(false);
+            }
             if (body.Length > 0)
             {
-                await stream.WriteAsync(body).ConfigureAwait(false);
+                await WriteAsync(stream, body).ConfigureAwait(false);
             }
             await stream.FlushAsync().ConfigureAwait(false);
+        }
+
+        private static ValueTask<int> ReadAsync(NetworkStream stream, byte[] buffer, int offset)
+        {
+#if NETFRAMEWORK
+            return new ValueTask<int>(stream.ReadAsync(buffer, offset, buffer.Length - offset));
+#else
+            return stream.ReadAsync(buffer.AsMemory(offset));
+#endif
+        }
+
+        private static ValueTask WriteAsync(NetworkStream stream, byte[] buffer)
+        {
+#if NETFRAMEWORK
+            return new ValueTask(stream.WriteAsync(buffer, 0, buffer.Length));
+#else
+            return stream.WriteAsync(buffer);
+#endif
         }
 
         private static string Reason(int status)

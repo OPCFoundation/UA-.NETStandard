@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -31,26 +32,40 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
         /// </summary>
         /// <param name="stage">The composed stage to serialise.</param>
         /// <returns>The <c>.usda</c> text, newline-terminated with <c>\n</c> line endings.</returns>
-        /// <exception cref="System.ArgumentNullException">
-        /// <paramref name="stage"/> compares equal to <see langword="null"/>.
+        /// <exception cref="InvalidOperationException">
+        /// The source up-axis or linear-unit opinion is unknown.
         /// </exception>
         public static string Write(UsdStage stage)
         {
             if (stage == null)
             {
-                throw new System.ArgumentNullException(nameof(stage));
+                throw new ArgumentNullException(nameof(stage));
+            }
+            if (!stage.UpAxis.IsAuthorshipKnown)
+            {
+                throw new InvalidOperationException("Cannot preserve upAxis: source authorship is unavailable.");
+            }
+            if (!stage.MetersPerUnit.IsAuthorshipKnown)
+            {
+                throw new InvalidOperationException("Cannot preserve metersPerUnit: source authorship is unavailable.");
             }
 
             var lines = new List<string>
             {
                 "#usda 1.0",
                 "(",
-                "    defaultPrim = \"" + stage.DefaultPrim + "\"",
-                "    metersPerUnit = " + FormatDouble(stage.MetersPerUnit),
-                "    upAxis = \"" + stage.UpAxis + "\"",
-                ")",
-                string.Empty
+                "    defaultPrim = \"" + stage.DefaultPrim + "\""
             };
+            if (stage.MetersPerUnit.AuthoredValue is double authoredScale)
+            {
+                lines.Add("    metersPerUnit = " + FormatDouble(authoredScale));
+            }
+            if (stage.UpAxis.AuthoredToken is string authoredAxis)
+            {
+                lines.Add("    upAxis = \"" + authoredAxis + "\"");
+            }
+            lines.Add(")");
+            lines.Add(string.Empty);
 
             foreach (UsdPrim root in stage.RootPrims)
             {

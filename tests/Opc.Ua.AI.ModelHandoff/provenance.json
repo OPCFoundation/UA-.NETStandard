@@ -1,0 +1,21 @@
+{
+  "spdxFileCopyrightText": "Copyright (c) 2005-2026, OPC Federation AISBL",
+  "spdxLicenseIdentifier": "MIT",
+  "uaComparisonBaseline": "3a2fb1f381fdb4f90be1f51e337aefad2758a898",
+  "coordinatorBaseline": "8210e29ea6d463229dd0edea14823ffce8534f2c",
+  "recoverySdkBaseline": "6b7468d37d1959ca340ecb9e81dcf4643f8e8f31",
+  "metaverseRevision": "ae2cf440101f16209033e82c35196edb05451e6a",
+  "normativeCloudRevision": "9597b7414d0ece0fd7cd7e4fe02e344b32a36e4e",
+  "independentCloudTargetRevision": "880a93ac74639cb4ae04bdc24425a6c74c73b0d6",
+  "metaverseFiles": {
+    "model/Opc.Ua.AiModelManagement.NodeSet2.xml": "bef02d5ed158e10d03d92e9f27961169a2dc08e2c0314918d17ed0dc9393e6a4",
+    "model/Opc.Ua.AiModelManagement.NodeIds.csv": "08ccb4e3ea53a6704e457b11b7575ee0f3828d252eee6b6799811e6f717fe12b",
+    "model/Opc.Ua.AiModelManagement.Types.bsd": "34ab83ac02143f9061bb48b95524bc563318a70570192e36d264a8c0e2db3cd7",
+    "model/Opc.Ua.AiModelManagement.Types.xsd": "d602fd9c683676ad651e212c4696d3c7a0fb299d9c742e5e09c0e591137e7910",
+    "model/dependencies/Opc.Ua.XRegistry.NodeSet2.xml": "c0a229d66053f5cf80f54595fb9437bd6802a461fe33b475ad3dd6c40a432aa3",
+    "model/dependencies/Opc.Ua.XRegistry.NodeIds.csv": "f4acf2fa6ed1819eb896286a1efb7169839dded82fe154d36c771a3ea0d83c2c"
+  },
+  "independentCloudTargetFiles": {
+    "cloud/model/Opc.Ua.XRegistry.NodeSet2.xml": "f6d740bf5ab7153eed6c211573c097eb08fc00fbe3bb1098356a42f7d40d53eb"
+  }
+}

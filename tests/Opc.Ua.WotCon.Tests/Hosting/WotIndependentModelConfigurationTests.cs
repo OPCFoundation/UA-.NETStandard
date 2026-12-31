@@ -248,7 +248,7 @@ namespace Opc.Ua.WotCon.Tests.Hosting
                 Assert.That(failed.Results, Has.Length.EqualTo(2));
                 Assert.That(failed.Results.Select(result => result.Outcome), Is.All.EqualTo(WoTOutcomeEnum.Failed));
                 Assert.That(failed.Results.Any(result =>
-                    result.Message?.Contains("namespace table", StringComparison.Ordinal) == true), Is.True);
+                    result.Message.Text?.Contains("namespace table", StringComparison.Ordinal) == true), Is.True);
                 Assert.That(host.AddCount, Is.EqualTo(1));
                 Assert.That(host.ShadowCount, Is.Zero);
                 Assert.That(host.Operations, Has.Count.EqualTo(1));

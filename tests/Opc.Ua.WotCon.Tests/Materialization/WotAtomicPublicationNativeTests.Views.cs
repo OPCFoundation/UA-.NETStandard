@@ -215,7 +215,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             if (warning)
             {
                 Assert.That(result.Summary.Outcome, Is.EqualTo(WoTOutcomeEnum.Warning));
-                Assert.That(result.Results.All(row => row.Message!.Contains("durability", StringComparison.Ordinal)),
+                Assert.That(result.Results.All(row => row.Message.Text!.Contains(
+                    "durability", StringComparison.Ordinal)),
                     Is.True);
             }
             using FileWotRegistryStore observer = m_storage.OpenStore();
@@ -333,9 +334,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 .ConfigureAwait(false);
             var rightBefore = await BrowseStockAsync(StockView("right"), Ua.ReferenceTypeIds.Organizes)
                 .ConfigureAwait(false);
-            var leftWrapper = ExpandedNodeId.ToNodeId(
+            NodeId leftWrapper = ExpandedNodeId.ToNodeId(
                 leftBefore.Single().NodeId, m_server.CurrentInstance.NamespaceUris);
-            var rightWrapper = ExpandedNodeId.ToNodeId(
+            NodeId rightWrapper = ExpandedNodeId.ToNodeId(
                 rightBefore.Single().NodeId, m_server.CurrentInstance.NamespaceUris);
             Assert.That(leftWrapper, Is.Not.EqualTo(rightWrapper));
             Assert.That(leftBefore.Single().NodeClass, Is.EqualTo(NodeClass.Object));
@@ -671,12 +672,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 {
                   "@context":["https://www.w3.org/2022/wot/td/v1.1",
                     {"uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
-                  "@type":["{{{rootType}}}","uav:projection"],
-                  "id":"urn:stock:{{{id}}}","title":"{{{id}}}","uav:scenario":"urn:stock:scenario",
+                  "@type":["{{{rootType}}}","wot:projection"],
+                  "id":"urn:stock:{{{id}}}","title":"{{{id}}}","wot:scenario":"urn:stock:scenario",
                   "uav:id":"{{{identity}}}",
                   "securityDefinitions":{"none":{"scheme":"nosec"}},"security":"none",
-                  "uav:projects":[{"uav:sourceName":"source","href":"urn:stock:source","type":"{{{contentType}}}",
-                    "uav:routing":"source","uav:selectAll":{{{(parent ? "false" : "true")}}}}]{{{link}}}{{{locals}}}
+                  "wot:projects":[{"wot:sourceName":"source","href":"urn:stock:source","type":"{{{contentType}}}",
+                    "wot:routing":"source","wot:selectAll":{{{(parent ? "false" : "true")}}}}]{{{link}}}{{{locals}}}
                 }
                 """;
             WotRegistryMutationResult result = await m_registry.UpsertResourceAsync(new WotUpsertResourceRequest

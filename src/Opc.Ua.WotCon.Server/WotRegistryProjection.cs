@@ -632,9 +632,9 @@ namespace Opc.Ua.WotCon.Server
                         version?.DocumentId, useResourceDocumentId ? resource.ThingId : null));
                 XRegistryProjectionEngine.SetValue(
                     td.ThingTitle,
-                    SelectVersionMetadata(
+                    new LocalizedText(SelectVersionMetadata(
                         version?.Title,
-                        useResourceTitle ? resource.Title : null));
+                        useResourceTitle ? resource.Title : null)));
                 XRegistryProjectionEngine.SetValue(
                     td.BaseUri,
                     version?.BaseUri ?? string.Empty);
@@ -648,9 +648,9 @@ namespace Opc.Ua.WotCon.Server
                         string.IsNullOrWhiteSpace(candidate.Title));
                 XRegistryProjectionEngine.SetValue(
                     tmNode.ModelTitle,
-                    SelectVersionMetadata(
+                    new LocalizedText(SelectVersionMetadata(
                         version?.Title,
-                        useResourceTitle ? resource.Title : null));
+                        useResourceTitle ? resource.Title : null)));
                 XRegistryProjectionEngine.SetValue(
                     tmNode.ModelVersion,
                     version?.ModelVersion ?? string.Empty);
@@ -931,6 +931,7 @@ namespace Opc.Ua.WotCon.Server
 
         private class Strategy :
             IXRegistryProjectionStrategy,
+            IXRegistryCollectionProjection,
             IXRegistryProjectionGenerationProvider,
             IXRegistryProjectionEventMetadataProvider,
             IXRegistryProjectionContextualDelete
@@ -943,6 +944,30 @@ namespace Opc.Ua.WotCon.Server
             public IXRegistryProjectionSnapshot Current => new SnapshotAdapter(
                 m_projection.m_registry.Current,
                 SupportsVersions);
+
+            public ushort EntityBrowseNameNamespaceIndex => WotConModelPartition.GetRequiredNamespaceIndex(
+                m_projection.m_manager.Server.NamespaceUris, XRegistryWellKnown.XRegistryNamespaceUri);
+
+            public BaseObjectState GetGroupCollection(BaseObjectState registry, IXRegistryProjectionGroup group)
+            {
+                if (registry is not WoTRegistryState root)
+                {
+                    throw new ServiceResultException(StatusCodes.BadConfigurationError, "Expected the WoT Registry.");
+                }
+                WoTDocumentKindEnum kind = ((GroupAdapter)group).Group.Kind;
+                bool model = kind == WoTDocumentKindEnum.ThingModel;
+                GroupCollectionState? collection = model ? root.ThingModelGroups : root.ThingDescriptionGroups;
+                string key = WotRegistryXids.GroupCollection(kind);
+                ValidateCollection(registry, collection, collection?.CollectionName, key);
+                return collection!;
+            }
+
+            public BaseObjectState GetResourceCollection(GroupState group)
+            {
+                (ResourceCollectionState? collection, string key) = ResourceCollection(group);
+                ValidateCollection(group, collection, collection?.CollectionName, key);
+                return collection!;
+            }
 
             public XRegistryProjectionGeneration CaptureProjectionGeneration()
             {
@@ -1085,7 +1110,39 @@ namespace Opc.Ua.WotCon.Server
             /// <param name="group">The x registry projection group.</param>
             public void ConfigureGroupNode(GroupState node, IXRegistryProjectionGroup group)
             {
+                (ResourceCollectionState? collection, string key) = ResourceCollection(node);
+                if (collection?.CollectionName is { } name && string.IsNullOrEmpty(name.Value))
+                {
+                    name.Value = key;
+                }
+                ValidateCollection(node, collection, collection?.CollectionName, key);
                 m_projection.ConfigureTypedGroupNode(node, ((GroupAdapter)group).Group);
+            }
+
+            private static (ResourceCollectionState? Collection, string Key) ResourceCollection(GroupState node)
+            {
+                return node switch
+                {
+                    ThingDescriptionGroupState td => (
+                        td.ThingDescriptions, WotRegistryXids.ResourceCollection(WoTDocumentKindEnum.ThingDescription)),
+                    ThingModelGroupState tm => (
+                        tm.ThingModels, WotRegistryXids.ResourceCollection(WoTDocumentKindEnum.ThingModel)),
+                    _ => throw new ServiceResultException(
+                        StatusCodes.BadConfigurationError, "Expected a typed WoT Group.")
+                };
+            }
+
+            private static void ValidateCollection(
+                BaseObjectState owner, BaseObjectState? collection, PropertyState<string>? name, string key)
+            {
+                if (collection is null ||
+                    !ReferenceEquals(collection.Parent, owner) ||
+                    collection.ReferenceTypeId != Ua.ReferenceTypeIds.Organizes ||
+                    !string.Equals(name?.Value, key, StringComparison.Ordinal))
+                {
+                    throw ServiceResultException.Create(
+                        StatusCodes.BadConfigurationError, "The declared collection '{0}' has no verified owner.", key);
+                }
             }
 
             /// <summary>

@@ -383,12 +383,13 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             }
         }
 
-        [Test]
-        public async Task OwnedClientFollowsTemporaryRedirectToSuccess()
+        [TestCase(307)]
+        [TestCase(308)]
+        public async Task OwnedClientFollowsMethodPreservingRedirectToSuccess(int status)
         {
             using var server = new TestHttpServer(request =>
                 request.Path.StartsWith("/a", StringComparison.Ordinal)
-                    ? TestHttpResponse.Redirect("/final", status: 307)
+                    ? TestHttpResponse.Redirect("/final", status: status)
                     : TestHttpResponse.Json(200, "5"));
 
             WotProtocolBinderRegistry registry = OwnedRegistry();

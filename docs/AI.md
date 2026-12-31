@@ -52,8 +52,60 @@ The Server publishes one AI root below the Server object. The root contains:
 - Model sources
 - Deployments
 - Models
-- Datasets
+- Datasets (when an application provides a local publication)
 - Jobs
+
+### Local Dataset publication
+
+An application can register one `AILocalDatasetPublication` singleton alongside
+`AddAI`, or pass it directly to `AINodeManager`. With no registration, the
+server publishes no Dataset instance. The application supplies the immutable
+identity and version, provenance, sample count, exact owner username, artifact
+bytes (up to 1 MiB), and expected SHA-256. The node manager checks the digest
+against its owned copy before publishing the real `DatasetType` instance under
+`AiModelManagement/Datasets`. Only the identity, version, source kind, sample
+count and verified digest are published; no bytes or locator are served.
+
+Native Browse and Read require a current SignAndEncrypt username session for
+that owner and must also pass the server's ordinary permissions. The
+application must revoke the publication before withdrawing the Dataset or
+reassigning its owner account. `Revoke` takes effect at the next authorization
+check, including on direct reads of known NodeIds. Operations already
+authorized may be in flight. Manager shutdown also ends the binding. A
+publication cannot be reactivated, moved to another manager, or replaced in a
+running manager. Start a fresh manager with a new publication for a new
+generation; previous instance NodeIds are not reused.
+
+Publication neither creates learning jobs nor adds `TrainedOn` references.
+It does not enable collection, training, promotion or catalog retrieval.
+
+### Static local evaluation publication (frozen model)
+
+Register one `AILocalEvaluationPublication` alongside `AddAI`, or pass it to
+`AINodeManager`, with the same local Dataset publication and its exact owner
+username. No runs are published without registration. Startup refuses the
+registration if the active NodeSet lacks the evaluation placeholder or the
+report does not match the owned Dataset and configured on-server primary Model.
+
+Supply a UTF-8 JSON report and its expected SHA-256. The report contains
+`model` and `dataset` objects (each with `id`, `version`, and hex `sha256`)
+and a `runs` array. The model ID is `publisher/name:version`; the application
+attests that the reported measurements are for those exact artifacts. Each run
+supplies a unique `id`, a UTC `completedAt` timestamp ending in `Z`, and a
+`measurements` array. Each measurement supplies `name`, `value`, and `unit`
+(empty if dimensionless); thresholded measurements also supply `threshold` and
+`comparison` (`>=`, `<=`, `>`, `<`, or `==`). Limits are 128 KiB per report,
+16 runs, and 64 measurements per run.
+
+The server verifies the immutable report copy and publishes `EvaluationRunType`
+instances under the primary Model, grouped under `Evaluations`. Only
+thresholded measurements appear in `Metrics`; `Passed` is true only when at
+least one thresholded measurement is present and all pass. The current
+SignAndEncrypt Dataset owner alone can browse and read the runs. Dataset
+revocation withdraws access. The server does not serve the report or set
+`ReportUri`, execute an evaluation, or grant invocation or promotion rights.
+
+### Deployments
 
 Each deployment describes where inference runs and identifies its model
 source. It also records egress permission, input-retention status, and the
@@ -148,11 +200,46 @@ The extension method on `IOpcUaServerBuilder` is:
 |---|---|
 | `PrimaryDeploymentId` / `FallbackDeploymentId` | Deployment identifiers published in the address space |
 | `EnableFallback` | Publishes the fallback deployment and `FallsBackTo` reference |
-| `EnableCatalogue` | Publishes catalogue and import-job nodes |
+| `EnableCatalogue` | Publishes the configured inference endpoint under `Sources` |
 | `EnableLearningLoop` | Publishes a `LearningJobType` node for ground-truth sample accounting |
 | `TransferExpiry`, `MaxTransferSize`, `MaxConcurrentTransfers`, `TransferInferenceTimeout` | Bounds for chunked transfers |
 | `AsyncInferenceDelay`, `MaxRetainedJobs` | Bounds and timing for asynchronous inference jobs |
 | `SourceId` | Identifier of the model source |
+
+`MaxRetainedJobs` counts running and completed jobs. At capacity, a new job
+replaces the oldest completed job. If all slots are busy, `InvokeAsync` returns
+`BadTooManyOperations` without starting more work.
+
+`RequestSize` is an estimate, not a reservation. `BeginTransfer` declines an
+authorized request when all exchange slots are occupied, returning `Good`,
+`Accepted=false` and a null transfer identifier. `MaxTransferSize` bounds the
+actual file extent, including writes made after repositioning. A successful
+admission records the submitting session and publishes `ExpiresAt`. Closing the
+request writer changes `Building` to `Ready` and seals the bytes. `Execute`
+accepts only `Ready`. A retry during or after execution returns `Good` with
+`Accepted=false` and leaves the result unchanged. Check `State`, not just
+`Accepted`, for the outcome. A provider failure after admission is reported
+through `Failed`, `FailureStatusCode`, `FailureCategory` and `LastError`.
+
+`AbortAsync` changes a `Building` or `Ready` transfer to `Cancelled`. The host
+cannot cancel a running provider and reports `BadNotSupported` without discarding
+its work. Aborting a terminal transfer returns `false`. `TransferExpiry` must fit
+a positive timer interval of 1 to 4,294,967,294 milliseconds. Idle requests
+expire without a second admission. The deadline is renewed while executing and
+fixed on completion, failure or cancellation. A later admission can reclaim an
+expired exchange.
+
+Use `AIClient.EnumerateSourcesAsync` to find endpoints. A configured model is
+not a catalog import. `AIModelSnapshot.ImportedVersionId` refers to the exact
+catalog Version linked by `ImportedFrom`, not an inference endpoint. `Publisher`
+is a string identifier. The snapshot's `Name` is the text of the model's
+`LocalizedText` value.
+
+`ListModels` matches a literal, case-sensitive substring of the model name.
+It orders entries by publisher, name and version in Unicode code-point order.
+Pass the same filter and the returned continuation point to fetch the next page.
+If the inventory changes or the server restarts, discard the previous pages and
+start again after `Bad_ContinuationPointInvalid`.
 
 When `EnableLearningLoop` is true, `AINodeManager` publishes one
 `LearningJobType` under `LearningJobs`. Host-level coordinators report
@@ -172,6 +259,22 @@ as positive examples count.
 | `Site`, `DataJurisdiction`, `EgressPermitted`, `RetainsInput` | Trust-boundary metadata published to clients |
 | `MaxInlinePayloadSize` | UInt32 inline `Invoke` payload limit; zero permits only an explicitly chosen transfer |
 | `Models` | Configured model catalogue entries |
+| `AcceptedModelAliases` | Extra case-sensitive names the service may report for the configured model on inline `Invoke` |
+
+If you dispatch to `weld` and the provider reports `weld-2026-01` for that
+same artifact, set `backend.AcceptedModelAliases.Add("weld-2026-01")` in
+the backend configuration before startup. The server snapshots each backend's
+aliases independently. `ModelUsed` and its identity still refer to the configured
+model. By default, only the configured name is accepted. Do not list a different
+model or version as an alias; use an explicit answering target for substitutions.
+
+Cloud deployments require an explicit `EgressPermitted = true` at admission.
+Encryption does not replace that opt-in. Before sending input, the server
+checks the selected deployment's current location and egress declaration
+against the admitted provider binding. A refusal sends no payload and
+does not identify a model as having answered. This check does not change
+the provider's separate `RetainsInput` declaration. Leave `RetainsInput` at
+its default of `true` when the provider does not establish its retention policy.
 
 ## Client surface
 
@@ -237,12 +340,99 @@ Both hosted and on-device deployments use the same OPC UA nodes. Their
 configuration identifies the endpoint, credentials, data jurisdiction, and
 egress.
 
+### Retain the model that answered a local inline call
+
+An OnServer backend can opt into exact attribution by implementing `IInlineInferenceBackend`.
+Pair its result with the `InferenceAnsweringTarget` selected for actual execution before the
+provider can rebind its configured alias. The AI node manager then publishes a read-only
+producing model and sets `ModelUsed` without consulting live `UsesModel`.
+
+An in-process consumer uses `IRetainedInferenceModelSource` from `Opc.Ua.AI` on the same
+producer. Pass the accepted result's `ModelUsed` to `TryGetRetainedInferenceModel`, keep the
+handle with the consuming result, and use `CopyIdentity()` for the five captured facts. An
+unknown NodeId is not evidence; do not fall back to looking up the current `UsesModel`.
+
+The handle is a metadata snapshot, not evidence that a specific caller owns a result. The producer
+can return the same handle for multiple calls that used the same target. Keeping the handle does
+not keep its `ModelType` published: the host must retire dependent results before removing or
+replacing that node or withdrawing the producer's route. There is no lifetime guarantee across
+restart. The exact generated `Invoke` returns `ModelUsedIdentity` from that same handle and
+preserves the provider's finalization `ResultTimestamp`. This path does not activate a target,
+change `UsesModel`, or apply to legacy, fallback, transfer, or job inference.
+
+### Opt into local FallBackTo for synchronous Invoke
+
+Register two distinct trusted in-process providers through `InferenceBackends` (or
+`AIServiceDefinition`): an `IInlineFallbackPrimary` and an `IInlineFallbackTarget`. Enable
+the fallback binding and set `AIOptions.ExactInlineFallbackJurisdiction` to one documented,
+known jurisdiction matching both `DataJurisdiction` declarations exactly. The stock
+`on-premises`, `unknown`, and empty labels are not enough. Both providers must be
+`OnServer` with egress disabled. The alternate cannot retain input if the primary does not,
+and must support the primary's inline size limit. Incompatible opt-in is a configuration error.
+The host is responsible for verifying these declarations against its providers' behavior.
+
+Only explicit primary unavailability before model execution permits a handoff. The server
+checks the exact `FallsBackTo` reference, current residency, the request deadline, and the
+same registered and authenticated `SignAndEncrypt` session's current permissions on both
+deployments and methods. It passes the same body, media type and ordered typed parameters
+under the original contract, with only the remaining timeout. Zero requests a 30-second
+default. There is no retry or fallback chain.
+
+`ModelUsed` and `ModelUsedIdentity` come from the alternate's actual immutable answering
+target, not either configured `UsesModel` reference. This does not change `UsesModel`,
+enable fallback for URI inputs, or change stock providers, jobs, or transfers.
+
+### Opt into local HoldLast for synchronous Invoke
+
+Supply an `IHoldLastInlineInferenceBackend` through the hosted `InferenceBackends` registration
+or directly through `AIServiceDefinition`. Only a standalone primary `OnServer` deployment with
+inline payloads enabled, egress disabled, and no fallback deployment advertises `HoldLast`.
+Stock providers are unchanged. This option does not replay job, transfer, URI, or remote results.
+
+The server issues an opaque receipt only for a complete fresh `Good`/`Stop` answer from a
+provider-reported immutable target with a computed or verified SHA-256 digest. The provider owns
+bounded, in-memory receipt storage and can decline retention. Offer a receipt only for the most
+recent eligible result and only on explicit unavailability before dispatch. Evict receipts within
+30 seconds; the server also rejects them after 30 seconds. Do not retain input bytes or serialize,
+persist, or log receipts.
+
+Reuse requires the original authenticated session and user, a `SignAndEncrypt` channel, current
+permission on the deployment and method, and the same immutable target instance read from the
+current provider binding.
+The server hashes the effective inline body, exact media type, and ordered typed parameters.
+Receipt keys support non-null Boolean and numeric scalar or one-dimensional Variants and nonempty
+Int32 matrices; unsupported or ambiguous inputs can execute normally but cannot be held. The
+key excludes the accepted timeout. The server checks the deadline again before disclosure; zero
+selects a 30-second default. Error, cancellation, deadline expiry, and an unverifiable match
+never replay an answer. A held answer keeps its original fields and production timestamp and
+does not advance `LastSuccessAt`; `ModelUsed` is null if its original node no longer resolves.
+
 ## Invocation inputs and parameters
 
 `Invoke` and `InvokeAsync` accept an inline `Payload` or a `PayloadUri`, but the
 current server accepts inline payloads only. It returns `BadNotSupported` for
 URI-only input rather than accepting it and running a backend with no request
-body.
+body. An oversized inline request returns `BadInvalidArgument` with `BadOutOfRange`
+on `Payload`. It creates no job or transfer. Use `BeginTransfer` explicitly for
+a large body. An exchange carries no invocation options.
+
+The server compares parameter keys by exact namespace URI and name before
+checking support. Duplicate keys return `BadInvalidArgument` both on the
+operation and on the `Parameters` input, without outputs or a job. The
+string-keyed backend supports only namespace-zero options and returns
+`BadNotSupported` for a unique key from another namespace.
+
+Remote inference requires an authenticated user by default. This applies to
+`Invoke`, `InvokeAsync` and `BeginTransfer`. The server checks the deployment
+and method permissions and asks `IServerAuthorizationPolicy` for `AIInference`
+on the deployment NodeId. An isolated test host can set
+`AIOptions.AllowAnonymousInference = true`. This does not grant Call permission
+or override the hosted server's anonymous read-only policy.
+
+Before a queued job calls its provider, the server rechecks the original
+session, owner, channel and current permissions. A refused job halts with
+`LastError` and no provider call. Revocation does not cancel a provider that
+has already started. A fallback dispatch requires permission on both targets.
 
 Inference transfers belong to their creating session and identity. Every file
 operation, including a new `Open`, checks that ownership; a file handle alone is
@@ -284,11 +474,14 @@ The sample in
 the node manager with `AddAI`. By default it uses the `ChatClient` path and the
 sample composition root supplies a small `IChatClient` over the
 OpenAI-compatible endpoint. `verify_backend.py` is a throwaway endpoint that
-speaks enough of that contract for local validation:
+speaks enough of that contract for local validation. The [sample client](../samples/AI/README.md)
+connects anonymously. Only opt in on an isolated test host with the necessary
+Call permissions:
 
 ```powershell
 python samples/AI/verify_backend.py 5273
-dotnet run --project samples/AI/ModelManagementServer
+dotnet run --project samples/AI/ModelManagementServer -- `
+  --host localhost --AiModelManagement:AllowAnonymousInference=true
 dotnet run --project samples/AI/ModelManagementClient
 ```
 

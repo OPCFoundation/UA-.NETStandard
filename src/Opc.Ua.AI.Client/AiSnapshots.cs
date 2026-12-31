@@ -35,9 +35,15 @@ namespace Opc.Ua.AI.Client
 
         public NodeId CardId { get; init; } = NodeId.Null;
 
-        public NodeId PublisherId { get; init; } = NodeId.Null;
+        /// <summary>
+        /// Gets the producer's stable string identifier, if published.
+        /// </summary>
+        public string? Publisher { get; init; }
 
-        public NodeId SourceId { get; init; } = NodeId.Null;
+        /// <summary>
+        /// Gets the exact local catalog Version reported by ImportedFrom, or a null NodeId when absent.
+        /// </summary>
+        public NodeId ImportedVersionId { get; init; } = NodeId.Null;
     }
 
     public sealed record AIModelCardSnapshot
@@ -165,13 +171,19 @@ namespace Opc.Ua.AI.Client
 
         public string? JobId { get; init; }
 
-        public LearningJobStateEnum State { get; init; }
+        /// <summary>
+        /// Localized CurrentState of the learning substate machine, or null when unavailable.
+        /// </summary>
+        public LocalizedText LearningState { get; init; } = LocalizedText.Null;
+
+        /// <summary>
+        /// Identifier of the current learning phase, or null when it is unavailable.
+        /// </summary>
+        public NodeId LearningStateId { get; init; } = NodeId.Null;
 
         public double Progress { get; init; }
 
         public NodeId CandidateModelId { get; init; } = NodeId.Null;
-
-        public NodeId TargetDeploymentId { get; init; } = NodeId.Null;
     }
 
     public sealed record AIEvaluationRunSnapshot

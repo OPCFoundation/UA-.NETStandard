@@ -24,53 +24,46 @@ namespace Opc.Ua.OpenUsd.Tests
         private const double AnchorLongitude = -122.3493;
         private const double AnchorHeight = 12.5;
 
-        // ---- Dual authoring (Annex B.3) ------------------------------------------------
-
         [Test]
-        public void GeoreferencePrim_DualAuthorsPortableAnchor()
+        public void GeoreferencePrimRespectsTheModelGeoreferenceContract()
         {
             MaterializedScene ms = MaterializationHarness.Materialize(AnnexBScene());
 
             List<UsdGeoreferenceApiState> portable = ms.AppliedSchemas<UsdGeoreferenceApiState>("/Site");
-            Assert.That(portable, Has.Count.EqualTo(1));
+            // Coordinates do not specify the governing CRS, an ellipsoidal height, or a tangent plane.
+            Assert.That(portable, Is.Empty);
+            AssertVendorCoordinates(ms, "/Site", Latitude, Longitude, Height);
 
-            UsdGeoreferenceApiState node = portable[0];
-            Assert.That(
-                node.BrowseName.Name,
-                Is.EqualTo(Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGeoreferenceApiType));
-            Assert.That(node.Latitude!.Value, Is.EqualTo(Latitude));
-            Assert.That(node.Longitude!.Value, Is.EqualTo(Longitude));
-            Assert.That(node.Height!.Value, Is.EqualTo(Height));
-            Assert.That(node.EpsgCode!.Value, Is.EqualTo((uint)4326));
-            Assert.That(node.TangentPlane!.Value, Is.EqualTo("ENU"));
-
-            // The vendor schema is still materialized alongside the portable one.
+            // The authored vendor schema remains visible on both models.
             List<UsdApiSchemaState> all = ms.AppliedSchemas<UsdApiSchemaState>("/Site");
             Assert.That(all.Any(s => s.SchemaName!.Value == "CesiumGeoreferencePrim"), Is.True);
         }
 
         [Test]
-        public void GlobeAnchorApi_DualAuthorsPortableAnchor_OnChild()
+        public void GlobeAnchorApiRespectsTheStageGeoreferenceContract()
         {
             MaterializedScene ms = MaterializationHarness.Materialize(AnnexBScene());
 
             List<UsdGlobeAnchorApiState> portable =
                 ms.AppliedSchemas<UsdGlobeAnchorApiState>("/Site/Anchor");
-            Assert.That(portable, Has.Count.EqualTo(1));
-
-            UsdGlobeAnchorApiState node = portable[0];
-            Assert.That(
-                node.BrowseName.Name,
-                Is.EqualTo(Opc.Ua.OpenUsd.Scene.BrowseNames.UsdGlobeAnchorApiType));
-            Assert.That(node.Latitude!.Value, Is.EqualTo(AnchorLatitude));
-            Assert.That(node.Longitude!.Value, Is.EqualTo(AnchorLongitude));
-            Assert.That(node.Height!.Value, Is.EqualTo(AnchorHeight));
+            // The child has coordinates, but no established governing Stage georeference.
+            Assert.That(portable, Is.Empty);
+            AssertVendorCoordinates(ms, "/Site/Anchor", AnchorLatitude, AnchorLongitude, AnchorHeight);
 
             List<UsdApiSchemaState> all = ms.AppliedSchemas<UsdApiSchemaState>("/Site/Anchor");
             Assert.That(all.Any(s => s.SchemaName!.Value == "CesiumGlobeAnchorAPI"), Is.True);
         }
 
-        // ---- Fail closed on a partial anchor -------------------------------------------
+        /// <summary>
+        /// Verifies the vendor coordinates remain readable when a portable frame is withheld.
+        /// </summary>
+        internal static void AssertVendorCoordinates(
+            MaterializedScene scene, string path, double latitude, double longitude, double height)
+        {
+            Assert.That(scene.Attr(path + ".cesium:anchor:latitude").Value, Is.EqualTo(Variant.From(latitude)));
+            Assert.That(scene.Attr(path + ".cesium:anchor:longitude").Value, Is.EqualTo(Variant.From(longitude)));
+            Assert.That(scene.Attr(path + ".cesium:anchor:height").Value, Is.EqualTo(Variant.From(height)));
+        }
 
         [Test]
         public void PartialAnchor_MissingLongitude_PublishesNoPortableAnchor()
@@ -91,8 +84,6 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(all.Any(s => s.SchemaName!.Value == "CesiumGeoreferencePrim"), Is.True);
         }
 
-        // ---- Suppression by option -----------------------------------------------------
-
         [Test]
         public void DualAuthorDisabled_PublishesNoPortableAnchor_ButKeepsVendorSchema()
         {
@@ -107,11 +98,14 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(all.Any(s => s.SchemaName!.Value == "CesiumGeoreferencePrim"), Is.True);
         }
 
-        // ---- helpers -------------------------------------------------------------------
-
         private static UsdStage AnnexBScene()
         {
-            var stage = new UsdStage("Geo") { DefaultPrim = "Site", UpAxis = "Z", MetersPerUnit = 1.0 };
+            var stage = new UsdStage("Geo")
+            {
+                DefaultPrim = "Site",
+                UpAxis = UsdStageUpAxis.Authored("Z"),
+                MetersPerUnit = UsdStageLinearUnits.Authored(1.0)
+            };
 
             var site = new UsdPrim("Site", "Xform");
             site.ApiSchemas.Add(new UsdApiSchema("CesiumGeoreferencePrim"));

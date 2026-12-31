@@ -38,15 +38,14 @@ namespace Opc.Ua.OpenUsd.Scene
         public string DefaultPrim { get; set; } = string.Empty;
 
         /// <summary>
-        /// The stage up axis (<c>Y</c> or <c>Z</c>). Does not auto-reconcile with a geodetic
-        /// frame; it is recorded so a consumer can compose the correct local transform (§5.8).
+        /// The stage up axis and its source authorship. New stages use the generic Y fallback.
         /// </summary>
-        public string UpAxis { get; set; } = "Z";
+        public UsdStageUpAxis UpAxis { get; set; } = UsdStageUpAxis.Unauthored("Y");
 
         /// <summary>
-        /// Metres per stage unit.
+        /// Metres per stage unit and source authorship. New stages use the standard 0.01 fallback.
         /// </summary>
-        public double MetersPerUnit { get; set; } = 1.0;
+        public UsdStageLinearUnits MetersPerUnit { get; set; } = UsdStageLinearUnits.Unauthored;
 
         /// <summary>
         /// Kilograms per stage mass unit, when authored.

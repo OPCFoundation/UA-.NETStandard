@@ -484,6 +484,7 @@ namespace UaLens.Tests.Samples
                     options.InjectFaults = false;
                 });
                 server.ConfigureDevicesFor<GeneratorNodeManager>(static _ => { })
+                    .AddGeneratorOpenUsd()
                     .AddNodeManager<GeneratorNodeManagerFactory>();
             }
             else

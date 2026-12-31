@@ -182,30 +182,45 @@ namespace UaLens.Plugins.Companions.Providers
         }
 
         public static async ValueTask<AITaskLearningSnapshot> ReadLearningAsync(
-            CompanionContext context, NodeId jobId, CancellationToken cancellationToken)
+            CompanionContext context, NodeId jobId, CancellationToken cancellationToken, bool readPhase = true)
         {
             ArrayOf<CompanionValue> values = await PropertiesAsync(context, jobId,
-                [
-                    Ai.BrowseNames.JobId, Ai.BrowseNames.State, Ai.BrowseNames.BaseModel, Ai.BrowseNames.Dataset,
-                    Ai.BrowseNames.CandidateModel, Ai.BrowseNames.TargetDeployment
-                ],
+                [Ai.BrowseNames.JobId, Ai.BrowseNames.BaseModel, Ai.BrowseNames.Dataset, Ai.BrowseNames.CandidateModel],
                 cancellationToken).ConfigureAwait(false);
-            int phase = Integer(values[1].Value);
-            if (phase is < 0 or > 7)
-            {
-                throw InvalidData("The learning job contains an unknown phase.");
-            }
+            (LocalizedText name, NodeId phase) = readPhase
+                ? await ReadLearningPhaseAsync(context, jobId, cancellationToken).ConfigureAwait(false)
+                : (LocalizedText.Null, NodeId.Null);
             return new AITaskLearningSnapshot(
                 new AILearningJobSnapshot
                 {
                     NodeId = jobId,
                     JobId = String(values[0].Value),
-                    State = (Ai.LearningJobStateEnum)phase,
-                    CandidateModelId = OptionalNode(values[4].Value),
-                    TargetDeploymentId = OptionalNode(values[5].Value)
+                    CandidateModelId = OptionalNode(values[3].Value),
+                    LearningState = name,
+                    LearningStateId = phase
                 },
-                OptionalNode(values[2].Value),
-                OptionalNode(values[3].Value));
+                OptionalNode(values[1].Value),
+                OptionalNode(values[2].Value));
+        }
+
+        /// <summary>
+        /// Determines whether the outer program of the learning job is Running.
+        /// </summary>
+        public static async ValueTask<bool> IsLearningJobRunningAsync(
+            CompanionContext context, NodeId jobId, CancellationToken cancellationToken)
+        {
+            FiniteStateSnapshot state = await ReadJobStateAsync(context, jobId, cancellationToken)
+                .ConfigureAwait(false);
+            return IsLearningJobRunning(context, state.CurrentStateId);
+        }
+
+        /// <summary>
+        /// Checks the outer program's state against the generated AI Running identity.
+        /// </summary>
+        public static bool IsLearningJobRunning(CompanionContext context, NodeId programStateId)
+        {
+            return NodeId.ToExpandedNodeId(programStateId, context.Session.NamespaceUris) ==
+                Ai.ObjectIds.AiJobType_Running;
         }
 
         public static async ValueTask<AIInferenceJobSnapshot> ReadInferenceResultAsync(
@@ -402,6 +417,31 @@ namespace UaLens.Plugins.Companions.Providers
         public static ServiceResultException InvalidData(string message)
         {
             return new ServiceResultException(StatusCodes.BadDecodingError, message);
+        }
+
+        private static async ValueTask<(LocalizedText Name, NodeId Id)> ReadLearningPhaseAsync(
+            CompanionContext context, NodeId jobId, CancellationToken cancellationToken)
+        {
+            NodeId learningState = await IndustrialCompanionAccess.ResolveChildAsync(
+                context, jobId, Ai.Namespaces.AI, Ai.BrowseNames.LearningState, false, cancellationToken)
+                .ConfigureAwait(false);
+            NodeId currentState = await IndustrialCompanionAccess.ResolveChildAsync(
+                context, learningState, Namespaces.OpcUa, BrowseNames.CurrentState, false, cancellationToken)
+                .ConfigureAwait(false);
+            NodeId currentStateId = await IndustrialCompanionAccess.ResolveChildAsync(
+                context, currentState, Namespaces.OpcUa, BrowseNames.Id, false, cancellationToken)
+                .ConfigureAwait(false);
+            ArrayOf<DataValue> state = await ReadAsync(context,
+                [
+                    new ReadValueId { NodeId = currentState, AttributeId = Attributes.Value },
+                    new ReadValueId { NodeId = currentStateId, AttributeId = Attributes.Value }
+                ],
+                cancellationToken).ConfigureAwait(false);
+            if (!state[0].WrappedValue.TryGetValue(out LocalizedText name) || name.IsNull)
+            {
+                throw InvalidData("The learning job does not expose a usable learning phase.");
+            }
+            return (name, Node(state[1].WrappedValue));
         }
 
         private static async ValueTask<NodeId> ReferenceAsync(

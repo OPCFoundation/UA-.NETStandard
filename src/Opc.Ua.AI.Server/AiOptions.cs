@@ -2,9 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 using System;
-using System.Collections.Generic;
-using System.Threading;
-using Opc.Ua.AI.Inference;
 
 namespace Opc.Ua.AI.Server
 {
@@ -19,8 +16,16 @@ namespace Opc.Ua.AI.Server
     /// </remarks>
     public sealed class AIOptions
     {
-        /// <summary>Configuration section this binds from.</summary>
+        /// <summary>
+        /// Configuration section this binds from.
+        /// </summary>
         public const string SectionName = "AiModelManagement";
+
+        /// <summary>
+        /// Allows anonymous sessions to request inference, for example on a test host.
+        /// Host policy, deployment permissions and ownership checks still apply.
+        /// </summary>
+        public bool AllowAnonymousInference { get; set; }
 
         /// <summary>
         /// Identifier of the primary deployment, as published through
@@ -45,6 +50,15 @@ namespace Opc.Ua.AI.Server
         public bool EnableFallback { get; set; } = true;
 
         /// <summary>
+        /// Gets or sets the operator-attested, known jurisdiction for both trusted exact inline providers.
+        /// </summary>
+        /// <remarks>
+        /// This must name a documented jurisdiction and match both backend declarations exactly.
+        /// Null leaves exact inline fallback disabled. The stock on-premises and unknown labels are not accepted.
+        /// </remarks>
+        public string? ExactInlineFallbackJurisdiction { get; set; }
+
+        /// <summary>
         /// Whether to publish a catalogue and an import job (scenario 4.4).
         /// </summary>
         public bool EnableCatalogue { get; set; } = true;
@@ -55,8 +69,8 @@ namespace Opc.Ua.AI.Server
         public bool EnableLearningLoop { get; set; } = true;
 
         /// <summary>
-        /// How long an inference transfer survives without completing before the
-        /// Server may reclaim it.
+        /// Lifetime of an idle transfer and retention interval after completion,
+        /// failure or cancellation. Active execution renews the deadline.
         /// </summary>
         public TimeSpan TransferExpiry { get; set; } = TimeSpan.FromMinutes(5);
 
@@ -89,8 +103,8 @@ namespace Opc.Ua.AI.Server
         public TimeSpan TransferInferenceTimeout { get; set; } = TimeSpan.FromMinutes(2);
 
         /// <summary>
-        /// How many asynchronous jobs the Server keeps before reclaiming the
-        /// oldest.
+        /// Maximum number of asynchronous jobs, including running jobs. At capacity the server
+        /// reclaims the oldest completed job or refuses new work if all jobs are running.
         /// </summary>
         /// <remarks>
         /// A job retains its request and its response, so an uncapped set grows in
@@ -104,5 +118,17 @@ namespace Opc.Ua.AI.Server
         /// Identifier of the model source this Server consumes from.
         /// </summary>
         public string SourceId { get; set; } = "model-source";
+
+        /// <summary>
+        /// Captures the scalar settings for a server definition.
+        /// </summary>
+        internal AIOptions Snapshot()
+        {
+            if (TransferExpiry < TimeSpan.FromMilliseconds(1) || TransferExpiry.TotalMilliseconds > uint.MaxValue - 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(TransferExpiry));
+            }
+            return (AIOptions)MemberwiseClone();
+        }
     }
 }

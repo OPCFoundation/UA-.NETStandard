@@ -52,7 +52,8 @@ namespace Opc.Ua.AI.Client
                 .ConfigureAwait(false);
             int cursor = 0;
             string? modelId = ReadString(nodes, values, ref cursor, 0);
-            string? name = ReadString(nodes, values, ref cursor, 1);
+            DataValue nameValue = nodes[1].IsNull ? DataValue.Null : values[cursor++];
+            string? name = nameValue.WrappedValue.TryGetValue(out LocalizedText displayName) ? displayName.Text : null;
             string? version = ReadString(nodes, values, ref cursor, 2);
             string? framework = ReadString(nodes, values, ref cursor, 3);
             string? format = ReadString(nodes, values, ref cursor, 4);
@@ -61,11 +62,10 @@ namespace Opc.Ua.AI.Client
             string? digestAlgorithm = ReadString(nodes, values, ref cursor, 7);
             DateTimeUtc createdAt = ReadDateTime(nodes, values, ref cursor, 8);
             DateTimeUtc lastModifiedAt = ReadDateTime(nodes, values, ref cursor, 9);
-            NodeId publisherId = ReadNodeId(nodes, values, ref cursor, 10);
+            DataValue publisher = nodes[10].IsNull ? DataValue.Null : values[cursor];
             ModelCardTypeClient? card = await m_proxy.GetCardAsync(
                 m_operations.Telemetry, cancellationToken).ConfigureAwait(false);
-            NodeId source = await m_operations.FollowReferenceAsync(
-                ModelNodeId, ReferenceTypes.ImportedFrom, cancellationToken).ConfigureAwait(false);
+            NodeId importedVersion = await ReadImportAsync(cancellationToken).ConfigureAwait(false);
             return new AIModelSnapshot
             {
                 NodeId = ModelNodeId,
@@ -80,8 +80,8 @@ namespace Opc.Ua.AI.Client
                 CreatedAt = createdAt,
                 LastModifiedAt = lastModifiedAt,
                 CardId = card?.ObjectId ?? NodeId.Null,
-                PublisherId = publisherId,
-                SourceId = source
+                Publisher = AIClientOperations.ReadString(publisher),
+                ImportedVersionId = importedVersion
             };
         }
 
@@ -153,12 +153,35 @@ namespace Opc.Ua.AI.Client
             };
         }
 
-        public async ValueTask<AIModelSourceClient?> OpenSourceAsync(
-            CancellationToken cancellationToken = default)
+        private async ValueTask<NodeId> ReadImportAsync(CancellationToken ct)
         {
-            NodeId source = await m_operations.FollowReferenceAsync(
-                ModelNodeId, ReferenceTypes.ImportedFrom, cancellationToken).ConfigureAwait(false);
-            return source.IsNull ? null : new AIModelSourceClient(m_operations, source);
+            NodeId link = m_operations.AINamespaceType(ReferenceTypes.ImportedFrom);
+            if (link.IsNull)
+            {
+                return default;
+            }
+            ArrayOf<ReferenceDescription> targets = await m_operations.BrowseAsync(
+                ModelNodeId, link, BrowseDirection.Forward, (uint)NodeClass.Object, ct).ConfigureAwait(false);
+            if (targets.Count != 1 || targets[0].NodeId.ServerIndex != 0)
+            {
+                return default;
+            }
+            ReferenceDescription reference = targets[0];
+            var target = ExpandedNodeId.ToNodeId(reference.NodeId, m_operations.Session.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_operations.Session.NamespaceUris);
+            if (target.IsNull || type.IsNull)
+            {
+                return default;
+            }
+            NodeId resource = m_operations.AINamespaceType(ObjectTypes.ModelResourceType);
+            if (type == m_operations.AINamespaceType(ObjectTypes.ModelSourceType))
+            {
+                return NodeId.Null;
+            }
+            return type == resource ||
+                await m_operations.Session.NodeCache.IsTypeOfAsync(type, resource, ct).ConfigureAwait(false)
+                ? target
+                : NodeId.Null;
         }
 
         private async ValueTask<AIModelCardSnapshot> ReadCardAsync(
@@ -216,17 +239,6 @@ namespace Opc.Ua.AI.Client
             ArrayOf<NodeId> nodes, ArrayOf<DataValue> values, ref int cursor, int index)
         {
             return nodes[index].IsNull ? default : AIClientOperations.ReadDateTime(values[cursor++]);
-        }
-
-        private static NodeId ReadNodeId(ArrayOf<NodeId> nodes, ArrayOf<DataValue> values, ref int cursor, int index)
-        {
-            if (nodes[index].IsNull)
-            {
-                return NodeId.Null;
-            }
-            return AIClientOperations.TryReadNodeId(values[cursor++], out NodeId nodeId)
-                ? nodeId
-                : NodeId.Null;
         }
 
         private static ulong ReadUInt64(ArrayOf<NodeId> nodes, ArrayOf<DataValue> values, ref int cursor, int index)

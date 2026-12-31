@@ -34,7 +34,7 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             EventFilter filter = XRegistryEventTypeRecord.EventFilters.Build(fixture.Context.NamespaceUris, decoders);
 
             AssertFields(filter, fixture, XRegistryWellKnown.XRegistryNamespaceUri,
-                ["SourceUrl", "Subject", "CorrelationId", "Epoch", "MetaEpoch"]);
+                ["SourceUrl", "Subject", "TxId", "Epoch", "MetaEpoch"]);
             Assert.That(filter.SelectClauses.ToArray()!.Any(clause =>
                 clause.BrowsePath.Count == 1 && clause.BrowsePath[0] == new QualifiedName("EventType")), Is.True);
             Assert.That(filter.SelectClauses.ToArray()!.Any(clause =>

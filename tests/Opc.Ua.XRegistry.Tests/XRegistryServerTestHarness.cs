@@ -18,14 +18,19 @@ namespace Opc.Ua.XRegistry.Tests
         /// Creates a mocked server that hosts the given registry namespace.
         /// </summary>
         /// <param name="namespaceUri">The registry companion namespace URI.</param>
+        /// <param name="policy">Optional authorization policy for the server.</param>
         /// <returns>The mocked server.</returns>
-        public static Mock<IServerInternal> CreateServer(string namespaceUri)
+        public static Mock<IServerInternal> CreateServer(string namespaceUri, IServerAuthorizationPolicy? policy = null)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
             var namespaceUris = new NamespaceTable();
             namespaceUris.GetIndexOrAppend(namespaceUri);
             var serverUris = new StringTable();
             var server = new Mock<IServerInternal>();
+            if (policy != null)
+            {
+                server.As<IServerAuthorizationPolicyProvider>().SetupGet(p => p.AuthorizationPolicy).Returns(policy);
+            }
             var masterNodeManager = new Mock<IMasterNodeManager>();
             masterNodeManager.Setup(m => m.AsyncNodeManagers).Returns([]);
             server.Setup(s => s.NamespaceUris).Returns(namespaceUris);
@@ -76,6 +81,7 @@ namespace Opc.Ua.XRegistry.Tests
             var typeTable = new TypeTable(namespaceUris);
             typeTable.AddSubtype(Ua.ObjectTypeIds.BaseObjectType, NodeId.Null);
             typeTable.AddSubtype(Ua.ObjectTypeIds.FolderType, Ua.ObjectTypeIds.BaseObjectType);
+            typeTable.AddSubtype(Ua.ObjectTypeIds.BaseInterfaceType, Ua.ObjectTypeIds.BaseObjectType);
             typeTable.AddSubtype(Ua.ObjectTypeIds.FileType, Ua.ObjectTypeIds.BaseObjectType);
             typeTable.AddSubtype(Ua.ObjectTypeIds.BaseEventType, Ua.ObjectTypeIds.BaseObjectType);
             typeTable.AddSubtype(VariableTypeIds.BaseVariableType, NodeId.Null);

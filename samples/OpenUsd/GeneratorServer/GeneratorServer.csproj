@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>$(AppTargetFrameworks)</TargetFrameworks>
@@ -37,6 +39,7 @@
   <!-- Authored USD layers embedded so the server ships (and serves) its own twin
        geometry: Powerhouse.usda (RootLayer) + generator.usda (Reference). -->
   <ItemGroup>
+    <Compile Include="..\Shared\SampleOpenUsdStage.cs" Link="SampleOpenUsdStage.cs" />
     <EmbeddedResource Include="Assets\Powerhouse.usda"><LogicalName>Powerhouse.usda</LogicalName></EmbeddedResource>
     <EmbeddedResource Include="Assets\generator.usda"><LogicalName>generator.usda</LogicalName></EmbeddedResource>
   </ItemGroup>

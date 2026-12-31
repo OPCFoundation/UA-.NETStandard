@@ -1,0 +1,242 @@
+<?xml version='1.0' encoding='utf-8'?>
+<opc:TypeDictionary xmlns:opc="http://opcfoundation.org/BinarySchema/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:ua="http://opcfoundation.org/UA/" xmlns:tns="http://opcfoundation.org/UA/Vision/" DefaultByteOrder="LittleEndian" TargetNamespace="http://opcfoundation.org/UA/Vision/">
+  <opc:Import Namespace="http://opcfoundation.org/UA/" Location="https://raw.githubusercontent.com/OPCFoundation/UA-Nodeset/f457b0959de2ecc46a806164381c5c0dbf38d083/Schema/Opc.Ua.Types.bsd"/>
+
+  <opc:EnumeratedType Name="VisionRealityKindEnum" LengthInBits="32">
+    <opc:Documentation>Whether the sensor observes the physical world, a simulation, or both. Every other member of the model has the same meaning for every value of this enumeration.</opc:Documentation>
+    <opc:EnumeratedValue Name="Physical" Value="0"><opc:Documentation>A physical device observing the real world.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Simulated" Value="1"><opc:Documentation>A synthetic sensor rendered by a simulator (for example NVIDIA Isaac Sim); ground truth may be available.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Hybrid" Value="2"><opc:Documentation>A physical device whose output is augmented or replayed through a simulation.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionStreamProtocolEnum" LengthInBits="32">
+    <opc:Documentation>Wire protocol of a continuous media stream. OPC 12001-3, 7.9.1 specifies per-sensor RTSP/1.0 availability. DataChannel is reserved; this edition defines no interoperable Vision mapping.</opc:Documentation>
+    <opc:EnumeratedValue Name="Rtsp" Value="0"><opc:Documentation>RTSP. *ProtocolVersion* identifies the version; OPC 12001-3, 7.9.1 specifies required RTSP/1.0 availability (RFC 2326).</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Rtsps" Value="1"><opc:Documentation>RTSP over TLS.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="WebRtc" Value="2"><opc:Documentation>WebRTC.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Srt" Value="3"><opc:Documentation>Secure Reliable Transport.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Hls" Value="4"><opc:Documentation>HTTP Live Streaming.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Mjpeg" Value="5"><opc:Documentation>Motion JPEG over HTTP.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="GenDc" Value="6"><opc:Documentation>GenICam GenDC container stream.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Other" Value="7"><opc:Documentation>A protocol identified by the endpoint URI scheme.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="DataChannel" Value="8"><opc:Documentation>Reserved. This edition defines no interoperable Vision mapping or conformance behavior for this value; *GetStreamEndpoint* returns *Bad_NotSupported* when it is requested.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionClipFormatEnum" LengthInBits="32">
+    <opc:Documentation>Encoding of a still clip. OPC 12001-3, 7.9.1 specifies per-sensor JPEG availability.</opc:Documentation>
+    <opc:EnumeratedValue Name="Jpeg" Value="0"><opc:Documentation>JPEG (ISO/IEC 10918-1); see OPC 12001-3, 7.9.1 for per-sensor availability.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Png" Value="1"><opc:Documentation>PNG.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Tiff" Value="2"><opc:Documentation>TIFF.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Bmp" Value="3"><opc:Documentation>BMP.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="WebP" Value="4"><opc:Documentation>WebP.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="GenDc" Value="5"><opc:Documentation>GenICam GenDC container.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Other" Value="6"><opc:Documentation>A format identified by the media type of the representation. For URI delivery, the *Server* identifies the delivered representation's media type in its response metadata or in a documented agreement available to the intended *Clients*. For inline delivery, the *Server* identifies that representation's media type through such an agreement.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionVideoCodecEnum" LengthInBits="32">
+    <opc:Documentation>Codec carried by a stream endpoint.</opc:Documentation>
+    <opc:EnumeratedValue Name="H264" Value="0"><opc:Documentation>ITU-T H.264 / MPEG-4 Advanced Video Coding.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="H265" Value="1"><opc:Documentation>ITU-T H.265 / High Efficiency Video Coding.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Mjpeg" Value="2"><opc:Documentation>Motion JPEG: a sequence of independently JPEG-compressed images.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Av1" Value="3"><opc:Documentation>AOMedia Video 1.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Raw" Value="4"><opc:Documentation>Uncompressed frames.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Other" Value="5"><opc:Documentation>A codec identified by media negotiation. The *Server* uses *Other* only to report the negotiated codec. See *ConfigureStreamEndpoint* (OPC 12001-3, 7.11.2.3) for validation and *Bad_InvalidArgument*.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionEndpointStateEnum" LengthInBits="32">
+    <opc:Documentation>Runtime lifecycle state of a media endpoint or inference pipeline.</opc:Documentation>
+    <opc:EnumeratedValue Name="Inactive" Value="0"><opc:Documentation>Endpoint declared and not serving; pipeline not bound or disabled.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Ready" Value="1"><opc:Documentation>Media endpoint ready with no active media lease; pipeline ready to infer.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Active" Value="2"><opc:Documentation>Media endpoint serving an active media lease; pipeline producing results.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Degraded" Value="3"><opc:Documentation>Serving or producing results below the configured quality, latency budget, or rate (OPC 12001-3, 7.8.3).</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Faulted" Value="4"><opc:Documentation>Unable to serve media or produce results because of failure.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionEndpointAuthenticationEnum" LengthInBits="32">
+    <opc:Documentation>Authentication mechanism used by the media endpoint, independent of the OPC UA *Session*.</opc:Documentation>
+    <opc:EnumeratedValue Name="None" Value="0"><opc:Documentation>No authentication. Appropriate only on an isolated network.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Basic" Value="1"><opc:Documentation>HTTP/RTSP Basic.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Digest" Value="2"><opc:Documentation>HTTP/RTSP Digest.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Token" Value="3"><opc:Documentation>Bearer credential used by the media transport, distinct from the *SessionToken* that identifies a media lease.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="MutualTls" Value="4"><opc:Documentation>*Client* certificate.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionResultEvaluationEnum" LengthInBits="32">
+    <opc:Documentation>Overall inspection verdict. The literals correspond by numeric value to *ResultEvaluationEnum* in OPC 40001-101 v1.01.0, 10.3, Table 23. That table defines *NotDecidable* for decisions prevented by measurement uncertainty; Vision also uses it for concluded inspections with no measured characteristics (OPC 12001-3, 7.17).</opc:Documentation>
+    <opc:EnumeratedValue Name="Undefined" Value="0"><opc:Documentation>No verdict available.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Ok" Value="1"><opc:Documentation>Within tolerance / accepted.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="NotOk" Value="2"><opc:Documentation>Out of tolerance / rejected.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="NotDecidable" Value="3"><opc:Documentation>A verdict was not possible, for example when a concluded inspection has no measured characteristics or when a characteristic is *Indeterminate* and none is *OutOfTolerance*.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionToleranceStatusEnum" LengthInBits="32">
+    <opc:Documentation>Per-characteristic tolerance outcome.</opc:Documentation>
+    <opc:EnumeratedValue Name="InTolerance" Value="0"><opc:Documentation>The whole measurement interval lies within the inclusive tolerance band.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="OutOfTolerance" Value="1"><opc:Documentation>The measurement interval is strictly disjoint from the tolerance band.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Indeterminate" Value="2"><opc:Documentation>The measurement interval intersects the tolerance band but is not wholly within it.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionFeedbackPurposeEnum" LengthInBits="32">
+    <opc:Documentation>Purpose of the feedback that a *Client* submits to the vision system.</opc:Documentation>
+    <opc:EnumeratedValue Name="Overlay" Value="0"><opc:Documentation>Feedback for rendering the geometry onto the outgoing stream.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Reconciliation" Value="1"><opc:Documentation>Downstream verdict recorded through *SubmitInspectionResult*. Feedback *Methods* with a *Purpose* argument do not accept this value.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="GroundTruthLabel" Value="2"><opc:Documentation>Feedback that declares the payload as a corrected label for possible training.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Trigger" Value="3"><opc:Documentation>Feedback that supplies the payload as an acquisition or processing trigger.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionCalibrationMountEnum" LengthInBits="32">
+    <opc:Documentation>Physical relationship between a camera and the kinematic chain it is calibrated against.</opc:Documentation>
+    <opc:EnumeratedValue Name="EyeInHand" Value="0"><opc:Documentation>Camera mounted on the moving flange or tool.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="EyeToHand" Value="1"><opc:Documentation>Camera fixed in the workspace observing the tool.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Fixed" Value="2"><opc:Documentation>Camera fixed with no associated kinematic chain.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Unknown" Value="3"><opc:Documentation>Mounting arrangement not known.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionFrameRoleEnum" LengthInBits="32">
+    <opc:Documentation>Role of a coordinate frame. ISO 9787:2013, 3.4–3.7 and 3.12–3.13 define the coordinate systems represented by the shared roles, including *Camera* (3.13 and 5.8). *MechanicalInterface* identifies the frame fixed to the flange. *Tool* identifies the frame whose origin is the tool center point.</opc:Documentation>
+    <opc:EnumeratedValue Name="World" Value="0"><opc:Documentation>A reference frame fixed in the surrounding workspace.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Base" Value="1"><opc:Documentation>A reference frame fixed to the robot base.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="MechanicalInterface" Value="2"><opc:Documentation>A coordinate frame fixed to the robot's mechanical interface (flange). An eye-in-hand extrinsic calibration resolves to that frame.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Tool" Value="3"><opc:Documentation>A tool frame, whose origin is a tool center point.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Object" Value="4"><opc:Documentation>A frame attached to the observed or manipulated physical object.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Other" Value="5"><opc:Documentation>A frame role not identified by the other literals.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Camera" Value="6"><opc:Documentation>A camera frame.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionDistortionModelEnum" LengthInBits="32">
+    <opc:Documentation>Lens distortion model the coefficients belong to.</opc:Documentation>
+    <opc:EnumeratedValue Name="None" Value="0"><opc:Documentation>No distortion.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="BrownConrady" Value="1"><opc:Documentation>Radial polynomial through k6 with tangential terms p1 and p2. Coefficient order: k1, k2, p1, p2, k3, then optional k4, k5, k6.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="KannalaBrandt" Value="2"><opc:Documentation>Four-term angle polynomial in atan of normalized radius.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="RationalPolynomial" Value="3"><opc:Documentation>Radial numerator k1-k3 divided by denominator k4-k6, with tangential terms p1 and p2.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Other" Value="4"><opc:Documentation>No standardized distortion function; a client cannot infer an undistortion mapping.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionSensorModalityEnum" LengthInBits="32">
+    <opc:Documentation>What the sensor measures.</opc:Documentation>
+    <opc:EnumeratedValue Name="Area2D" Value="0"><opc:Documentation>Acquisition of a two-dimensional array of image samples.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Line2D" Value="1"><opc:Documentation>Acquisition of one image line at a time; relative motion can assemble lines into an image.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Depth3D" Value="2"><opc:Documentation>Depth or point-cloud sensing.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Thermal" Value="3"><opc:Documentation>Imaging of emitted infrared radiation.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Multispectral" Value="4"><opc:Documentation>Imaging in several distinct spectral bands.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Event" Value="5"><opc:Documentation>A camera reporting asynchronous changes in pixel brightness; not OPC UA Events.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Other" Value="6"><opc:Documentation>A sensing modality not identified by the other literals.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionLampTypeEnum" LengthInBits="32">
+    <opc:Documentation>Emitter technology of a light source. OPC 40100-2 lists the named values as examples for ILampType.LampType, which is a free *String* in that specification.</opc:Documentation>
+    <opc:EnumeratedValue Name="Led" Value="0"><opc:Documentation>Light-emitting diode.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Fluorescent" Value="1"><opc:Documentation>Fluorescent lamp.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Laser" Value="2"><opc:Documentation>Includes the line and pattern projectors of laser-triangulation and structured-light sensors.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Xenon" Value="3"><opc:Documentation>Xenon lamp.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Halogen" Value="4"><opc:Documentation>Halogen lamp.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Other" Value="5"><opc:Documentation>An emitter technology none of the above names.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:EnumeratedType Name="VisionLightingModeEnum" LengthInBits="32">
+    <opc:Documentation>How a light source is being driven. The named modes correspond by meaning to ILightingControllerType.Maintenance.LightingMode in OPC 40100-2 v1.00.0, 9.10, Tables 39 and 40: STROBE (0), CONTINUOUS (1), and MODULATED (2) correspond to Vision Strobe (1), Continuous (0), and Modulated (2), respectively.</opc:Documentation>
+    <opc:EnumeratedValue Name="Continuous" Value="0"><opc:Documentation>Constant output, not synchronized to acquisition.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Strobe" Value="1"><opc:Documentation>Pulsed in synchronization with acquisition, which makes short exposures viable on a moving part.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Modulated" Value="2"><opc:Documentation>Driven at a carrier frequency, so the contribution of the illuminator can be separated from ambient light.</opc:Documentation></opc:EnumeratedValue>
+    <opc:EnumeratedValue Name="Other" Value="3"><opc:Documentation>A drive mode none of the above names.</opc:Documentation></opc:EnumeratedValue>
+  </opc:EnumeratedType>
+
+  <opc:StructuredType Name="VisionPose3DDataType" BaseType="ua:ExtensionObject">
+    <opc:Documentation>A rigid-body pose expressed in a named coordinate frame. Position is meters; Orientation is a unit quaternion ordered (x, y, z, w). Covariance is always encoded and carries a row-major 6 × 6 matrix over (x, y, z, rx, ry, rz) when reported. Translation and small-angle rotation-vector errors use FrameId, with the rotation perturbation multiplying the nominal rotation on the left. An empty array means the uncertainty is not reported, not a zero matrix (OPC 12001-3, 8.1).</opc:Documentation>
+    <opc:Field Name="FrameId" TypeName="opc:String"><opc:Documentation>Identifier of the *CoordinateFrame* in which the pose is expressed.</opc:Documentation></opc:Field>
+    <opc:Field Name="NoOfPosition" TypeName="opc:Int32"/>
+    <opc:Field Name="Position" TypeName="opc:Double" LengthField="NoOfPosition"><opc:Documentation>Translation (x, y, z) in meters.</opc:Documentation></opc:Field>
+    <opc:Field Name="NoOfOrientation" TypeName="opc:Int32"/>
+    <opc:Field Name="Orientation" TypeName="opc:Double" LengthField="NoOfOrientation"><opc:Documentation>Unit quaternion (x, y, z, w).</opc:Documentation></opc:Field>
+    <opc:Field Name="NoOfCovariance" TypeName="opc:Int32"/>
+    <opc:Field Name="Covariance" TypeName="opc:Double" LengthField="NoOfCovariance"><opc:Documentation>Row-major 6x6 covariance over translation and small-angle rotation-vector errors in *FrameId*. The rotation perturbation multiplies the nominal rotation on the left. An empty covariance array means not reported, not a zero covariance matrix (OPC 12001-3, 8.1).</opc:Documentation></opc:Field>
+  </opc:StructuredType>
+
+  <opc:StructuredType Name="VisionBoundingBox2DDataType" BaseType="ua:ExtensionObject">
+    <opc:Documentation>A box in image space. The origin is the outer top-left corner of the top-left pixel; Rotation is degrees clockwise about the box center, so 0 denotes an axis-aligned box.</opc:Documentation>
+    <opc:Field Name="CenterX" TypeName="opc:Double"><opc:Documentation>Box center x, in pixels.</opc:Documentation></opc:Field>
+    <opc:Field Name="CenterY" TypeName="opc:Double"><opc:Documentation>Box center y, in pixels.</opc:Documentation></opc:Field>
+    <opc:Field Name="Width" TypeName="opc:Double"><opc:Documentation>Box width, in pixels.</opc:Documentation></opc:Field>
+    <opc:Field Name="Height" TypeName="opc:Double"><opc:Documentation>Box height, in pixels.</opc:Documentation></opc:Field>
+    <opc:Field Name="Rotation" TypeName="opc:Double"><opc:Documentation>Rotation about the center, in degrees.</opc:Documentation></opc:Field>
+  </opc:StructuredType>
+
+  <opc:StructuredType Name="VisionBoundingBox3DDataType" BaseType="ua:ExtensionObject">
+    <opc:Documentation>An oriented box in three-dimensional space, represented by a center pose and an extent.</opc:Documentation>
+    <opc:Field Name="Center" TypeName="tns:VisionPose3DDataType"><opc:Documentation>Center pose of the box.</opc:Documentation></opc:Field>
+    <opc:Field Name="NoOfSize" TypeName="opc:Int32"/>
+    <opc:Field Name="Size" TypeName="opc:Double" LengthField="NoOfSize"><opc:Documentation>Full side lengths in meters along local x, y, z, oriented by *Center.Orientation*.</opc:Documentation></opc:Field>
+  </opc:StructuredType>
+
+  <opc:StructuredType Name="VisionImageReferenceDataType" BaseType="ua:ExtensionObject">
+    <opc:Documentation>Descriptor of an acquisition and a representation. The clip envelope can carry this descriptor and the bytes. A *Client* shall verify retrieved bytes when a digest is supplied under the applicable URI rules.</opc:Documentation>
+    <opc:Field Name="Uri" TypeName="opc:String"><opc:Documentation>Location of the encoded image.</opc:Documentation></opc:Field>
+    <opc:Field Name="Digest" TypeName="opc:ByteString"><opc:Documentation>Cryptographic digest of the referenced bytes.</opc:Documentation></opc:Field>
+    <opc:Field Name="DigestAlgorithm" TypeName="opc:String"><opc:Documentation>Permitted algorithm explicitly named for a non-empty *Digest*. SHA-256 is the publisher's default, not a verifier fallback.</opc:Documentation></opc:Field>
+    <opc:Field Name="Format" TypeName="tns:VisionClipFormatEnum"><opc:Documentation>Container or encoding of the image.</opc:Documentation></opc:Field>
+    <opc:Field Name="PixelFormat" TypeName="opc:String"><opc:Documentation>Pixel format name defined by GenICam PFNC 2.4, clause 2, for example Mono8, BayerRG12, or RGB8.</opc:Documentation></opc:Field>
+    <opc:Field Name="Width" TypeName="opc:UInt32"><opc:Documentation>Image width in pixels.</opc:Documentation></opc:Field>
+    <opc:Field Name="Height" TypeName="opc:UInt32"><opc:Documentation>Image height in pixels.</opc:Documentation></opc:Field>
+    <opc:Field Name="SizeBytes" TypeName="opc:UInt32"><opc:Documentation>Size in bytes of the encoded image representation.</opc:Documentation></opc:Field>
+    <opc:Field Name="Timestamp" TypeName="opc:DateTime"><opc:Documentation>Acquisition time of the frame.</opc:Documentation></opc:Field>
+    <opc:Field Name="AcquisitionId" TypeName="opc:String"><opc:Documentation>Per-sensor identity of the acquisition, or empty when not known.</opc:Documentation></opc:Field>
+  </opc:StructuredType>
+
+  <opc:StructuredType Name="VisionIntrinsicsDataType" BaseType="ua:ExtensionObject">
+    <opc:Documentation>Pinhole intrinsics plus a distortion model, in pixel units, valid for the stated image size. For perspective Scene interoperability, the *Server* derives intrinsics as specified in OPC 12001-3, Annex C and B.2.</opc:Documentation>
+    <opc:Field Name="Fx" TypeName="opc:Double"><opc:Documentation>Focal length in pixels, x.</opc:Documentation></opc:Field>
+    <opc:Field Name="Fy" TypeName="opc:Double"><opc:Documentation>Focal length in pixels, y.</opc:Documentation></opc:Field>
+    <opc:Field Name="Cx" TypeName="opc:Double"><opc:Documentation>Principal point x, in pixels.</opc:Documentation></opc:Field>
+    <opc:Field Name="Cy" TypeName="opc:Double"><opc:Documentation>Principal point y, in pixels.</opc:Documentation></opc:Field>
+    <opc:Field Name="Skew" TypeName="opc:Double"><opc:Documentation>Pinhole projection skew, in pixels.</opc:Documentation></opc:Field>
+    <opc:Field Name="DistortionModel" TypeName="tns:VisionDistortionModelEnum"><opc:Documentation>Model the coefficients belong to.</opc:Documentation></opc:Field>
+    <opc:Field Name="NoOfDistortionCoefficients" TypeName="opc:Int32"/>
+    <opc:Field Name="DistortionCoefficients" TypeName="opc:Double" LengthField="NoOfDistortionCoefficients"><opc:Documentation>Coefficients in the order specified for *DistortionModel*.</opc:Documentation></opc:Field>
+    <opc:Field Name="Width" TypeName="opc:UInt32"><opc:Documentation>Image width these intrinsics are valid for.</opc:Documentation></opc:Field>
+    <opc:Field Name="Height" TypeName="opc:UInt32"><opc:Documentation>Image height these intrinsics are valid for.</opc:Documentation></opc:Field>
+  </opc:StructuredType>
+
+  <opc:StructuredType Name="VisionDetectionDataType" BaseType="ua:ExtensionObject">
+    <opc:Documentation>One detection with class and confidence, and geometry where indicated by the corresponding flags. Annex E.4 of OPC 12001-3 gives ROS concept correspondence; it does not define a complete ROS message conversion.</opc:Documentation>
+    <opc:Field Name="DetectionId" TypeName="opc:String"><opc:Documentation>Identifier unique within the result.</opc:Documentation></opc:Field>
+    <opc:Field Name="ClassLabel" TypeName="opc:String"><opc:Documentation>Stable class key in the producing model's vocabulary, used for filtering.</opc:Documentation></opc:Field>
+    <opc:Field Name="ClassId" TypeName="opc:UInt32"><opc:Documentation>Numeric class identifier within the model label set.</opc:Documentation></opc:Field>
+    <opc:Field Name="Confidence" TypeName="opc:Double"><opc:Documentation>Score in the range 0.0 to 1.0.</opc:Documentation></opc:Field>
+    <opc:Field Name="HasBoundingBox2D" TypeName="opc:Boolean"><opc:Documentation>TRUE when *BoundingBox2D* is meaningful.</opc:Documentation></opc:Field>
+    <opc:Field Name="BoundingBox2D" TypeName="tns:VisionBoundingBox2DDataType"><opc:Documentation>Image-space box.</opc:Documentation></opc:Field>
+    <opc:Field Name="HasBoundingBox3D" TypeName="opc:Boolean"><opc:Documentation>TRUE when *BoundingBox3D* is meaningful.</opc:Documentation></opc:Field>
+    <opc:Field Name="BoundingBox3D" TypeName="tns:VisionBoundingBox3DDataType"><opc:Documentation>Object-space box.</opc:Documentation></opc:Field>
+    <opc:Field Name="HasPose" TypeName="opc:Boolean"><opc:Documentation>TRUE when *Pose* is meaningful.</opc:Documentation></opc:Field>
+    <opc:Field Name="Pose" TypeName="tns:VisionPose3DDataType"><opc:Documentation>6-DoF pose, for example a grasp pose.</opc:Documentation></opc:Field>
+    <opc:Field Name="TrackId" TypeName="opc:String"><opc:Documentation>Identifier stable across frames for the same track within the scope and lifetime the exchanging applications agree. An empty *String* indicates that the *Server* did not report a track identifier.</opc:Documentation></opc:Field>
+  </opc:StructuredType>
+
+  <opc:StructuredType Name="VisionCharacteristicDataType" BaseType="ua:ExtensionObject">
+    <opc:Documentation>One measured characteristic of an inspected part. OPC 12001-3, Annex E.3 compares fields with ISO 23952:2020 QIF Results concepts; it does not define a complete QIF conversion.</opc:Documentation>
+    <opc:Field Name="CharacteristicId" TypeName="opc:String"><opc:Documentation>Identifier of the characteristic measured.</opc:Documentation></opc:Field>
+    <opc:Field Name="Name" TypeName="ua:LocalizedText"><opc:Documentation>Display label of the characteristic with its locale when known, distinct from *CharacteristicId*.</opc:Documentation></opc:Field>
+    <opc:Field Name="Nominal" TypeName="opc:Double"><opc:Documentation>Design or target value.</opc:Documentation></opc:Field>
+    <opc:Field Name="Actual" TypeName="opc:Double"><opc:Documentation>Measured value.</opc:Documentation></opc:Field>
+    <opc:Field Name="Deviation" TypeName="opc:Double"><opc:Documentation>*Actual* minus *Nominal*.</opc:Documentation></opc:Field>
+    <opc:Field Name="LowerTolerance" TypeName="opc:Double"><opc:Documentation>Lower tolerance limit, relative to *Nominal*.</opc:Documentation></opc:Field>
+    <opc:Field Name="UpperTolerance" TypeName="opc:Double"><opc:Documentation>Upper tolerance limit, relative to *Nominal*.</opc:Documentation></opc:Field>
+    <opc:Field Name="Uncertainty" TypeName="opc:Double"><opc:Documentation>Expanded measurement uncertainty in the same unit as *Actual*. See OPC 12001-3, 8.1 for the Vision coverage factor. 0 means uncertainty was not reported, not that it was negligible. A *Server* that does not evaluate uncertainty reports 0.</opc:Documentation></opc:Field>
+    <opc:Field Name="Unit" TypeName="ua:EUInformation"><opc:Documentation>Engineering unit of *Nominal*, *Actual*, and *Deviation*.</opc:Documentation></opc:Field>
+    <opc:Field Name="Status" TypeName="tns:VisionToleranceStatusEnum"><opc:Documentation>Per-characteristic outcome.</opc:Documentation></opc:Field>
+  </opc:StructuredType>
+
+  <opc:StructuredType Name="VisionStreamSessionDataType" BaseType="ua:ExtensionObject">
+    <opc:Documentation>A leased out-of-band media session. The *Server* returns *Uri* through a *Method* rather than publishing it as a browsable *Variable* because *Uri* may embed a single-use or time-limited credential. *ExpiresAt* bounds the lease.</opc:Documentation>
+    <opc:Field Name="SessionToken" TypeName="opc:ByteString"><opc:Documentation>Opaque token identifying the lease.</opc:Documentation></opc:Field>
+    <opc:Field Name="Uri" TypeName="opc:String"><opc:Documentation>Media URI for the out-of-band stream.</opc:Documentation></opc:Field>
+    <opc:Field Name="Protocol" TypeName="tns:VisionStreamProtocolEnum"><opc:Documentation>Granted out-of-band protocol. The *Server* does not return *DataChannel* in this edition.</opc:Documentation></opc:Field>
+    <opc:Field Name="ExpiresAt" TypeName="opc:DateTime"><opc:Documentation>Expiry of the stream lease.</opc:Documentation></opc:Field>
+  </opc:StructuredType>
+
+  <opc:StructuredType Name="VisionClipEnvelopeDataType" BaseType="ua:ExtensionObject">
+    <opc:Documentation>An image descriptor and its encoded bytes for one acquisition.</opc:Documentation>
+    <opc:Field Name="Image" TypeName="tns:VisionImageReferenceDataType"><opc:Documentation>Descriptor of the encoded image.</opc:Documentation></opc:Field>
+    <opc:Field Name="Bytes" TypeName="opc:ByteString"><opc:Documentation>Encoded image bytes whose digest matches *Image.Digest*.</opc:Documentation></opc:Field>
+  </opc:StructuredType>
+
+</opc:TypeDictionary>

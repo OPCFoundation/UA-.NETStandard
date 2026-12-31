@@ -139,16 +139,16 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 {
                   "@context":["https://www.w3.org/2022/wot/td/v1.1",
                     {"uav":"http://opcfoundation.org/UA-WoT-Binding/"}],
-                  "@type":["Thing","uav:projection"],
+                  "@type":["Thing","wot:projection"],
                   "title":"Imported action projection",
                   "uav:id":"nsu=urn:local;s=ProjectionRoot",
-                  "uav:scenario":"urn:scenario:published-import",
-                  "uav:projects":[{
-                    "uav:sourceName":"source",
+                  "wot:scenario":"urn:scenario:published-import",
+                  "wot:projects":[{
+                    "wot:sourceName":"source",
                     "href":"urn:source:td",
                     "type":"application/td+json",
-                    "uav:routing":"source",
-                    "uav:selectAll":true
+                    "wot:routing":"source",
+                    "wot:selectAll":true
                   }]
                 }
                 """));

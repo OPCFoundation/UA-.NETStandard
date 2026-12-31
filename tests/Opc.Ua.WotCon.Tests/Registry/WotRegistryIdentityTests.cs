@@ -305,6 +305,32 @@ namespace Opc.Ua.WotCon.Tests.Registry
         }
 
         /// <summary>
+        /// Checks that a case-only collision is rejected rather than selecting the existing Version.
+        /// </summary>
+        [Test]
+        public async Task CaseOnlyVersionCollisionDoesNotResolveAnExactVersion()
+        {
+            using var service = new WotRegistryService();
+            WotResourceGroup group = (await service.CreateDocumentGroupAsync(
+                WoTDocumentKindEnum.ThingDescription, "urn:catalogue").ConfigureAwait(false)).Group;
+            WotDocumentResourceResult created = await service.CreateDocumentResourceAsync(
+                group.GroupId, group.Kind, "urn:thing", "V1").ConfigureAwait(false);
+            WotRegistrySnapshot before = service.Current;
+
+            ServiceResultException collision = (await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await service.GetOrCreateDocumentResourceAsync(group.GroupId, group.Kind, "urn:thing", "v1")
+                    .ConfigureAwait(false)))!;
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(collision.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdExists));
+                Assert.That(service.Current, Is.SameAs(before));
+                Assert.That(created.Resource.FindVersion("V1"), Is.Not.Null);
+                Assert.That(created.Resource.FindVersion("v1"), Is.Null);
+            });
+        }
+
+        /// <summary>
         /// Verifies that create and get or create use exact versions and independent creation flags.
         /// </summary>
         [Test]

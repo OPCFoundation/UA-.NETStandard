@@ -88,13 +88,13 @@ namespace Opc.Ua.Robotics.Tests
             using var owner = TransportHarness.Create(SubmitAccepted("id", node));
             if (mission)
             {
-                owner.SetupChildValue("Mission", new MissionDataType { MissionId = "id" });
+                owner.SetupMission(new MissionDataType { MissionId = "id" }, ["entry"]);
             }
             else
             {
                 owner.SetupChildValue("CurrentPose", new Pose3DDataType { FrameId = "world" });
             }
-            using var facade = TransportHarness.Create([], typedOutputSession: () => owner.Session.Object);
+            using TransportHarness facade = TransportHarness.Create([], typedOutputSession: () => owner.Session.Object);
             facade.Streaming.Setup(s => s.SubscribeDataChangesAsync(
                 It.IsAny<IReadOnlyList<NodeId>>(), null, It.IsAny<CancellationToken>())).Returns(NoChangesAsync());
             RobotIntentControllerClient controller = new(facade.Transport);
@@ -106,6 +106,7 @@ namespace Opc.Ua.Robotics.Tests
                     .ConfigureAwait(false);
                 Assert.That(handle.Current.MissionNode, Is.EqualTo(node));
                 Assert.That(handle.Current.Mission.MissionId, Is.EqualTo("id"));
+                Assert.That(handle.Current.ActiveStepIds.ToArray(), Is.EqualTo((string[])["entry"]));
                 MissionUpdateOutcome update = await controller.UpdateMissionAsync("id", 7, []).ConfigureAwait(false);
                 Assert.That(update.Result, Is.EqualTo(MissionUpdateResultEnum.Outdated));
             }
@@ -140,8 +141,8 @@ namespace Opc.Ua.Robotics.Tests
             using var second = TransportHarness.Create([Variant.From(true)]);
             if (mission)
             {
-                first.SetupChildValue("Mission", new MissionDataType { MissionUpdateId = 1 });
-                second.SetupChildValue("Mission", new MissionDataType { MissionUpdateId = 2 });
+                first.SetupMission(new MissionDataType { MissionUpdateId = 1 }, ["first"]);
+                second.SetupMission(new MissionDataType { MissionUpdateId = 2 }, ["second"]);
             }
             else
             {
@@ -149,7 +150,7 @@ namespace Opc.Ua.Robotics.Tests
                 second.SetupChildValue("CurrentPose", new Pose3DDataType { FrameId = "second" });
             }
             ISession active = first.Session.Object;
-            using var facade = TransportHarness.Create([], typedOutputSession: () => active);
+            using TransportHarness facade = TransportHarness.Create([], typedOutputSession: () => active);
             facade.Session.Setup(s => s.CallAsync(
                 It.IsAny<RequestHeader>(), It.IsAny<ArrayOf<CallMethodRequest>>(), It.IsAny<CancellationToken>()))
                 .Returns<RequestHeader, ArrayOf<CallMethodRequest>, CancellationToken>(
@@ -164,9 +165,11 @@ namespace Opc.Ua.Robotics.Tests
                     ? await controller.SubmitAndTrackMissionAsync(new MissionDataType()).ConfigureAwait(false)
                     : await controller.TrackMissionAsync("id", node).ConfigureAwait(false);
                 Assert.That(handle.Current.Mission.MissionUpdateId, Is.EqualTo(1));
+                Assert.That(handle.Current.ActiveStepIds.ToArray(), Is.EqualTo((string[])["first"]));
                 active = second.Session.Object;
                 MissionWaitResult wait = await handle.WaitForCompletionAsync(TimeSpan.Zero).ConfigureAwait(false);
                 Assert.That(wait.Current.Mission.MissionUpdateId, Is.EqualTo(2));
+                Assert.That(wait.Current.ActiveStepIds.ToArray(), Is.EqualTo((string[])["second"]));
                 IntentCommandOutcome cancel = await handle.CancelAsync(StopModeEnum.QuickStop).ConfigureAwait(false);
                 Assert.That(cancel.Accepted, Is.True);
                 AssertMethod(second.SingleCall(), second.MethodNode(RiMethodIds.IntentControllerType_CancelMission), 2);
@@ -262,7 +265,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public void SubmitIntentBadStatusCodeThrowsServiceFault()
         {
-            using var harness = TransportHarness.Create([], StatusCodes.BadUserAccessDenied);
+            using TransportHarness harness = TransportHarness.Create([], StatusCodes.BadUserAccessDenied);
 
             Assert.That(
                 async () => await harness.Transport.SubmitIntentAsync(WaitIntent()),
@@ -304,15 +307,19 @@ namespace Opc.Ua.Robotics.Tests
             Assert.That(result.Failure, Is.EqualTo(IntentFailureEnum.QueueFull));
         }
 
-        [Test]
-        public async Task RetryMarshalsIntentIdAndMapsDeclaredOutputPositions()
+        [TestCase(true, "intent-8")]
+        [TestCase(false, "")]
+        public async Task RetryMarshalsIntentIdAndMapsDeclaredOutputPositions(bool accepted, string assignedId)
         {
+            NodeId operation = accepted ? OperationNode : NodeId.Null;
+            IntentFailureEnum failure = accepted ? IntentFailureEnum.None : IntentFailureEnum.ParameterInvalid;
             using var harness = TransportHarness.Create(
                 [
-                    Variant.From(false),
-                    Variant.From(OperationNode),
-                    Variant.From(IntentFailureEnum.ParameterInvalid),
-                    Variant.From(new LocalizedText("cannot retry"))
+                    Variant.From(accepted),
+                    Variant.From(assignedId),
+                    Variant.From(operation),
+                    Variant.From(failure),
+                    Variant.From(new LocalizedText("en-US", accepted ? "retry admitted" : "cannot retry"))
                 ]);
 
             IntentSubmissionResult result = await harness.Transport.RetryAsync("intent-7");
@@ -324,11 +331,12 @@ namespace Opc.Ua.Robotics.Tests
                 Assert.That(request.InputArguments, Has.Count.EqualTo(1));
                 Assert.That(request.InputArguments[0].TryGetValue(out string intentId), Is.True);
                 Assert.That(intentId, Is.EqualTo("intent-7"));
-                Assert.That(result.Accepted, Is.False);
-                Assert.That(result.IntentId, Is.EqualTo("intent-7"));
-                Assert.That(result.Operation, Is.EqualTo(OperationNode));
-                Assert.That(result.Failure, Is.EqualTo(IntentFailureEnum.ParameterInvalid));
-                Assert.That(result.Message.Text, Is.EqualTo("cannot retry"));
+                Assert.That(result.Accepted, Is.EqualTo(accepted));
+                Assert.That(result.IntentId, Is.EqualTo(assignedId));
+                Assert.That(result.Operation, Is.EqualTo(operation));
+                Assert.That(result.Failure, Is.EqualTo(failure));
+                Assert.That(result.Message.Locale, Is.EqualTo("en-US"));
+                Assert.That(result.Message.Text, Is.EqualTo(accepted ? "retry admitted" : "cannot retry"));
             });
         }
 
@@ -393,7 +401,7 @@ namespace Opc.Ua.Robotics.Tests
                 AssertEnumArgument(harness.Calls[1], 0, StopModeEnum.OnPath);
                 AssertMethod(harness.Calls[2], harness.MethodNode(RiMethodIds.IntentControllerType_Pause), 0);
                 AssertMethod(harness.Calls[3], harness.MethodNode(RiMethodIds.IntentControllerType_Resume), 0);
-                AssertMethod(harness.Calls[4], harness.MethodNode(RiMethodIds.IntentControllerType_UpdateMission), 3);
+                AssertMethod(harness.Calls[4], harness.MethodNode(RiMethodIds.IntentControllerType_UpdateMission), 4);
                 AssertStringArgument(harness.Calls[4], 0, "mission-1");
                 AssertUInt32Argument(harness.Calls[4], 1, 9);
                 Assert.That(
@@ -402,6 +410,12 @@ namespace Opc.Ua.Robotics.Tests
                         harness.Context),
                     Is.True);
                 Assert.That(decodedSteps, Has.Count.EqualTo(1));
+                Assert.That(
+                    harness.Calls[4].InputArguments[3].TryGetValue(
+                        out ArrayOf<MissionTransitionDataType> transitions,
+                        harness.Context),
+                    Is.True);
+                Assert.That(transitions.Count, Is.Zero);
                 Assert.That(decodedSteps[0].StepId, Is.EqualTo("step-1"));
                 AssertMethod(harness.Calls[5], harness.MethodNode(RiMethodIds.IntentControllerType_CancelMission), 2);
                 AssertStringArgument(harness.Calls[5], 0, "mission-1");
@@ -743,19 +757,33 @@ namespace Opc.Ua.Robotics.Tests
                 return BrowsePaths[0];
             }
 
+            public void SetupMission(MissionDataType mission, ArrayOf<string> activeStepIds)
+            {
+                SetupChildValue("Mission", mission);
+                SetupChild("ActiveStepIds", Variant.From(activeStepIds));
+            }
+
             public void SetupChildValue(string name, IEncodeable value)
             {
-                NodeId child = new(name, 2);
                 Session
                     .Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
                         It.IsAny<RequestHeader>(),
                         It.IsAny<ArrayOf<BrowsePath>>(),
                         It.IsAny<CancellationToken>()))
-                    .Returns<RequestHeader, ArrayOf<BrowsePath>, CancellationToken>((_, paths, _) =>
-                        new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(
-                            paths[0].RelativePath.Elements[0].TargetName.Name == name
-                                ? CreateTranslateResponse(new BrowsePathTarget { TargetId = new ExpandedNodeId(child) })
-                                : CreateTranslateMissResponse()));
+                    .Returns(new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(CreateTranslateMissResponse()));
+                SetupChild(name, Variant.FromStructure(value));
+            }
+
+            private void SetupChild(string name, Variant value)
+            {
+                NodeId child = new(name, 2);
+                Session
+                    .Setup(s => s.TranslateBrowsePathsToNodeIdsAsync(
+                        It.IsAny<RequestHeader>(),
+                        It.Is<ArrayOf<BrowsePath>>(paths => paths[0].RelativePath.Elements[0].TargetName.Name == name),
+                        It.IsAny<CancellationToken>()))
+                    .Returns(new ValueTask<TranslateBrowsePathsToNodeIdsResponse>(
+                        CreateTranslateResponse(new BrowsePathTarget { TargetId = new ExpandedNodeId(child) })));
                 Session.Setup(s => s.ReadAsync(
                     It.IsAny<RequestHeader>(),
                     It.IsAny<double>(),
@@ -764,7 +792,7 @@ namespace Opc.Ua.Robotics.Tests
                     It.IsAny<CancellationToken>()))
                     .Returns(new ValueTask<ReadResponse>(new ReadResponse
                     {
-                        Results = [new DataValue(Variant.FromStructure(value))]
+                        Results = [new DataValue(value)]
                     }));
             }
 

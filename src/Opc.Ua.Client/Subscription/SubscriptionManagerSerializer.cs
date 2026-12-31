@@ -7,6 +7,7 @@ using System.Globalization;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.Client.Subscriptions.MonitoredItems;
 
 namespace Opc.Ua.Client.Subscriptions
 {
@@ -43,10 +44,10 @@ namespace Opc.Ua.Client.Subscriptions
         /// <summary>
         /// Version of the stream format written by <see cref="SaveAsync"/>.
         /// Version 1 added the partition options (RecoveryPolicy through
-        /// SecondaryPartitionIdleTimeoutMs) to the snapshot; the unversioned
-        /// first format is read as version 0.
+        /// SecondaryPartitionIdleTimeoutMs) to the snapshot, and version 2 adds
+        /// exact requested sampling intervals. The unversioned format is version 0.
         /// </summary>
-        internal const int kFormatVersion = 1;
+        internal const int kFormatVersion = 2;
 
 #pragma warning disable RCS1229 // Use async/await when necessary - this path is synchronous; ValueTask wraps work for future async I/O
         public static ValueTask SaveAsync(
@@ -109,6 +110,10 @@ namespace Opc.Ua.Client.Subscriptions
                 // read back a SubscriptionStateSnapshot); the binary encoding
                 // is positional, so every field is always written.
                 encoder.WriteEncodeable(null, snapshot);
+                foreach (MonitoredItemStateSnapshot item in snapshot.MonitoredItems)
+                {
+                    encoder.WriteInt64(null, item.RequestedSamplingIntervalTicks);
+                }
             }
             return default;
         }
@@ -180,12 +185,25 @@ namespace Opc.Ua.Client.Subscriptions
             for (int i = 0; i < count; i++)
             {
                 ct.ThrowIfCancellationRequested();
-                raw.Add(formatVersion == 0
+                SubscriptionStateSnapshot snapshot = formatVersion == 0
                     // The binary encoding is positional: the fields added
                     // since must not be read from a stream that never
                     // carried them.
                     ? decoder.ReadEncodeable<SubscriptionStateSnapshotV0>(null).ToCurrent()
-                    : decoder.ReadEncodeable<SubscriptionStateSnapshot>(null));
+                    : decoder.ReadEncodeable<SubscriptionStateSnapshot>(null);
+                if (formatVersion >= 2 && !snapshot.MonitoredItems.IsEmpty)
+                {
+                    var items = new MonitoredItemStateSnapshot[snapshot.MonitoredItems.Count];
+                    for (int j = 0; j < items.Length; j++)
+                    {
+                        items[j] = snapshot.MonitoredItems[j] with
+                        {
+                            ExactSamplingIntervalTicks = decoder.ReadInt64(null)
+                        };
+                    }
+                    snapshot = snapshot with { MonitoredItems = ArrayOf.Wrapped(items) };
+                }
+                raw.Add(snapshot);
             }
 
             var restored = new List<ISubscription>();

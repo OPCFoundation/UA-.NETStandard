@@ -199,7 +199,7 @@ namespace Opc.Ua.Vision.Client
             ArrayOf<DataValue> values = await m_operations.ReadValuesAsync(
                 toRead, cancellationToken).ConfigureAwait(false);
             int cursor = 0;
-            DataValue latestClip = DataValue.Null;
+            DataValue latestClip = new(Variant.Null, StatusCodes.BadNotSupported);
             if (!nodes[0].IsNull)
             {
                 latestClip = values[cursor++];
@@ -219,21 +219,63 @@ namespace Opc.Ua.Vision.Client
 #pragma warning restore CS8600
             }
             StatusCode statusCode = latestClip.StatusCode;
-            ByteString bytes = ByteString.Empty;
-            VisionInlineClipState state;
             if (StatusCode.IsGood(statusCode))
             {
-                if (latestClip.WrappedValue.TryGetValue(out ByteString candidate))
+                if (!latestClip.WrappedValue.TryGetValue(out ByteString bytes))
                 {
-                    bytes = candidate;
+                    statusCode = StatusCodes.BadTypeMismatch;
                 }
-                state = VisionInlineClipState.Available;
+                else if (bytes.IsEmpty)
+                {
+                    statusCode = StatusCodes.BadNoDataAvailable;
+                }
+                else
+                {
+                    return new VisionInlineClipReading(bytes, metadata, statusCode, VisionInlineClipState.Available);
+                }
             }
-            else
+            return new VisionInlineClipReading(ByteString.Empty, metadata, statusCode, ClassifyInlineState(statusCode));
+        }
+
+        /// <summary>
+        /// Reads an acquisition's descriptor and bytes together. Returns bytes only if the
+        /// envelope's acquisition identity, size, source timestamp and declared digest verify.
+        /// </summary>
+        /// <param name="clipEndpointNodeId">The clip endpoint to read.</param>
+        /// <param name="cancellationToken">Cancels the operation.</param>
+        /// <exception cref="ArgumentException"><paramref name="clipEndpointNodeId"/> is null.</exception>
+        public async Task<VisionClipEnvelopeReading> ReadLatestClipEnvelopeAsync(
+            NodeId clipEndpointNodeId, CancellationToken cancellationToken = default)
+        {
+            if (clipEndpointNodeId.IsNull)
             {
-                state = ClassifyInlineState(statusCode);
+                throw new ArgumentException("Clip endpoint NodeId must not be null.", nameof(clipEndpointNodeId));
             }
-            return new VisionInlineClipReading(bytes, metadata, statusCode, state);
+            NodeId node = await m_operations.ResolveChildAsync(
+                clipEndpointNodeId, Perception.BrowseNames.LatestClipEnvelope, cancellationToken).ConfigureAwait(false);
+            if (node.IsNull)
+            {
+                return new VisionClipEnvelopeReading(
+                    null, StatusCodes.BadNotSupported, VisionInlineClipState.InlineDisabled);
+            }
+            ArrayOf<DataValue> values = await m_operations.ReadValuesAsync([node], cancellationToken)
+                .ConfigureAwait(false);
+            DataValue value = values[0];
+            if (!StatusCode.IsGood(value.StatusCode))
+            {
+                return new VisionClipEnvelopeReading(null, value.StatusCode, ClassifyInlineState(value.StatusCode));
+            }
+            if (!value.WrappedValue.TryGetStructure<VisionClipEnvelopeDataType>(
+                m_operations.Session.MessageContext, out VisionClipEnvelopeDataType? envelope))
+            {
+                return new VisionClipEnvelopeReading(null, StatusCodes.BadTypeMismatch, VisionInlineClipState.Faulted);
+            }
+            if (!VisionClipEnvelopeIntegrity.Matches(envelope) || value.SourceTimestamp != envelope.Image.Timestamp)
+            {
+                return new VisionClipEnvelopeReading(
+                    null, StatusCodes.BadSecurityChecksFailed, VisionInlineClipState.Faulted);
+            }
+            return new VisionClipEnvelopeReading(envelope, value.StatusCode, VisionInlineClipState.Available);
         }
 
         /// <summary>
@@ -335,17 +377,29 @@ namespace Opc.Ua.Vision.Client
             VisionStreamProtocolEnum preferredProtocol,
             CancellationToken cancellationToken = default)
         {
-            if (profileName is null)
-            {
-                throw new ArgumentNullException(nameof(profileName));
-            }
-            (VisionStreamSessionDataType session, NodeId _) = await m_proxy
-                .GetStreamEndpointAsync(
-                    streamEndpointNodeId,
-                    profileName,
-                    preferredProtocol,
-                    cancellationToken).ConfigureAwait(false);
+            (VisionStreamSessionDataType session, _) = await GetStreamEndpointCoreAsync(
+                streamEndpointNodeId, profileName, preferredProtocol, cancellationToken).ConfigureAwait(false);
             return session;
+        }
+
+        /// <summary>
+        /// Obtains a stream lease and returns the endpoint actually selected by the server.
+        /// </summary>
+        /// <param name="streamEndpointNodeId">The requested endpoint, or null NodeId for server selection.</param>
+        /// <param name="profileName">The requested profile name, or empty for the selected endpoint's default.</param>
+        /// <param name="preferredProtocol">The preferred out-of-band protocol.</param>
+        /// <param name="cancellationToken">Cancels the operation.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="profileName"/> is null.</exception>
+        /// <exception cref="ServiceResultException">The server refused the call.</exception>
+        public async Task<VisionStreamLeaseResult> GetStreamLeaseAsync(
+            NodeId streamEndpointNodeId,
+            string profileName,
+            VisionStreamProtocolEnum preferredProtocol,
+            CancellationToken cancellationToken = default)
+        {
+            (VisionStreamSessionDataType session, NodeId endpoint) = await GetStreamEndpointCoreAsync(
+                streamEndpointNodeId, profileName, preferredProtocol, cancellationToken).ConfigureAwait(false);
+            return new VisionStreamLeaseResult(session, endpoint);
         }
 
         /// <summary>
@@ -389,6 +443,20 @@ namespace Opc.Ua.Vision.Client
                 streamEndpointNodeId,
                 clipEndpointNodeId,
                 cancellationToken).AsTask();
+        }
+
+        private ValueTask<(VisionStreamSessionDataType Session, NodeId SelectedEndpoint)> GetStreamEndpointCoreAsync(
+            NodeId streamEndpointNodeId,
+            string profileName,
+            VisionStreamProtocolEnum preferredProtocol,
+            CancellationToken cancellationToken)
+        {
+            if (profileName is null)
+            {
+                throw new ArgumentNullException(nameof(profileName));
+            }
+            return m_proxy.GetStreamEndpointAsync(
+                streamEndpointNodeId, profileName, preferredProtocol, cancellationToken);
         }
 
         private static VisionInlineClipState ClassifyInlineState(StatusCode statusCode)

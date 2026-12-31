@@ -212,7 +212,7 @@ namespace Opc.Ua.OpenUsd.Client
         /// </summary>
         internal const int MaxPrimPathLength = 4096;
 
-        private static bool IsValidPrimPath(string primPath)
+        internal static bool IsValidPrimPath(string primPath)
         {
             if (string.IsNullOrEmpty(primPath) || primPath.Length > MaxPrimPathLength)
             {
@@ -239,7 +239,7 @@ namespace Opc.Ua.OpenUsd.Client
         /// </summary>
         /// <param name="propertyName"></param>
         /// <returns></returns>
-        private static bool IsValidPropertyName(string propertyName)
+        internal static bool IsValidPropertyName(string propertyName)
         {
             if (string.IsNullOrEmpty(propertyName))
             {
@@ -561,6 +561,10 @@ namespace Opc.Ua.OpenUsd.Client
 
         private static (string UsdType, string Value) FormatValue(string prop, Variant value)
         {
+            if (value.TryGetValue(out int integer))
+            {
+                return ("int", integer.ToString(CultureInfo.InvariantCulture));
+            }
             if (value.TryGetValue(out ArrayOf<float> colour) && colour.Count >= 3)
             {
                 string body = "(" + F(colour[0]) + ", " + F(colour[1]) + ", " + F(colour[2]) + ")";

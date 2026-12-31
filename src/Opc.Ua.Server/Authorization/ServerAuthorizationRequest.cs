@@ -6,7 +6,7 @@ using System;
 namespace Opc.Ua.Server
 {
     /// <summary>
-    /// One question to an <see cref="IServerAuthorizationPolicy"/>: the decision, the application it
+    /// One question to an <see cref="IServerAuthorizationPolicy"/>: the decision, the object it
     /// targets and, for decisions owned by a companion component, that component's standard rule.
     /// </summary>
     /// <remarks>
@@ -33,11 +33,12 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Creates a request for a decision that targets an application and carries the standard
+        /// Creates a request for a decision that targets an object and carries the standard
         /// rule of the component that owns the decision.
         /// </summary>
         /// <param name="decision">The decision.</param>
-        /// <param name="applicationId">The application the operation targets, or <see cref="NodeId.Null"/>.</param>
+        /// <param name="applicationId">The application or companion object the operation targets,
+        /// or <see cref="NodeId.Null"/>.</param>
         /// <param name="standardRule">
         /// The owning component's standard rule, or <see langword="null"/> to use the server's rule.
         /// </param>
@@ -57,7 +58,7 @@ namespace Opc.Ua.Server
         public ServerAuthorizationDecision Decision { get; }
 
         /// <summary>
-        /// The application the operation targets (for example the GDS application record), or
+        /// The operation target (for example the GDS application record, Registry object or AI deployment), or
         /// <see cref="NodeId.Null"/>.
         /// </summary>
         public NodeId ApplicationId { get; }

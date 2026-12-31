@@ -16,11 +16,6 @@ namespace Opc.Ua.Robotics.Server
         public string InstanceNamespaceUri { get; set; } = "urn:opcfoundation:robot-intent:instances";
 
         /// <summary>
-        /// Gets or sets the specification version reported on Server/RobotIntent.
-        /// </summary>
-        public string SpecificationVersion { get; set; } = "0.1.0";
-
-        /// <summary>
         /// Validates the option values.
         /// </summary>
         public void Validate()
@@ -30,12 +25,6 @@ namespace Opc.Ua.Robotics.Server
                 throw new ArgumentException(
                     "A non-empty Robot Intent instance namespace URI is required.",
                     nameof(InstanceNamespaceUri));
-            }
-            if (string.IsNullOrWhiteSpace(SpecificationVersion))
-            {
-                throw new ArgumentException(
-                    "A non-empty Robot Intent specification version is required.",
-                    nameof(SpecificationVersion));
             }
         }
     }

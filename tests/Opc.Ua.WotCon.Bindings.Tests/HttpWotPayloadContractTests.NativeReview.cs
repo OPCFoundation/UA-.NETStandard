@@ -353,7 +353,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 new WotInvokeRequest([new Variant((ushort)7)], context)).ConfigureAwait(false);
 
             Assert.That(harness.SendCount, Is.EqualTo(1));
-            Assert.That(Encoding.UTF8.GetString(harness.Body.Span), Is.EqualTo("custom non-JSON request"));
+            Assert.That(harness.BodyText, Is.EqualTo("custom non-JSON request"));
             codec.Verify(value => value.DecodeArguments(
                 response, It.IsAny<WotPayloadDescriptor>(), context, It.IsAny<WotBindingBounds>()), Times.Once);
             codec.Verify(value => value.Encode(It.IsAny<Variant>(), It.IsAny<WotPayloadDescriptor>()), Times.Never);

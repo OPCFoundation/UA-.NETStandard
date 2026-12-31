@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Opc.Ua.AI.Inference
 {
@@ -22,10 +24,14 @@ namespace Opc.Ua.AI.Inference
         /// </summary>
         Anonymous,
 
-        /// <summary>A shared secret presented as a key.</summary>
+        /// <summary>
+        /// A shared secret presented as a key.
+        /// </summary>
         ApiKey,
 
-        /// <summary>A token obtained from an authorization service.</summary>
+        /// <summary>
+        /// A token obtained from an authorization service.
+        /// </summary>
         BearerToken,
 
         /// <summary>
@@ -62,7 +68,9 @@ namespace Opc.Ua.AI.Inference
     /// </remarks>
     public sealed class InferenceBackendOptions
     {
-        /// <summary>Configuration section this binds from.</summary>
+        /// <summary>
+        /// Configuration section this binds from.
+        /// </summary>
         public const string SectionName = "InferenceBackend";
 
         /// <summary>
@@ -108,13 +116,19 @@ namespace Opc.Ua.AI.Inference
         /// </summary>
         public string EndpointUri { get; set; } = "http://localhost:5273/";
 
-        /// <summary>Path of the chat completions operation.</summary>
+        /// <summary>
+        /// Path of the chat completions operation.
+        /// </summary>
         public string ChatCompletionsPath { get; set; } = "v1/chat/completions";
 
-        /// <summary>Path probed to establish reachability.</summary>
+        /// <summary>
+        /// Path probed to establish reachability.
+        /// </summary>
         public string ProbePath { get; set; } = "v1/models";
 
-        /// <summary>How the Server authenticates itself.</summary>
+        /// <summary>
+        /// How the Server authenticates itself.
+        /// </summary>
         public BackendAuthentication Authentication { get; set; } = BackendAuthentication.Anonymous;
 
         /// <summary>
@@ -124,10 +138,14 @@ namespace Opc.Ua.AI.Inference
         /// </summary>
         public string CredentialReference { get; set; } = string.Empty;
 
-        /// <summary>Header an API key is presented in.</summary>
+        /// <summary>
+        /// Header an API key is presented in.
+        /// </summary>
         public string ApiKeyHeader { get; set; } = "api-key";
 
-        /// <summary>Directory a credential Secret is mounted at.</summary>
+        /// <summary>
+        /// Directory a credential Secret is mounted at.
+        /// </summary>
         public string CredentialDirectory { get; set; } = "/var/run/secrets/ai";
 
         /// <summary>
@@ -157,7 +175,33 @@ namespace Opc.Ua.AI.Inference
         /// </summary>
         public uint MaxInlinePayloadSize { get; set; } = 65536;
 
-        /// <summary>Models this backend offers.</summary>
-        public IList<BackendModel> Models { get; } = new List<BackendModel>();
+        /// <summary>
+        /// Models this backend offers.
+        /// </summary>
+        public IList<BackendModel> Models => m_models;
+
+        /// <summary>
+        /// Additional exact, case-sensitive names the backend may report for the configured deployment model.
+        /// Only list aliases for the same model version and artifact.
+        /// </summary>
+        public ISet<string> AcceptedModelAliases => m_acceptedModelAliases;
+
+        /// <summary>
+        /// Takes an owned copy for provider admission, including mutable model metadata.
+        /// </summary>
+        internal InferenceBackendOptions Snapshot()
+        {
+            var snapshot = (InferenceBackendOptions)MemberwiseClone();
+            snapshot.m_acceptedModelAliases = new HashSet<string>(AcceptedModelAliases, StringComparer.Ordinal);
+            snapshot.m_models = Models.Select(model => model with
+            {
+                Capabilities = model.Capabilities.ToArray(),
+                Digest = model.Digest.ToArray()
+            }).ToList();
+            return snapshot;
+        }
+
+        private IList<BackendModel> m_models = new List<BackendModel>();
+        private HashSet<string> m_acceptedModelAliases = new(StringComparer.Ordinal);
     }
 }

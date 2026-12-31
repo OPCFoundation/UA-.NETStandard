@@ -3,18 +3,44 @@
 
 using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Opc.Ua;
 using Opc.Ua.OpenUsd;
+using Opc.Ua.OpenUsd.Samples;
 using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.Server;
+using Opc.Ua.Server.Hosting;
 using ReferenceTypeIds = Opc.Ua.ReferenceTypeIds;
 
 namespace Vision.BinPickingCell
 {
+    /// <summary>
+    /// Registers the hosted stage for the bin-picking sample.
+    /// </summary>
+    internal static class BinPickingOpenUsdHosting
+    {
+        /// <summary>
+        /// The camera stage and its palletizer, including the nested gripper reference.
+        /// </summary>
+        internal static SampleOpenUsdStage Stage { get; } = new("bin-picking", "CellStage",
+            [
+                ("stage.usda", ["palletizer-arm.usda", "palletizer-gripper.usda"]),
+                ("palletizer-arm.usda", []),
+                ("palletizer-gripper.usda", ["gripper.usda"]),
+                ("gripper.usda", [])
+            ], rootResource: "Cell.usda");
+
+        /// <summary>
+        /// Adds the sample's Registry and hosted stage.
+        /// </summary>
+        public static IOpcUaServerBuilder AddBinPickingOpenUsd(this IOpcUaServerBuilder builder)
+        {
+            return Stage.Register(builder);
+        }
+    }
+
     /// <summary>
     /// Publishes the OpenUSD representation for the bin-picking cell.
     /// </summary>
@@ -22,58 +48,9 @@ namespace Vision.BinPickingCell
     {
         private async ValueTask MaterialiseOpenUsdFacilityAsync(CancellationToken cancellationToken)
         {
-            try
-            {
-                ushort ns = Manager.Context.NamespaceUris.GetIndexOrAppend(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-                OpenUsdRootState root = SystemContext.CreateInstanceOfOpenUsdRootType(
-                    null!, new QualifiedName("OpenUSD", ns));
-                root.NodeId = new NodeId("OpenUSD", InstanceNamespaceIndex);
-
-                FolderState stages = root.Stages ?? root.CreateOrReplaceStages(SystemContext, null);
-                _ = root.Representations ?? root.CreateOrReplaceRepresentations(SystemContext, null);
-
-                m_cellStage = SystemContext.CreateInstanceOfOpenUsdStageType(
-                    stages, new QualifiedName("BinPickingCellStage", ns));
-                m_cellStage.ReferenceTypeId = ReferenceTypeIds.Organizes;
-                stages.AddChild(m_cellStage);
-                m_cellStage.CreateOrReplaceRootLayerIdentifier(SystemContext, null).Value = RootLayerIdentifier;
-
-                List<ServedAsset> servedAssets = LoadServedAssets();
-                byte[] rootLayerBytes = servedAssets.Find(a => a.Kind == OpenUsdAssetKindEnum.RootLayer)!.Bytes;
-                byte[] digest;
-#pragma warning disable CA1850 // Prefer static HashData (net48/netstandard2.0 compatibility)
-                using (var sha = System.Security.Cryptography.SHA256.Create())
-                {
-                    digest = sha.ComputeHash(rootLayerBytes);
-                }
-#pragma warning restore CA1850
-                if (m_cellStage.RootLayerDigest != null)
-                {
-                    m_cellStage.RootLayerDigest.Value = (ByteString)digest;
-                }
-                if (m_cellStage.RootLayerDigestAlgorithm != null)
-                {
-                    m_cellStage.RootLayerDigestAlgorithm.Value = OpenUsdDigestAlgorithmEnum.Sha256;
-                }
-
-                root.AddReference(ReferenceTypeIds.HasComponent, true, Opc.Ua.ObjectIds.Server);
-                UsdAssetDelivery.AttachStageAssets(SystemContext, m_cellStage, ns, servedAssets, "bin-picking");
-                SystemContext.AssignInstanceChildNodeIds(root);
-                _ = await Manager.AddressSpace.AddNodeAsync(
-                    root,
-                    new AddNodeOptions { NodeIds = NodeIdAssignment.Assign },
-                    cancellationToken).ConfigureAwait(false);
-
-                m_openUsdRoot = root;
-                await LinkOpenUsdRootToServerAsync(cancellationToken).ConfigureAwait(false);
-                m_logger.MaterialisedOpenUsdFacility(root.NodeId, m_cellStage.NodeId);
-            }
-            catch (Exception ex)
-            {
-                m_cellStage = null;
-                m_openUsdRoot = null;
-                m_logger.OpenUsdFacilityFailed(ex);
-            }
+            (m_openUsdRoot, m_cellStage) = await BinPickingOpenUsdHosting.Stage
+                .PublishAsync(m_openUsdMounts, cancellationToken).ConfigureAwait(false);
+            m_logger.MaterialisedOpenUsdFacility(m_openUsdRoot.NodeId, m_cellStage.NodeId);
         }
 
         /// <summary>
@@ -250,7 +227,6 @@ namespace Vision.BinPickingCell
 
             foreach (OpenUsdRepresentationState representation in representations)
             {
-                OrganiseRepresentation(representation);
                 if (partRepresentations.Contains(representation))
                 {
                     // Rides into the address space inside the part-state folder below;
@@ -263,52 +239,15 @@ namespace Vision.BinPickingCell
                     cancellationToken).ConfigureAwait(false);
             }
             await AddPartStateAsync(cancellationToken).ConfigureAwait(false);
+            if (m_openUsdRoot?.Representations is { } registry)
+            {
+                foreach (OpenUsdRepresentationState representation in representations)
+                {
+                    await Manager.AddressSpace.AddReferenceAsync(representation.NodeId, ReferenceTypeIds.Organizes,
+                        true, registry.NodeId, cancellationToken).ConfigureAwait(false);
+                }
+            }
             m_logger.MaterialisedRepresentations(representations.Count);
-        }
-
-        private static List<ServedAsset> LoadServedAssets()
-        {
-            return
-            [
-                new("stage.usda", OpenUsdAssetKindEnum.RootLayer, ReadEmbeddedAsset("Cell.usda")),
-                new(
-                    "palletizer-arm.usda",
-                    OpenUsdAssetKindEnum.Reference,
-                    ReadEmbeddedAsset("palletizer-arm.usda")),
-                new(
-                    "palletizer-gripper.usda",
-                    OpenUsdAssetKindEnum.Reference,
-                    ReadEmbeddedAsset("palletizer-gripper.usda")),
-                new("gripper.usda", OpenUsdAssetKindEnum.Reference, ReadEmbeddedAsset("gripper.usda"))
-            ];
-        }
-
-        private static byte[] ReadEmbeddedAsset(string resourceName)
-        {
-            using Stream? stream = typeof(BinPickingRobotCell).Assembly.GetManifestResourceStream(resourceName);
-            if (stream == null)
-            {
-                return [];
-            }
-            using var memory = new MemoryStream();
-            stream.CopyTo(memory);
-            return memory.ToArray();
-        }
-
-        private async ValueTask LinkOpenUsdRootToServerAsync(CancellationToken cancellationToken)
-        {
-            if (m_openUsdRoot == null)
-            {
-                return;
-            }
-            IReference[] references =
-            [
-                new NodeStateReference(ReferenceTypeIds.HasComponent, false, m_openUsdRoot.NodeId)
-            ];
-            await Manager.Context.AddressSpace.AddReferencesAsync(
-                Opc.Ua.ObjectIds.Server,
-                references,
-                cancellationToken).ConfigureAwait(false);
         }
 
         private OpenUsdRepresentationState AttachRepresentation(NodeState owner, string primPath, ushort ns)
@@ -321,17 +260,6 @@ namespace Vision.BinPickingCell
             rep.CreateOrReplaceStage(SystemContext, null).Value = m_cellStage!.NodeId;
             rep.CreateOrReplacePrimPath(SystemContext, null).Value = primPath;
             return rep;
-        }
-
-        private void OrganiseRepresentation(OpenUsdRepresentationState rep)
-        {
-            FolderState? registry = m_openUsdRoot?.Representations;
-            if (registry == null)
-            {
-                return;
-            }
-            registry.AddReference(ReferenceTypeIds.Organizes, false, rep.NodeId);
-            rep.AddReference(ReferenceTypeIds.Organizes, true, registry.NodeId);
         }
 
         private OpenUsdLiveBindingState CreateBinding(
@@ -384,8 +312,6 @@ namespace Vision.BinPickingCell
             return new Guid(guidBytes);
         }
 
-        private const string RootLayerIdentifier = "stage.usda";
-
         /// <summary>
         /// The prim a part's world position drives. Mirrors the Parts scope in Cell.usda.
         /// </summary>
@@ -414,11 +340,6 @@ namespace Vision.BinPickingCell
             Level = LogLevel.Information,
             Message = "Materialised OpenUSD facility (root {RootId}, stage {StageId}).")]
         public static partial void MaterialisedOpenUsdFacility(this ILogger logger, NodeId rootId, NodeId stageId);
-
-        [LoggerMessage(EventId = BinPickingCellEventIds.OpenUsdRepresentation + 2,
-            Level = LogLevel.Error,
-            Message = "Failed to materialise the OpenUSD facility.")]
-        public static partial void OpenUsdFacilityFailed(this ILogger logger, Exception exception);
 
         [LoggerMessage(EventId = BinPickingCellEventIds.OpenUsdRepresentation + 3,
             Level = LogLevel.Information,

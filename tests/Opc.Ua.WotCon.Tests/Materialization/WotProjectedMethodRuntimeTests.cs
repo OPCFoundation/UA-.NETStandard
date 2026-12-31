@@ -152,7 +152,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 }
                 """;
 
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "resource-one", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(document));
 
             Assert.That(request.ProjectedAffordances.Count, Is.EqualTo(1));
@@ -433,7 +433,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                   "actions": {
                     "run": {
                       "uav:id": "nsu=urn:local;s=GeneratedRun",
-                      "uav:resolvedFrom": "urn:source:td#/actions/run",
+                      "wot:resolvedFrom": "urn:source:td#/actions/run",
                       "forms": [{
                         "href": "opc.tcp://source.example:4840",
                         "op": "invokeaction",

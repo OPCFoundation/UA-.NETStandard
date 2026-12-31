@@ -108,9 +108,9 @@ namespace Opc.Ua.WotCon.Server.Registry
             {
                 return ReferenceEquals(left, right) ||
                     (left is not null &&
-                    right is not null &&
+                        right is not null &&
                         left.OriginUri == right.OriginUri &&
-                    left.ServerUri == right.ServerUri &&
+                        left.ServerUri == right.ServerUri &&
                         left.RegistryNodeId == right.RegistryNodeId);
             }
 
@@ -127,11 +127,8 @@ namespace Opc.Ua.WotCon.Server.Registry
             public WotDependencySnapshot.ValidatedGraph Read(
                 DependencySnapshotDto observation)
             {
-                if (observation.GraphIndex is not { } index)
-                {
-                    return Parse(observation.Edges, observation.Targets);
-                }
-                if (observation.Edges is not null ||
+                if (observation.GraphIndex is not { } index ||
+                    observation.Edges is not null ||
                     observation.Targets is not null ||
                     graphs is null ||
                     index < 0 ||

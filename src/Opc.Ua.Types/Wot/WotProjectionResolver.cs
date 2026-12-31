@@ -3,8 +3,10 @@
 
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -18,7 +20,7 @@ namespace Opc.Ua.Wot
     /// <summary>
     /// Resolves a projection document (OPC 10101-2) into a resolved
     /// view: an ordinary Thing Description or Thing Model that carries no
-    /// <c>uav:projection</c> marker, so a consumer needs no projection support
+    /// <c>wot:projection</c> marker, so a consumer needs no projection support
     /// to use it. The view combines source selections with local definitions,
     /// with local definitions taking precedence by affordance name.
     /// </summary>
@@ -29,7 +31,7 @@ namespace Opc.Ua.Wot
     /// <see cref="WotNodeSetConverter"/> does. The four carriage rules of
     /// forms, security, anchors and context carriage rules are applied to the
     /// selected affordances, and every resolved affordance records its origin in
-    /// <c>uav:resolvedFrom</c>.
+    /// <c>wot:resolvedFrom</c>.
     /// </remarks>
     public sealed partial class WotProjectionResolver
     {
@@ -77,10 +79,22 @@ namespace Opc.Ua.Wot
         /// <exception cref="ArgumentNullException">
         /// <paramref name="document"/> is <c>null</c>.
         /// </exception>
-        public async ValueTask<WotConversionResult<WotDocument>> ResolveAsync(
+        public ValueTask<WotConversionResult<WotDocument>> ResolveAsync(
             WotDocument document,
             WotResolutionContext? resolutionContext = null,
             CancellationToken cancellationToken = default)
+        {
+            return ResolveAtAsync(document, null, resolutionContext, cancellationToken);
+        }
+
+        /// <summary>
+        /// Resolves a projection whose acquired document location is known to the caller.
+        /// </summary>
+        internal async ValueTask<WotConversionResult<WotDocument>> ResolveAtAsync(
+            WotDocument document,
+            string? documentLocation,
+            WotResolutionContext? resolutionContext,
+            CancellationToken cancellationToken)
         {
             if (document is null)
             {
@@ -94,7 +108,7 @@ namespace Opc.Ua.Wot
                     diagnostics,
                     WotDiagnosticCode.ValidationError,
                     "The document is not a projection document; it carries no " +
-                    "uav:projection marker and needs no resolution.");
+                    "wot:projection marker and needs no resolution.");
                 return new WotConversionResult<WotDocument>(null, diagnostics);
             }
 
@@ -110,22 +124,25 @@ namespace Opc.Ua.Wot
             var supportOnly = new List<(WotAffordanceKind Kind, string Name)>();
             var callReceivers = new List<(string Name, string Receiver, string Endpoint)>();
             var callComponentOf = new List<(string Name, string Json)>();
+            ImmutableDictionary<(WotAffordanceKind, string), (string, string)>.Builder immediateSelections =
+                ImmutableDictionary.CreateBuilder<(WotAffordanceKind, string), (string, string)>();
 
             byte[]? bytes = await ResolveViewAsync(
                 document,
                 projection,
-                null,
+                documentLocation,
                 resolving,
                 context,
                 diagnostics,
                 cancellationToken,
                 supportOnly,
                 callReceivers,
-                callComponentOf).ConfigureAwait(false);
+                callComponentOf,
+                immediateSelections).ConfigureAwait(false);
 
             await CheckOrganizingAcyclicAsync(
                 projection,
-                EffectiveBase(document, null),
+                EffectiveBase(document, documentLocation),
                 context,
                 diagnostics,
                 cancellationToken).ConfigureAwait(false);
@@ -139,6 +156,7 @@ namespace Opc.Ua.Wot
                     view = WotDocument.Parse(bytes, m_options);
 #pragma warning restore CA2000
                     view.MarkSupportOnly(supportOnly);
+                    view.CaptureProjectionSelections(immediateSelections.ToImmutable());
                     view.CaptureSourceCallReceivers(callReceivers);
                     view.CaptureSourceCallComponentOf(callComponentOf);
                 }
@@ -168,20 +186,39 @@ namespace Opc.Ua.Wot
             CancellationToken cancellationToken,
             List<(WotAffordanceKind Kind, string Name)>? supportOnly = null,
             List<(string Name, string Receiver, string Endpoint)>? callReceivers = null,
-            List<(string Name, string Json)>? callComponentOf = null)
+            List<(string Name, string Json)>? callComponentOf = null,
+            ImmutableDictionary<(WotAffordanceKind, string), (string, string)>.Builder? immediateSelections = null)
         {
             int errorsAtEntry = CountErrors(diagnostics);
             var openDocuments = new List<WotDocument>();
             try
             {
                 string projectionOrigin = documentLocation ?? projectionDocument.Id ?? string.Empty;
-                if (!ValidateContexts(projectionDocument, diagnostics) ||
+                if (!RejectUncapturedMemberBindings(projection, diagnostics, cancellationToken) ||
+                    !ValidateContexts(projectionDocument, diagnostics) ||
                     !ValidatePredicateIdentities(projectionDocument, projection, projectionOrigin, diagnostics) ||
                     !ValidateSecurityDefinitions(projectionDocument, context.Options.MaxDepth, diagnostics))
                 {
                     return null;
                 }
                 string projectionBase = EffectiveBase(projectionDocument, documentLocation);
+                string manifestBase = documentLocation ?? projectionBase;
+                ArrayOf<WotProjectionReference> references = projection.References;
+                int[] referenceOwner = new int[references.Count];
+                for (int jj = 0; jj < references.Count; jj++)
+                {
+                    referenceOwner[jj] = FindSourceIndex(
+                        projection.Sources, SplitDocumentPart(references[jj].Reference), manifestBase);
+                    if (referenceOwner[jj] < 0)
+                    {
+                        AddError(
+                            diagnostics,
+                            WotDiagnosticCode.ProjectionSourceUnresolved,
+                            "A wot:ref selector must target a document declared in wot:projects.",
+                            references[jj].Reference);
+                        return null;
+                    }
+                }
                 int count = projection.Sources.Count;
                 var sources = new ResolvedSource?[count];
                 for (int ii = 0; ii < count; ii++)
@@ -189,7 +226,7 @@ namespace Opc.Ua.Wot
                     cancellationToken.ThrowIfCancellationRequested();
                     sources[ii] = await ResolveSourceAsync(
                         projection.Sources[ii],
-                        ResolveHref(projectionBase, projection.Sources[ii].Href),
+                        ResolveHref(manifestBase, projection.Sources[ii].Href),
                         resolving,
                         context,
                         diagnostics,
@@ -209,34 +246,9 @@ namespace Opc.Ua.Wot
                     CopyScheme(null, name, projectionDocument, projectionOrigin, selection, diagnostics);
                 }
 
-                ArrayOf<WotProjectionReference> references = projection.References;
-                int[] referenceOwner = new int[references.Count];
-                for (int jj = 0; jj < references.Count; jj++)
-                {
-                    referenceOwner[jj] = FindSourceIndex(
-                        projection.Sources,
-                        SplitDocumentPart(references[jj].Reference),
-                        projectionBase);
-                    if (referenceOwner[jj] < 0)
-                    {
-                        AddError(
-                            diagnostics,
-                            WotDiagnosticCode.ProjectionSourceUnresolved,
-                            "A projection-selection reference shall target a document declared in uav:projects.",
-                            references[jj].Reference);
-                    }
-                }
-
                 foreach (WotProjectionLocalAffordance local in projection.LocalAffordances)
                 {
                     selection.Claim(local.AffordanceKind, local.Name);
-                }
-                for (int jj = 0; jj < references.Count; jj++)
-                {
-                    if (referenceOwner[jj] == -1)
-                    {
-                        selection.Claim(references[jj].AffordanceKind, references[jj].Name);
-                    }
                 }
 
                 for (int ii = 0; ii < count; ii++)
@@ -273,15 +285,6 @@ namespace Opc.Ua.Wot
                 {
                     AddLocalAffordance(local.AffordanceKind, local.Name, local.Definition,
                         localSource, selection, diagnostics);
-                }
-                for (int jj = 0; jj < references.Count; jj++)
-                {
-                    if (referenceOwner[jj] == -1)
-                    {
-                        WotProjectionReference local = references[jj];
-                        AddLocalAffordance(local.AffordanceKind, local.Name, local.Annotations,
-                            localSource, selection, diagnostics);
-                    }
                 }
 
                 if (CountErrors(diagnostics) > errorsAtEntry)
@@ -360,6 +363,10 @@ namespace Opc.Ua.Wot
                 {
                     return null;
                 }
+                if (!TryRetainVerifiedManifestPins(root, selection, diagnostics))
+                {
+                    return null;
+                }
                 if (supportOnly is not null)
                 {
                     foreach (ResolvedAffordance member in selection.Members)
@@ -391,6 +398,17 @@ namespace Opc.Ua.Wot
                             action.Source.Document, action.Definition, out string componentOf))
                         {
                             callComponentOf.Add((action.Name, componentOf));
+                        }
+                    }
+                }
+                if (immediateSelections is not null)
+                {
+                    foreach (ResolvedAffordance member in selection.Members)
+                    {
+                        if (!ReferenceEquals(member.Source, localSource))
+                        {
+                            immediateSelections.Add((member.Kind, member.Name),
+                                (member.Source.DocumentHref, member.SourceName));
                         }
                     }
                 }
@@ -531,7 +549,7 @@ namespace Opc.Ua.Wot
                 AddError(
                     diagnostics,
                     WotDiagnosticCode.ProjectionDigestMismatch,
-                    $"The uav:sourceDigest of source '{source.SourceName}' does " +
+                    $"The wot:sourceDigest of source '{source.SourceName}' does " +
                     "not match the retrieved bytes.",
                     href);
                 return null;
@@ -556,6 +574,12 @@ namespace Opc.Ua.Wot
                 return null;
             }
             openDocuments.Add(document);
+            if (WotProjection.HasRetiredControls(document))
+            {
+                AddError(diagnostics, WotDiagnosticCode.ProjectionManifestInvalid,
+                    "A source document cannot use retired projection controls.", href);
+                return null;
+            }
             if (!MatchesSourceMediaType(source, document))
             {
                 AddError(
@@ -827,8 +851,8 @@ namespace Opc.Ua.Wot
                 return comparison != 0
                     ? comparison
                     : WotCodePointComparer.Instance.Compare(
-                        SourceAffordanceName(left.Reference),
-                        SourceAffordanceName(right.Reference));
+                        SourceAffordanceName(left.Pointer),
+                        SourceAffordanceName(right.Pointer));
             });
             return owned;
         }
@@ -849,15 +873,13 @@ namespace Opc.Ua.Wot
 
         /// <summary>
         /// Gets the affordance's own name in the source, which is the last
-        /// token of the <c>tm:ref</c> JSON Pointer and the final tie-break of
+        /// token of the <c>wot:ref</c> JSON Pointer and the final tie-break of
         /// OPC 10101-2.
         /// </summary>
-        private static string SourceAffordanceName(string reference)
+        private static string SourceAffordanceName(string pointer)
         {
-            int separator = reference.LastIndexOf('/', StringComparison.Ordinal);
-            return separator >= 0 && separator + 1 < reference.Length
-                ? reference[(separator + 1)..]
-                : reference;
+            int separator = pointer.LastIndexOf('/', StringComparison.Ordinal);
+            return UnescapeAffordanceName(pointer[(separator + 1)..]);
         }
 
         private static void SelectEnumerated(
@@ -866,13 +888,11 @@ namespace Opc.Ua.Wot
             Selection selection,
             List<WotDiagnostic> diagnostics)
         {
-            string pointer = SplitPointer(reference.Reference);
-            string prefix = "/" + MapName(reference.AffordanceKind) + "/";
-            if (!pointer.StartsWith(prefix, StringComparison.Ordinal) ||
-                pointer.IndexOf('/', prefix.Length, StringComparison.Ordinal) >= 0 ||
-                !WotDocument.TryEvaluatePointer(
+            string pointer = reference.Pointer;
+            if (!WotDocument.TryEvaluatePointer(
                     source.Document.RootElement, pointer, out JsonElement definition) ||
-                definition.ValueKind != JsonValueKind.Object)
+                definition.ValueKind != JsonValueKind.Object ||
+                IsNestedEventDefinition(reference.AffordanceKind, definition))
             {
                 AddError(
                     diagnostics,
@@ -908,10 +928,8 @@ namespace Opc.Ua.Wot
                     diagnostics,
                     WotDiagnosticCode.ProjectionAnnotationNotPermitted,
                     $"The projected affordance '{reference.Name}' carries '{member}' and is " +
-                    $"selected from the source-routed source '{source.Source.Href}'. A member " +
-                    "selected from a source-routed source shall not carry forms or security of " +
-                    "its own; the source's own form is carried and absolutized instead " +
-                    "(WoT Binding Sections 12.4 and 12.5).",
+                    $"selected from source '{source.Source.Href}' with source routing. " +
+                    "Only projection routing permits host forms, security or event identity mode.",
                     reference.Reference);
                 return;
             }
@@ -925,7 +943,8 @@ namespace Opc.Ua.Wot
                 target.Remove("forms");
                 target.Remove("security");
             }
-            MergeAnnotation(target, reference.Annotations, sourceRouting, source, definition, selection, diagnostics);
+            MergeAnnotation(target, reference.Annotations, sourceRouting, source, definition, selection,
+                "/" + MapName(reference.AffordanceKind) + "/" + EscapePointer(reference.Name), diagnostics);
             if (sourceRouting)
             {
                 TransformForms(target, source, selection, diagnostics);
@@ -938,7 +957,16 @@ namespace Opc.Ua.Wot
             StampProvenance(target, source, definition, pointer, diagnostics);
             selection.Add(
                 reference.AffordanceKind, reference.Name, target, source,
-                UnescapeAffordanceName(pointer[prefix.Length..]), definition, enumerated: true);
+                SourceAffordanceName(pointer), definition, enumerated: true);
+        }
+
+        private static bool IsNestedEventDefinition(WotAffordanceKind kind, JsonElement definition)
+        {
+            return kind == WotAffordanceKind.Event &&
+                definition.ValueKind == JsonValueKind.Object &&
+                definition.TryGetProperty("@id", out _) &&
+                definition.TryGetProperty("@type", out JsonElement types) &&
+                ElementTokens(types).Any(token => token is "uav:eventType" or "uav:conditionType");
         }
 
         private static void SelectBulk(
@@ -946,37 +974,41 @@ namespace Opc.Ua.Wot
             Selection selection,
             List<WotDiagnostic> diagnostics)
         {
-            var candidates = new List<(WotAffordanceKind Kind, string Name, JsonElement Definition)>();
+            var candidates = new List<(WotAffordanceKind Kind, string Name, string ViewName, JsonElement Definition)>();
             foreach ((WotAffordanceKind kind, string name, JsonElement definition)
                 in EnumerateAffordances(source.Document))
             {
-                candidates.Add((kind, name, definition));
+                if (IsNestedEventDefinition(kind, definition))
+                {
+                    continue;
+                }
+                string viewName = string.IsNullOrEmpty(source.Source.NamePrefix)
+                    ? name
+                    : source.Source.NamePrefix + WotProjectionUppercase.ToUpperFirst(name);
+                candidates.Add((kind, name, viewName, definition));
             }
 
             // OPC 10101-2: within one source and group, by affordance kind,
             // then by the name the selection takes in the view, then by the
             // affordance's own name in the source. The last key is what makes
-            // the order total, because uav:namePrefix upper-cases the first
-            // character of the source name and so gives 'serialNumber' and
+            // the order total, because wot:namePrefix upper-cases the first
+            // code point of the source name and so gives 'serialNumber' and
             // 'SerialNumber' the same name in the view.
-            candidates.Sort((left, right) =>
+            candidates.Sort(static (left, right) =>
             {
                 int comparison = KindRank(left.Kind).CompareTo(KindRank(right.Kind));
                 if (comparison != 0)
                 {
                     return comparison;
                 }
-                comparison = WotCodePointComparer.Instance.Compare(
-                    ApplyPrefix(source.Source, left.Name),
-                    ApplyPrefix(source.Source, right.Name));
+                comparison = WotCodePointComparer.Instance.Compare(left.ViewName, right.ViewName);
                 return comparison != 0
                     ? comparison
                     : WotCodePointComparer.Instance.Compare(left.Name, right.Name);
             });
 
-            foreach ((WotAffordanceKind kind, string name, JsonElement definition) in candidates)
+            foreach ((WotAffordanceKind kind, string name, string viewName, JsonElement definition) in candidates)
             {
-                string viewName = ApplyPrefix(source.Source, name);
                 if (!selection.IsClaimed(kind, viewName) &&
                     !MatchesSource(source, kind, name, definition, selection, diagnostics))
                 {
@@ -1125,16 +1157,68 @@ namespace Opc.Ua.Wot
             string pointer,
             List<WotDiagnostic> diagnostics)
         {
-            if (definition.TryGetProperty("uav:resolvedFrom", out JsonElement provenance) &&
-                (provenance.ValueKind != JsonValueKind.String || string.IsNullOrEmpty(provenance.GetString())))
+            const string term = "wot:resolvedFrom";
+            if (!definition.TryGetProperty(term, out JsonElement provenance))
             {
-                AddError(diagnostics, WotDiagnosticCode.ProjectionSourceUnresolved,
-                    "A selected affordance's uav:resolvedFrom must be a non-empty reference.",
-                    source.DocumentHref + "#" + pointer);
+                int nameStart = pointer.LastIndexOf('/', StringComparison.Ordinal) + 1;
+                value[term] =
+                    source.DocumentHref + "#" + pointer[..nameStart] + EncodeUriComponent(pointer[nameStart..]);
                 return;
             }
-            // OPC 10101-2: the reference the selection was made by, not the ultimate origin.
-            value["uav:resolvedFrom"] = source.DocumentHref + "#" + pointer;
+
+            if (provenance.ValueKind == JsonValueKind.String && provenance.GetString() is string reference)
+            {
+                string fragment = SplitPointer(reference);
+                string origin = ResolveHref(source.DocumentHref, SplitDocumentPart(reference));
+                if (HasScheme(origin) &&
+                    Uri.TryCreate(origin, UriKind.Absolute, out Uri? uri) &&
+                    uri.IsWellFormedOriginalString() &&
+                    uri.Fragment.Length == 0 &&
+                    IsProvenancePointer(fragment))
+                {
+                    value[term] = origin + "#" + fragment;
+                    return;
+                }
+            }
+            AddError(diagnostics, WotDiagnosticCode.ProjectionSourceUnresolved,
+                "A selected affordance's wot:resolvedFrom must identify an original document and JSON Pointer.",
+                source.DocumentHref + "#" + pointer);
+        }
+
+        private static bool IsProvenancePointer(string fragment)
+        {
+            for (int index = 0; index < fragment.Length; index++)
+            {
+                if (fragment[index] == '%')
+                {
+                    if (index + 2 >= fragment.Length ||
+                        !Uri.IsHexDigit(fragment[index + 1]) ||
+                        !Uri.IsHexDigit(fragment[index + 2]))
+                    {
+                        return false;
+                    }
+                    index += 2;
+                }
+                else if (fragment[index] == '#' ||
+                    char.IsWhiteSpace(fragment[index]) ||
+                    char.IsControl(fragment[index]))
+                {
+                    return false;
+                }
+            }
+            string pointer = Uri.UnescapeDataString(fragment);
+            if (!pointer.StartsWith('/', StringComparison.Ordinal))
+            {
+                return false;
+            }
+            for (int index = 0; index < pointer.Length; index++)
+            {
+                if (pointer[index] == '~' && (++index >= pointer.Length || pointer[index] is not ('0' or '1')))
+                {
+                    return false;
+                }
+            }
+            return true;
         }
 
         private static string UnescapeAffordanceName(string token)
@@ -1144,9 +1228,7 @@ namespace Opc.Ua.Wot
 
         /// <summary>
         /// Gets whether a projection's annotation on a declared affordance
-        /// carries a transport member - <c>forms</c> or <c>security</c> - which
-        /// only a <c>projection</c>-routed source may state
-        /// (WoT Binding Sections 12.4 and 12.5).
+        /// carries a member that only a projection-routed selection may state.
         /// </summary>
         private static bool CarriesTransportAnnotation(JsonElement annotations, out string member)
         {
@@ -1162,21 +1244,23 @@ namespace Opc.Ua.Wot
                     member = "security";
                     return true;
                 }
+                if (annotations.TryGetProperty("uav:eventIdentityMode", out _))
+                {
+                    member = "uav:eventIdentityMode";
+                    return true;
+                }
             }
             member = string.Empty;
             return false;
         }
 
         /// <summary>
-        /// Merges the members a projection annotated a declared affordance
-        /// with, honouring the closed set of OPC 10101-2.
+        /// Merges admitted annotations while preserving the original meaning of vendor keys.
         /// </summary>
         /// <remarks>
         /// The set is checked again here, and not only where the projection is
         /// parsed, because this is the step that would otherwise write a
-        /// restated schema member over the source's own. A member outside the
-        /// set is dropped rather than merged; the parse reported it, so the
-        /// caller already knows it was there.
+        /// restated schema member over the source's own.
         /// </remarks>
         private static void MergeAnnotation(
             JsonObject target,
@@ -1185,6 +1269,7 @@ namespace Opc.Ua.Wot
             ResolvedSource source,
             JsonElement sourceDefinition,
             Selection selection,
+            string pointer,
             List<WotDiagnostic> diagnostics)
         {
             if (annotations.ValueKind != JsonValueKind.Object)
@@ -1193,9 +1278,19 @@ namespace Opc.Ua.Wot
             }
             foreach (JsonProperty member in annotations.EnumerateObject())
             {
-                if (string.Equals(member.Name, "tm:ref", StringComparison.Ordinal) ||
-                    !WotProjection.IsPermittedAnnotation(member.Name))
+                if (string.Equals(member.Name, "wot:ref", StringComparison.Ordinal))
                 {
+                    continue;
+                }
+                if (!WotProjection.IsPermittedAnnotation(member.Name))
+                {
+                    if (TryReadVendorAnnotation(
+                        selection.Document, annotations, member.Name, out string prefix, out string namespaceIri) &&
+                        !CarryVendorAnnotation(target, source, sourceDefinition, member, prefix, namespaceIri,
+                            pointer + "/" + EscapePointer(member.Name), diagnostics))
+                    {
+                        return;
+                    }
                     continue;
                 }
                 if (string.Equals(member.Name, "@type", StringComparison.Ordinal))
@@ -1207,17 +1302,6 @@ namespace Opc.Ua.Wot
                         return;
                     }
                     target["@type"] = types;
-                    continue;
-                }
-                if (member.Name == "uav:semanticId" && member.Value.ValueKind == JsonValueKind.String)
-                {
-                    if (!TryPrepareAnnotationIdentity(
-                        member.Value.GetString()!, false, source, sourceDefinition,
-                        selection, annotations, diagnostics, out string identity))
-                    {
-                        return;
-                    }
-                    target[member.Name] = identity;
                     continue;
                 }
                 if (sourceRouting &&
@@ -1503,7 +1587,7 @@ namespace Opc.Ua.Wot
                         // The variable closure reconciles duplicate declarations before copying their owned schemas.
                         root[member.Name] = CloneNode(member.Value);
                         break;
-                    case "uav:projects":
+                    case "wot:projects":
                     case "properties":
                     case "actions":
                     case "events":
@@ -1527,6 +1611,77 @@ namespace Opc.Ua.Wot
             AddAffordanceMap(root, "events", selection.Events);
             QualifyProjectionSecurity(root);
             return root;
+        }
+
+        private static bool TryRetainVerifiedManifestPins(
+            JsonObject root, Selection selection, List<WotDiagnostic> diagnostics)
+        {
+            var pins = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (ResolvedAffordance member in selection.Members)
+            {
+                if (member.Source.Source.SourceDigest is not string digest)
+                {
+                    continue;
+                }
+                string href = member.Source.DocumentHref;
+                if (!HasScheme(href) ||
+                    !Uri.TryCreate(href, UriKind.Absolute, out Uri? uri) ||
+                    !uri.IsWellFormedOriginalString() ||
+                    uri.Fragment.Length != 0)
+                {
+                    AddError(diagnostics, WotDiagnosticCode.ProjectionSourceUnresolved,
+                        "A retained manifest pin requires an absolute document URI without a fragment.", href);
+                    return false;
+                }
+                if (!pins.TryAdd(href, digest) &&
+                    !string.Equals(pins[href], digest, StringComparison.OrdinalIgnoreCase))
+                {
+                    AddError(diagnostics, WotDiagnosticCode.ProjectionDigestMismatch,
+                        "Contributing manifest entries declare different verified pins for one source.", href);
+                    return false;
+                }
+            }
+            if (pins.Count == 0)
+            {
+                return true;
+            }
+
+            var links = root["links"] as JsonArray;
+            if (links is null)
+            {
+                if (root.ContainsKey("links"))
+                {
+                    AddError(diagnostics, WotDiagnosticCode.ProjectionManifestInvalid,
+                        "The plan's links must be an array to carry verified source pins.", "/links");
+                    return false;
+                }
+                links = new JsonArray();
+                root["links"] = links;
+            }
+            foreach (JsonNode? link in links)
+            {
+                if (link is JsonObject entry &&
+                    entry["rel"] is JsonValue relationship &&
+                    relationship.TryGetValue(out string? rel) &&
+                    rel == "wot:resolvedSource")
+                {
+                    AddError(diagnostics, WotDiagnosticCode.ProjectionManifestInvalid,
+                        "Authored resolved-source links cannot establish verified manifest pins.", "/links");
+                    return false;
+                }
+            }
+            var orderedUris = new List<string>(pins.Keys);
+            orderedUris.Sort(WotCodePointComparer.Instance);
+            foreach (string href in orderedUris)
+            {
+                links.Add(new JsonObject
+                {
+                    ["rel"] = "wot:resolvedSource",
+                    ["href"] = href,
+                    ["wot:sourceDigest"] = pins[href]
+                });
+            }
+            return true;
         }
 
         private static void AddAffordanceMap(
@@ -1630,15 +1785,6 @@ namespace Opc.Ua.Wot
                 return PredicateMatch.Mismatch;
             }
             bool unknown = false;
-            if (filter.SemanticId is not null)
-            {
-                PredicateMatch match = HasSemanticId(definition, filter, source, selection);
-                if (match == PredicateMatch.Mismatch)
-                {
-                    return match;
-                }
-                unknown = match == PredicateMatch.Unknown;
-            }
             if (!filter.TypeTokens.IsNull)
             {
                 for (int ii = 0; ii < filter.TypeTokens.Count; ii++)
@@ -1655,18 +1801,6 @@ namespace Opc.Ua.Wot
             return unknown ? PredicateMatch.Unknown : PredicateMatch.Match;
         }
 
-        private static PredicateMatch HasSemanticId(
-            JsonElement definition, WotProjectionFilter filter, ResolvedSource source,
-            Selection selection)
-        {
-            return definition.TryGetProperty(
-                    "uav:semanticId", out JsonElement value) &&
-                value.ValueKind == JsonValueKind.String
-                ? MatchesSemanticIdentity(
-                    value.GetString()!, filter.SemanticId!, false, definition, filter, source, selection)
-                : PredicateMatch.Mismatch;
-        }
-
         private static PredicateMatch HasTypeToken(
             JsonElement definition, string token, WotProjectionFilter filter, ResolvedSource source,
             Selection selection)
@@ -1678,7 +1812,7 @@ namespace Opc.Ua.Wot
             if (types.ValueKind == JsonValueKind.String)
             {
                 return MatchesSemanticIdentity(
-                    types.GetString()!, token, true, definition, filter, source, selection);
+                    types.GetString()!, token, definition, filter, source, selection);
             }
             bool unknown = false;
             if (types.ValueKind == JsonValueKind.Array)
@@ -1688,7 +1822,7 @@ namespace Opc.Ua.Wot
                     if (item.ValueKind == JsonValueKind.String)
                     {
                         PredicateMatch match = MatchesSemanticIdentity(
-                            item.GetString()!, token, true, definition, filter, source, selection);
+                            item.GetString()!, token, definition, filter, source, selection);
                         if (match == PredicateMatch.Match)
                         {
                             return match;
@@ -1701,14 +1835,14 @@ namespace Opc.Ua.Wot
         }
 
         private static PredicateMatch MatchesSemanticIdentity(
-            string sourceValue, string predicateValue, bool vocabulary, JsonElement definition,
+            string sourceValue, string predicateValue, JsonElement definition,
             WotProjectionFilter filter, ResolvedSource source, Selection selection)
         {
             if (!TryExpandSemanticIdentity(
-                    predicateValue, selection.Document, filter.ContextOwner, selection.DocumentHref, vocabulary,
+                    predicateValue, selection.Document, filter.ContextOwner, selection.DocumentHref, true,
                     out string expected) ||
                 !TryExpandSemanticIdentity(
-                    sourceValue, source.Document, definition, source.DocumentHref, vocabulary, out string actual))
+                    sourceValue, source.Document, definition, source.DocumentHref, true, out string actual))
             {
                 return PredicateMatch.Unknown;
             }
@@ -1723,14 +1857,9 @@ namespace Opc.Ua.Wot
             {
                 foreach (WotProjectionFilter filter in source.Filters)
                 {
-                    if (filter.SemanticId is not null &&
-                        !Validate(filter.SemanticId, false, filter.ContextOwner))
-                    {
-                        return false;
-                    }
                     foreach (string token in filter.TypeTokens)
                     {
-                        if (!Validate(token, true, filter.ContextOwner))
+                        if (!Validate(token, filter.ContextOwner))
                         {
                             return false;
                         }
@@ -1739,9 +1868,9 @@ namespace Opc.Ua.Wot
             }
             return true;
 
-            bool Validate(string value, bool vocabulary, JsonElement owner)
+            bool Validate(string value, JsonElement owner)
             {
-                if (TryExpandSemanticIdentity(value, document, owner, origin, vocabulary, out _))
+                if (TryExpandSemanticIdentity(value, document, owner, origin, true, out _))
                 {
                     return true;
                 }
@@ -1990,8 +2119,7 @@ namespace Opc.Ua.Wot
             var array = new JsonArray();
             foreach (string token in ElementTokens(types))
             {
-                if (!string.Equals(
-                        token, WotVocabulary.ProjectionAnnotation, StringComparison.Ordinal))
+                if (!WotProjection.IsProjectionMarker(token))
                 {
                     array.Add(JsonValue.Create(token));
                 }
@@ -2328,35 +2456,18 @@ namespace Opc.Ua.Wot
                 .Replace("/", "~1", StringComparison.Ordinal);
         }
 
-        private static string ApplyPrefix(WotProjectionManifestSource source, string name)
-        {
-            return string.IsNullOrEmpty(source.NamePrefix)
-                ? name
-                : source.NamePrefix + UpperFirst(name);
-        }
-
-        private static string UpperFirst(string name)
-        {
-            if (name.Length == 0)
-            {
-                return name;
-            }
-            int length = char.IsSurrogatePair(name, 0) ? 2 : 1;
-            return name[..length].ToUpperInvariant() + name[length..];
-        }
-
         private static string Qualify(string? sourceName, string schemeName)
         {
             return sourceName is null
-                ? "q:p:" + EncodeSecurityName(schemeName)
-                : "q:s:" + EncodeSecurityName(sourceName) + ":" + EncodeSecurityName(schemeName);
+                ? "q:p:" + EncodeUriComponent(schemeName)
+                : "q:s:" + EncodeUriComponent(sourceName) + ":" + EncodeUriComponent(schemeName);
         }
 
         /// <summary>
         /// Percent-encodes exact UTF-8 names, preserving only RFC 3986 unreserved bytes.
         /// </summary>
-        /// <param name="name">The security-name component.</param>
-        private static string EncodeSecurityName(string name)
+        /// <param name="name">The name to encode.</param>
+        private static string EncodeUriComponent(string name)
         {
             var encoded = new StringBuilder();
             foreach (byte value in Encoding.UTF8.GetBytes(name))

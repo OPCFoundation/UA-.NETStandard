@@ -24,7 +24,7 @@ namespace Opc.Ua.XRegistry.Server
     /// Deliberately left unsealed: subclassing is the server-side extension seam a domain registry
     /// uses to serve its own companion model on top of the base one.
     /// </remarks>
-    public class XRegistryRegistrationNodeManager : AsyncCustomNodeManager
+    public partial class XRegistryRegistrationNodeManager : AsyncCustomNodeManager
     {
         /// <summary>
         /// Initializes the registration node manager for the registry namespace.
@@ -40,7 +40,7 @@ namespace Opc.Ua.XRegistry.Server
                 server,
                 configuration,
                 server.Telemetry.CreateLogger<XRegistryRegistrationNodeManager>(),
-                (options ?? new XRegistryServerOptions()).RegistryNamespaceUri)
+                RegistrationNamespaces(options))
         {
             XRegistryServerOptions opts = options ?? new XRegistryServerOptions();
             opts.Validate();
@@ -57,12 +57,28 @@ namespace Opc.Ua.XRegistry.Server
             m_maxConcurrentUploads = opts.MaxConcurrentUploads;
             m_maxResourceBytes = opts.MaxResourceBytes;
             m_maxRegisteredResources = opts.MaxRegisteredResources;
+            m_allowAnonymousWrite = opts.AllowAnonymousWrite;
             m_requireEncryptionForReads = opts.RequireEncryptionForReads;
             m_eventsEnabled = opts.EventsEnabled;
             m_eventSourceUrl = opts.EventSourceUrl;
             m_groupsAttributeName = opts.GroupsAttributeName;
             m_resourcesAttributeName = opts.ResourcesAttributeName;
             m_resourceDocumentAttributeName = opts.ResourceDocumentAttributeName;
+            m_registrationModel = opts.RegistrationModel;
+            m_registrationMount = opts.RegistrationMount;
+            if ((m_registrationModel is null) == (m_registrationMount is null))
+            {
+                throw new ArgumentException("Supply either a standalone Registration model or a facility mount.",
+                    nameof(options));
+            }
+            m_registryKey = XRegistryEntityKey.CreateRegistry(m_registryId);
+            if (m_registrationMount is null)
+            {
+                m_groupsKey = XRegistryCollectionKey.ForGroups(m_registryKey, m_groupsAttributeName);
+            }
+            m_stateStore = opts.StateStore;
+            m_admissionPolicy = opts.FederationAdmissionPolicy;
+            m_groupPolicy = opts.GroupAdmissionPolicy;
         }
 
         /// <summary>
@@ -77,6 +93,12 @@ namespace Opc.Ua.XRegistry.Server
                 .AddNodes(static context => new NodeStateCollection().AddOpcUaXRegistry(context))
                 .Configure(InitializeRegistryAsync)
                 .OnActivated(CompleteStartupAsync);
+            if (m_registrationMount is { } mount)
+            {
+                definition.AddNodes(mount.FacilityNodes)
+                    .OnInstanceOf<RegistryState>(mount.RegistryType,
+                        (_, registry) => ValidateMountedInstance(registry), includeSubtypes: false);
+            }
         }
 
         /// <summary>
@@ -137,7 +159,14 @@ namespace Opc.Ua.XRegistry.Server
         {
             ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
 
-            await CreateRegistryRootAsync(ns, cancellationToken).ConfigureAwait(false);
+            if (m_registrationMount is { } mount)
+            {
+                BindMountedRegistry(mount, ns);
+            }
+            else
+            {
+                await CreateRegistryRootAsync(ns, cancellationToken).ConfigureAwait(false);
+            }
             if (m_eventsEnabled && m_registry is not null)
             {
                 m_eventEmitter = new XRegistryEventEmitter(SystemContext, m_eventSourceUrl);
@@ -243,15 +272,12 @@ namespace Opc.Ua.XRegistry.Server
 
             registry.NodeId = new NodeId(XRegistryWellKnown.RegistryObject, ns);
             registry.DisplayName = new LocalizedText(m_registryBrowseName);
+            BindRegistrationTypes(registry);
 
-            // Everything except RegistryId is Optional on the type, so the factory does not
-            // materialize it — including the group lifecycle Methods this manager binds.
-            registry.AddSpecVersion(SystemContext)
-                .AddXid(SystemContext)
-                .AddEpoch(SystemContext)
-                .AddCreatedAt(SystemContext)
-                .AddModifiedAt(SystemContext)
-                .AddCreateGroup(SystemContext)
+            // SpecVersion, Xid, Epoch, CreatedAt and ModifiedAt are Mandatory on the type, so the
+            // factory materializes them. The group lifecycle Methods this manager binds and Labels
+            // are Optional and have to be added explicitly.
+            registry.AddCreateGroup(SystemContext)
                 .AddGetOrCreateGroup(SystemContext)
                 .AddLabels(SystemContext);
             BindAttributeMethods(
@@ -276,6 +302,9 @@ namespace Opc.Ua.XRegistry.Server
             registry.GetOrCreateGroup?.OnCall = (c, m, o, groupId) =>
                 OnGetOrCreateGroupAsync(c.SystemContext, m, o, groupId, c.CancellationToken);
 
+            var projection = new XRegistryGroupProjection(SystemContext, registry, m_registryKey);
+            projection.ApplyRegistry(m_specVersion, 1u);
+            m_groupCollection = projection.AddCollection(StandaloneGroupsKey, NextInstanceId());
             await AddressSpace.AddNodeAsync(registry, cancellationToken)
                 .ConfigureAwait(false);
             m_registry = registry;
@@ -293,12 +322,11 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
-            if (!IsWriteChannelSecure(context))
+            ServiceResult access = await AuthorizeWriteAsync(context, objectId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
             {
-                return new CreateGroupMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                };
+                return new CreateGroupMethodStateResult { ServiceResult = access };
             }
             if (string.IsNullOrEmpty(groupId))
             {
@@ -307,11 +335,23 @@ namespace Opc.Ua.XRegistry.Server
                     ServiceResult = StatusCodes.BadInvalidArgument
                 };
             }
+            if (m_registrationMount is not null)
+            {
+                return new CreateGroupMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+            }
+            if (!IsEntityIdentifier(groupId))
+            {
+                return new CreateGroupMethodStateResult { ServiceResult = StatusCodes.BadInvalidArgument };
+            }
 
             GroupState created;
             List<XRegistryEventChange>? changes;
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
+                if (m_registry?.NodeId != objectId)
+                {
+                    return new CreateGroupMethodStateResult { ServiceResult = StatusCodes.BadNodeIdUnknown };
+                }
                 if (m_groups.ContainsKey(groupId))
                 {
                     return new CreateGroupMethodStateResult
@@ -343,12 +383,11 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
-            if (!IsWriteChannelSecure(context))
+            ServiceResult access = await AuthorizeWriteAsync(context, objectId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
             {
-                return new GetOrCreateGroupMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                };
+                return new GetOrCreateGroupMethodStateResult { ServiceResult = access };
             }
             if (string.IsNullOrEmpty(groupId))
             {
@@ -357,11 +396,23 @@ namespace Opc.Ua.XRegistry.Server
                     ServiceResult = StatusCodes.BadInvalidArgument
                 };
             }
+            if (m_registrationMount is not null)
+            {
+                return new GetOrCreateGroupMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+            }
+            if (!IsEntityIdentifier(groupId))
+            {
+                return new GetOrCreateGroupMethodStateResult { ServiceResult = StatusCodes.BadInvalidArgument };
+            }
 
             GroupState created;
             List<XRegistryEventChange>? changes;
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
+                if (m_registry?.NodeId != objectId)
+                {
+                    return new GetOrCreateGroupMethodStateResult { ServiceResult = StatusCodes.BadNodeIdUnknown };
+                }
                 if (m_groups.TryGetValue(groupId, out GroupState? existing))
                 {
                     return new GetOrCreateGroupMethodStateResult
@@ -397,17 +448,15 @@ namespace Opc.Ua.XRegistry.Server
         {
             ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
             GroupState group = SystemContext.CreateInstanceOfGroupType(
-                m_registry!,
+                m_groupCollection!,
                 new QualifiedName(groupId, ns));
 
-            group.NodeId = new NodeId(m_nextInstanceId++, ns);
-            group.DisplayName = new LocalizedText(groupId);
-            group.ReferenceTypeId = ReferenceTypeIds.Organizes;
+            group.TypeDefinitionId = m_groupType;
 
-            // The resource lifecycle Methods and the metadata below are Optional on the type, so
-            // they have to be materialized explicitly.
-            group.AddXid(SystemContext)
-                .AddEpoch(SystemContext)
+            // The GroupId is the Name of the BrowseName and Xid is Mandatory. The resource
+            // lifecycle Methods and the metadata below are Optional on the type, so they have to
+            // be materialized explicitly.
+            group.AddEpoch(SystemContext)
                 .AddCreatedAt(SystemContext)
                 .AddModifiedAt(SystemContext)
                 .AddCreateResource(SystemContext)
@@ -419,7 +468,6 @@ namespace Opc.Ua.XRegistry.Server
                 () => group.Epoch,
                 () => CaptureGroupLabelsUpdatedLocked(group));
 
-            SetValue(group.GroupId, groupId);
             SetValue(group.Xid, GroupSubject(groupId));
             SetValue(group.Epoch, 1u);
             SetValue(group.CreatedAt, DateTimeUtc.Now);
@@ -429,7 +477,7 @@ namespace Opc.Ua.XRegistry.Server
                 group.EventNotifier = EventNotifiers.SubscribeToEvents;
             }
 
-            m_registry?.AddChild(group);
+            AttachRegistrationGroup(groupId, group);
             if (m_eventsEnabled && m_registry is not null)
             {
                 m_registry.AddReference(
@@ -441,7 +489,20 @@ namespace Opc.Ua.XRegistry.Server
                     true,
                     m_registry.NodeId);
             }
-            await AddressSpace.AddNodeAsync(group, cancellationToken).ConfigureAwait(false);
+            bool published = false;
+            try
+            {
+                await AddressSpace.AddNodeAsync(group, cancellationToken).ConfigureAwait(false);
+                published = true;
+            }
+            finally
+            {
+                if (!published)
+                {
+                    m_registry?.RemoveReference(ReferenceTypeIds.HasNotifier, false, group.NodeId);
+                    ScheduleNodeDeletionLocked(group);
+                }
+            }
             m_groups[groupId] = group;
 
             group.CreateResource?.OnCall = (c, m, o, resourceId, versionId, requestFileOpen) =>
@@ -449,9 +510,8 @@ namespace Opc.Ua.XRegistry.Server
             group.GetOrCreateResource?.OnCall = (c, m, o, resourceId, versionId, requestFileOpen) =>
                 OnGetOrCreateResourceAsync(c.SystemContext, m, o, resourceId, versionId, requestFileOpen, c.CancellationToken);
             m_groupsByNodeId[group.NodeId] = group;
-            group.Delete?.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
-                    ? OnDeleteGroupAsync(group, epoch, ctx.CancellationToken)
-                    : InsecureDelete();
+            group.Delete?.OnCall = (ctx, m, id, epoch) =>
+                DeleteAuthorizedAsync(ctx, group, epoch, OnDeleteGroupAsync);
             return group;
         }
 
@@ -470,14 +530,6 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
-            if (!IsWriteChannelSecure(context))
-            {
-                return new CreateResourceMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                };
-            }
-
             (ServiceResult result, ResourceState? resource, uint fileHandle, string assigned, bool _) =
                 await CreateResourceCoreAsync(
                         objectId,
@@ -512,14 +564,6 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
-            if (!IsWriteChannelSecure(context))
-            {
-                return new GetOrCreateResourceMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                };
-            }
-
             (ServiceResult result, ResourceState? resource, uint fileHandle, string assigned, bool created) =
                 await CreateResourceCoreAsync(
                         objectId,
@@ -554,11 +598,22 @@ namespace Opc.Ua.XRegistry.Server
             ISystemContext context,
             CancellationToken cancellationToken)
         {
+            ServiceResult access = await AuthorizeWriteAsync(context, groupNodeId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
+            {
+                return (access, null, 0u, string.Empty, false);
+            }
             if (requestFileOpen && IsRemoteSessionless(context))
             {
                 return Failed(StatusCodes.BadSessionIdInvalid);
             }
             if (string.IsNullOrEmpty(resourceId))
+            {
+                return Failed(StatusCodes.BadInvalidArgument);
+            }
+            if (!IsEntityIdentifier(resourceId) ||
+                (!string.IsNullOrEmpty(versionId) && !IsEntityIdentifier(versionId)))
             {
                 return Failed(StatusCodes.BadInvalidArgument);
             }
@@ -584,6 +639,12 @@ namespace Opc.Ua.XRegistry.Server
                     string assigned = versionId;
                     if (string.IsNullOrEmpty(assigned))
                     {
+                        if (getOrCreate &&
+                            m_logicalResources.ContainsKey(logicalKey) &&
+                            DefaultVersionFileLocked(logicalKey) is null)
+                        {
+                            return Failed(StatusCodes.BadNotFound);
+                        }
                         assigned = getOrCreate &&
                             m_defaultVersions.TryGetValue(logicalKey, out string? defaultVersion)
                                 ? defaultVersion
@@ -720,44 +781,50 @@ namespace Opc.Ua.XRegistry.Server
             string versionId)
         {
             var identity = new ResourceIdentityKey(group.NodeId, resourceId);
-            bool newLogical = !m_logicalResources.TryGetValue(identity, out ResourceState? logical);
+            bool newLogical = !m_logicalResources.TryGetValue(identity, out ResourceState? existingLogical);
+            ResourceState logical;
+            ResourceState? firstExact = null;
             if (newLogical)
             {
-                logical = CreateResourceNode(
-                    group,
-                    resourceId,
-                    resourceId,
-                    string.Empty,
-                    ResourceSubject(new ResourceKey(group.NodeId, resourceId, string.Empty)));
-                logical.AddVersions(SystemContext);
-                logical.Versions!.NodeId = new NodeId(m_nextInstanceId++, logical.NodeId.NamespaceIndex);
-                logical.Delete!.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
-                    ? OnDeleteLogicalResourceAsync(logical, epoch, ctx.CancellationToken)
-                    : InsecureDelete();
+                (logical, firstExact) = AttachFirstRegistrationVersion(group, resourceId, versionId);
+            }
+            else
+            {
+                logical = existingLogical!;
             }
 
-            ResourceState resource = CreateResourceNode(
-                logical!.Versions!,
+            ResourceState resource =
+                firstExact ??
+                CreateResourceNode(
+                logical.Versions!,
                 versionId,
-                resourceId,
                 versionId,
                 VersionSubject(new ResourceKey(group.NodeId, resourceId, versionId)));
-            resource.Delete!.OnCall = (ctx, m, id, epoch) => IsWriteChannelSecure(ctx.SystemContext)
-                ? OnDeleteResourceAsync(resource, epoch, ctx.CancellationToken)
-                : InsecureDelete();
             bool published = false;
             try
             {
                 if (newLogical)
                 {
-                    group.AddChild(logical);
+                    ConfigureResourceNode(logical, string.Empty, logical.Xid!.Value);
+                    ConfigureResourceNode(resource, versionId, resource.Xid!.Value);
+                    logical.Delete!.OnCall = (ctx, m, id, epoch) =>
+                        DeleteAuthorizedAsync(ctx, logical, epoch, OnDeleteLogicalResourceAsync);
+                }
+                resource.Delete!.OnCall = (ctx, m, id, epoch) =>
+                    DeleteAuthorizedAsync(ctx, resource, epoch, OnDeleteResourceAsync);
+                if (newLogical)
+                {
+                    AddResourceNotifier(logical, resource);
                     AddResourceNotifier(group, logical);
                     await AddressSpace.AddNodeAsync(logical).ConfigureAwait(false);
                     m_logicalResources.Add(identity, logical);
                 }
-                logical.Versions!.AddChild(resource);
-                AddResourceNotifier(logical, resource);
-                await AddressSpace.AddNodeAsync(resource).ConfigureAwait(false);
+                if (!newLogical)
+                {
+                    logical.Versions!.AddChild(resource);
+                    AddResourceNotifier(logical, resource);
+                    await AddressSpace.AddNodeAsync(resource).ConfigureAwait(false);
+                }
                 published = true;
                 return resource;
             }
@@ -780,7 +847,6 @@ namespace Opc.Ua.XRegistry.Server
         private ResourceState CreateResourceNode(
             BaseInstanceState parent,
             string browseName,
-            string resourceId,
             string versionId,
             string xid)
         {
@@ -790,26 +856,39 @@ namespace Opc.Ua.XRegistry.Server
             resource.NodeId = new NodeId(m_nextInstanceId++, ns);
             resource.DisplayName = new LocalizedText(browseName);
             resource.ReferenceTypeId = ReferenceTypeIds.Organizes;
-            resource.AddVersionId(SystemContext)
-                .AddFormat(SystemContext)
+            resource.TypeDefinitionId = m_resourceType;
+            resource.BrowseName = new QualifiedName(browseName, (ushort)SystemContext.NamespaceUris
+                .GetIndex(XRegistryWellKnown.XRegistryNamespaceUri));
+            ConfigureResourceNode(resource, versionId, xid);
+            return resource;
+        }
+
+        private void ConfigureResourceNode(ResourceState resource, string versionId, string xid)
+        {
+            if (string.IsNullOrEmpty(versionId))
+            {
+                resource.AddVersionId(SystemContext)
+                    .AddMetaEpoch(SystemContext)
+                    .AddMetaLabels(SystemContext)
+                    .AddMetaCreatedAt(SystemContext)
+                    .AddMetaModifiedAt(SystemContext);
+            }
+            resource.AddFormat(SystemContext)
                 .AddContentType(SystemContext)
-                .AddXid(SystemContext)
                 .AddEpoch(SystemContext)
                 .AddCreatedAt(SystemContext)
                 .AddModifiedAt(SystemContext)
                 .AddDelete(SystemContext)
-                .AddLabels(SystemContext)
-                .AddMetaEpoch(SystemContext)
-                .AddMetaLabels(SystemContext)
-                .AddMetaCreatedAt(SystemContext)
-                .AddMetaModifiedAt(SystemContext);
+                .AddLabels(SystemContext);
             BindAttributeMethods(
                 resource.Labels,
                 () => resource.Epoch,
                 () => CaptureVersionLabelsUpdatedLocked(resource));
-            BindMetaAttributeMethods(resource);
+            if (string.IsNullOrEmpty(versionId))
+            {
+                BindMetaAttributeMethods(resource);
+            }
 
-            SetValue(resource.ResourceId, resourceId);
             SetValue(resource.VersionId, versionId);
             SetValue(resource.Xid, xid);
             SetValue(resource.Epoch, 1u);
@@ -822,7 +901,6 @@ namespace Opc.Ua.XRegistry.Server
             }
 
             BindFileMethods(resource);
-            return resource;
         }
 
         private void AddResourceNotifier(NodeState parent, ResourceState resource)
@@ -949,7 +1027,7 @@ namespace Opc.Ua.XRegistry.Server
                 changes?.Add(FromSource(
                     new XRegistryEventChange(
                         XRegistryEventKind.GroupUpdated,
-                        GroupSubject(group.GroupId!.Value),
+                        GroupSubject(GroupIdOf(group)),
                         group.NodeId,
                         epoch,
                         Changed: CollectionChanged(m_resourcesAttributeName)),
@@ -984,6 +1062,11 @@ namespace Opc.Ua.XRegistry.Server
                 if (!IsEpochCurrent(group.Epoch, expectedEpoch))
                 {
                     return new DeleteMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
+                }
+                if (m_durableGroups.Contains(GroupIdOf(group)))
+                {
+                    // Durable Group withdrawal is not implemented; deleting only the node would be undone on restart.
+                    return new DeleteMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
                 }
 
                 if (m_eventsEnabled)
@@ -1024,11 +1107,8 @@ namespace Opc.Ua.XRegistry.Server
                     }
                 }
 
-                string deletedGroupId = group.GroupId?.Value ?? string.Empty;
-                if (group.GroupId?.Value is string groupId)
-                {
-                    m_groups.Remove(groupId);
-                }
+                string deletedGroupId = GroupIdOf(group);
+                m_groups.Remove(deletedGroupId);
                 m_groupsByNodeId.Remove(group.NodeId);
                 if (m_registry is not null)
                 {
@@ -1119,8 +1199,10 @@ namespace Opc.Ua.XRegistry.Server
                     m_defaultVersions.Remove(logicalKey);
                     if (m_logicalResources.Remove(logicalKey, out ResourceState? logical))
                     {
-                        logical.Parent?.RemoveReference(
-                            ReferenceTypeIds.HasNotifier, false, logical.NodeId);
+                        if (logical.Parent is ResourceCollectionState { Parent: GroupState owner })
+                        {
+                            owner.RemoveReference(ReferenceTypeIds.HasNotifier, false, logical.NodeId);
+                        }
                         ScheduleNodeDeletionLocked(logical);
                     }
                 }
@@ -1171,12 +1253,8 @@ namespace Opc.Ua.XRegistry.Server
         {
             resource.Open?.OnCall = (ctx, m, id, mode) =>
                     OnFileOpenAsync(resource, mode, ctx.SystemContext, ctx.CancellationToken);
-            resource.Write?.OnCall = (ctx, m, id, handle, data) => IsWriteChannelSecure(ctx.SystemContext)
-                    ? OnFileWriteAsync(resource, handle, data, ctx.SystemContext, ctx.CancellationToken)
-                    : new ValueTask<WriteMethodStateResult>(new WriteMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                    });
+            resource.Write?.OnCall = (ctx, m, id, handle, data) =>
+                OnFileWriteAsync(resource, handle, data, ctx.SystemContext, ctx.CancellationToken);
             resource.Read?.OnCall = (ctx, m, id, handle, length) => IsReadChannelSecure(ctx.SystemContext)
                     ? OnFileReadAsync(resource, handle, length, ctx.SystemContext, ctx.CancellationToken)
                     : new ValueTask<ReadMethodStateResult>(new ReadMethodStateResult
@@ -1231,6 +1309,20 @@ namespace Opc.Ua.XRegistry.Server
                 return Failed(StatusCodes.BadInvalidArgument);
             }
 
+            if (wantsWrite)
+            {
+                ServiceResult access = await AuthorizeWriteAsync(context, resource.NodeId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (!ServiceResult.IsGood(access))
+                {
+                    return new OpenMethodStateResult { ServiceResult = access };
+                }
+            }
+            else if (!IsReadChannelSecure(context))
+            {
+                return Failed(StatusCodes.BadSecurityModeInsufficient);
+            }
+
             uint handle = 0;
             ResourceState version;
             bool handleReturned = false;
@@ -1238,10 +1330,6 @@ namespace Opc.Ua.XRegistry.Server
             {
                 await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
                 {
-                    if (wantsWrite ? !IsWriteChannelSecure(context) : !IsReadChannelSecure(context))
-                    {
-                        return Failed(StatusCodes.BadSecurityModeInsufficient);
-                    }
                     if (!TryResolveVersionLocked(resource, out ResourceState? resolved))
                     {
                         return Failed(StatusCodes.BadNodeIdUnknown);
@@ -1270,7 +1358,8 @@ namespace Opc.Ua.XRegistry.Server
                             append,
                             out handle,
                             reading: wantsRead,
-                            file: resource))
+                            file: resource,
+                            stageErase: erase))
                         {
                             return Failed(StatusCodes.BadNotWritable);
                         }
@@ -1388,6 +1477,12 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
+            ServiceResult access = await AuthorizeWriteAsync(context, resource.NodeId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
+            {
+                return new WriteMethodStateResult { ServiceResult = access };
+            }
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
                 if (!TryGetHandle(resource, fileHandle, context, out ResourceFileHandle? entry) ||
@@ -1423,7 +1518,7 @@ namespace Opc.Ua.XRegistry.Server
                         entry.Buffer.Add(span[i]);
                     }
                     entry.Position += span.Length;
-                    entry.HasAcceptedWrite = true;
+                    entry.HasStagedContent = true;
                 }
                 return new WriteMethodStateResult
                 {
@@ -1556,13 +1651,22 @@ namespace Opc.Ua.XRegistry.Server
 
             async ValueTask<SetPositionMethodStateResult> SetPositionAsync(ResourceFileHandle entry)
             {
+                if (entry.Writing)
+                {
+                    ServiceResult access = await AuthorizeWriteAsync(context, resource.NodeId, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (!ServiceResult.IsGood(access))
+                    {
+                        return new SetPositionMethodStateResult { ServiceResult = access };
+                    }
+                }
                 await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
                 {
                     if (!entry.Ready)
                     {
                         return new SetPositionMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
                     }
-                    if (entry.Writing ? !IsWriteChannelSecure(context) : !IsReadChannelSecure(context))
+                    if (!entry.Writing && !IsReadChannelSecure(context))
                     {
                         return new SetPositionMethodStateResult
                         {
@@ -1612,9 +1716,8 @@ namespace Opc.Ua.XRegistry.Server
         }
 
         /// <summary>
-        /// Closes a file handle. Writes are staged until Close. A write Close commits only when at
-        /// least one accepted non-empty Write produced bytes different from the committed baseline
-        /// captured immediately before Open.
+        /// Closes a file handle. An explicit erase or an accepted nonempty Write stages a
+        /// document update, even if the resulting bytes equal the committed document.
         /// </summary>
         /// <param name="resource">The resource the Method was invoked on.</param>
         /// <param name="fileHandle">The handle to close.</param>
@@ -1639,16 +1742,13 @@ namespace Opc.Ua.XRegistry.Server
                         ServiceResult = FileHandleError(context, fileHandle, StatusCodes.BadInvalidState)
                     };
                 }
-                if (Find(entry.ResourceNodeId) is not ResourceState registered ||
-                    !TryGetResourceKeyLocked(registered, out ResourceKey baselineKey))
+                if (Find(entry.ResourceNodeId) is not ResourceState registered)
                 {
                     return new CloseMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
                 }
                 version = registered;
 
-                dirty = entry.Writing &&
-                    entry.HasAcceptedWrite &&
-                    !entry.Baseline.AsSpan().SequenceEqual(entry.Buffer.ToArray());
+                dirty = entry.HasStagedContent;
                 bool permitted = dirty
                     ? IsWriteChannelSecure(context)
                     : IsReadChannelSecure(context);
@@ -1659,35 +1759,29 @@ namespace Opc.Ua.XRegistry.Server
                         ServiceResult = StatusCodes.BadSecurityModeInsufficient
                     };
                 }
-                if (dirty &&
-                    !string.Equals(
-                            m_versionContentKeys.TryGetValue(
-                                baselineKey,
-                                out string? currentContentKey)
-                                ? currentContentKey
-                                : string.Empty,
-                            entry.BaselineContentKey,
-                            StringComparison.Ordinal))
-                {
-                    m_fileHandles.Remove(fileHandle);
-                    entry.Dispose();
-                    m_writeHandlesByResource.Remove(entry.ResourceNodeId);
-                    UpdateOpenCountLocked(version);
-                    return new CloseMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadInvalidState
-                    };
-                }
-
                 entry.Closing = true;
                 entry.Dispose();
             }
 
             try
             {
-                return dirty
+                if (!dirty)
+                {
+                    return new CloseMethodStateResult { ServiceResult = ServiceResult.Good };
+                }
+
+                // The writer reservation pins the exact version while the host rechecks permission.
+                // A refusal consumes the staged upload without publishing it.
+                ServiceResult access = await AuthorizeCommitAsync(context, resource, cancellationToken)
+                    .ConfigureAwait(false);
+                if (ServiceResult.IsGood(access) && entry.FileNodeId != version.NodeId)
+                {
+                    access = await AuthorizeCommitAsync(context, version, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                return ServiceResult.IsGood(access)
                     ? await CommitFileAsync(version, entry).ConfigureAwait(false)
-                    : new CloseMethodStateResult { ServiceResult = ServiceResult.Good };
+                    : new CloseMethodStateResult { ServiceResult = access };
             }
             finally
             {
@@ -1719,9 +1813,28 @@ namespace Opc.Ua.XRegistry.Server
             ResourceState resource,
             ResourceFileHandle entry)
         {
-            if (m_contentIdProvider == null ||
-                (entry.BaselineContentKey.Length > 0 &&
-                    m_resourceStore is not IXRegistryAtomicResourceStore))
+            await using (await EnterGateAsync(CancellationToken.None).ConfigureAwait(false))
+            {
+                if (!TryGetResourceKeyLocked(resource, out ResourceKey baselineKey) ||
+                    resource.Epoch is null ||
+                    !resource.Epoch.WrappedValue.TryGetValue(out uint current))
+                {
+                    return new CloseMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
+                }
+                m_versionContentKeys.TryGetValue(baselineKey, out string? currentContentKey);
+                if (!string.Equals(currentContentKey, entry.BaselineContentKey, StringComparison.Ordinal))
+                {
+                    return new CloseMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
+                }
+                if (current == uint.MaxValue)
+                {
+                    return new CloseMethodStateResult { ServiceResult = StatusCodes.BadOutOfRange };
+                }
+                // The store runs outside the gate. Reserve one revision until the metadata commits.
+                entry.Committing = true;
+            }
+
+            if (m_contentIdProvider == null)
             {
                 return new CloseMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
             }
@@ -1734,6 +1847,14 @@ namespace Opc.Ua.XRegistry.Server
             {
                 await atomicStore.ReplaceAsync(
                     entry.StoreKey, ByteString.From(document), CancellationToken.None).ConfigureAwait(false);
+            }
+            else if (entry.BaselineContentKey is not null)
+            {
+                // An offset-only store needs no replacement when it already holds the staged bytes.
+                if (!entry.Baseline.AsSpan().SequenceEqual(document))
+                {
+                    return new CloseMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
+                }
             }
             else
             {
@@ -1761,23 +1882,23 @@ namespace Opc.Ua.XRegistry.Server
             List<XRegistryEventChange>? changes = null;
             await using (await EnterGateAsync(CancellationToken.None).ConfigureAwait(false))
             {
+                entry.Committing = false;
                 stillRegistered = IsRegisteredLocked(resource);
                 if (stillRegistered &&
                     TryGetResourceKeyLocked(resource, out ResourceKey key))
                 {
                     string contentKey = contentId.ToHexString();
-                    string previousContentKey = m_versionContentKeys.TryGetValue(
-                        key,
-                        out string? storedContentKey)
-                            ? storedContentKey
-                            : string.Empty;
+                    m_versionContentKeys.TryGetValue(key, out string? previousContentKey);
                     if (!string.Equals(previousContentKey, contentKey, StringComparison.Ordinal))
                     {
-                        if (previousContentKey.Length > 0)
+                        if (previousContentKey is { Length: > 0 })
                         {
                             await ReleaseFastPathNodeAsync(previousContentKey).ConfigureAwait(false);
                         }
-                        await PublishFastPathNodeAsync(contentId, contentKey, document).ConfigureAwait(false);
+                        if (contentKey.Length > 0)
+                        {
+                            await PublishFastPathNodeAsync(contentId, contentKey, document).ConfigureAwait(false);
+                        }
                         m_versionContentKeys[key] = contentKey;
                     }
 
@@ -1837,6 +1958,15 @@ namespace Opc.Ua.XRegistry.Server
             await UpdateFilePropertiesAsync(resource).ConfigureAwait(false);
             await ReportChangesAsync(changes, resource).ConfigureAwait(false);
             return new CloseMethodStateResult { ServiceResult = ServiceResult.Good };
+        }
+
+        private bool IsLastVersionEpochReservedLocked(PropertyState<uint> epoch, uint current)
+        {
+            return current == uint.MaxValue - 1 &&
+                epoch.Parent is ResourceState version &&
+                m_writeHandlesByResource.TryGetValue(version.NodeId, out uint writer) &&
+                m_fileHandles.TryGetValue(writer, out ResourceFileHandle? handle) &&
+                handle.Committing;
         }
 
         /// <summary>
@@ -2006,7 +2136,8 @@ namespace Opc.Ua.XRegistry.Server
             bool append,
             out uint handle,
             bool reading = false,
-            ResourceState? file = null)
+            ResourceState? file = null,
+            bool stageErase = false)
         {
             handle = 0;
             if (m_writeHandlesByResource.ContainsKey(resource.NodeId) ||
@@ -2028,18 +2159,17 @@ namespace Opc.Ua.XRegistry.Server
             {
                 SessionId = SessionIdOf(context),
                 SeedStagedContent = seedStagedContent,
+                HasStagedContent = stageErase,
                 Append = append,
                 BaselineLength = checked((int)(resource.Size?.Value ?? 0))
             };
-            if (TryGetResourceKeyLocked(resource, out ResourceKey key))
+            if (TryGetResourceKeyLocked(resource, out ResourceKey key) &&
+                m_versionContentKeys.TryGetValue(key, out string? contentKey))
             {
-                entry.BaselineContentKey = m_versionContentKeys.TryGetValue(
-                    key,
-                    out string? contentKey)
-                        ? contentKey
-                        : string.Empty;
+                entry.BaselineContentKey = contentKey;
             }
-            if (entry.BaselineContentKey.Length == 0)
+            if (entry.BaselineContentKey is null ||
+                (stageErase && m_resourceStore is IXRegistryAtomicResourceStore))
             {
                 entry.Ready = true;
             }
@@ -2100,7 +2230,10 @@ namespace Opc.Ua.XRegistry.Server
                     {
                         return StatusCodes.BadInvalidState;
                     }
-                    entry.Baseline = baseline;
+                    if (m_resourceStore is not IXRegistryAtomicResourceStore)
+                    {
+                        entry.Baseline = baseline;
+                    }
                     if (entry.SeedStagedContent)
                     {
                         entry.Buffer.AddRange(baseline);
@@ -2272,7 +2405,7 @@ namespace Opc.Ua.XRegistry.Server
                 FromSource(
                     new XRegistryEventChange(
                         XRegistryEventKind.GroupCreated,
-                        GroupSubject(group.GroupId?.Value ?? string.Empty),
+                        GroupSubject(GroupIdOf(group)),
                         group.NodeId,
                         group.Epoch?.Value),
                     group),
@@ -2302,8 +2435,8 @@ namespace Opc.Ua.XRegistry.Server
                 return null;
             }
             uint epoch = resource.Epoch?.Value ?? 0;
-            uint metaEpoch = resource.MetaEpoch?.Value ?? 0;
             ResourceState logical = m_logicalResources[new ResourceIdentityKey(key.GroupNodeId, key.ResourceId)];
+            uint? metaEpoch = logical.MetaEpoch?.Value;
             List<XRegistryEventChange> changes =
             [
                 FromSource(
@@ -2327,7 +2460,7 @@ namespace Opc.Ua.XRegistry.Server
                 changes.Add(FromSource(
                     new XRegistryEventChange(
                         XRegistryEventKind.GroupUpdated,
-                        GroupSubject(group.GroupId?.Value ?? string.Empty),
+                        GroupSubject(GroupIdOf(group)),
                         group.NodeId,
                         groupEpoch,
                         Changed: CollectionChanged(m_resourcesAttributeName)),
@@ -2384,7 +2517,7 @@ namespace Opc.Ua.XRegistry.Server
                 FromSource(
                     new XRegistryEventChange(
                         XRegistryEventKind.GroupUpdated,
-                        GroupSubject(group.GroupId?.Value ?? string.Empty),
+                        GroupSubject(GroupIdOf(group)),
                         group.NodeId,
                         group.Epoch?.Value,
                         Changed: ["epoch", "labels", "modifiedat"]),
@@ -2472,7 +2605,7 @@ namespace Opc.Ua.XRegistry.Server
                     FromSource(
                     new XRegistryEventChange(
                         XRegistryEventKind.GroupUpdated,
-                        GroupSubject(group.GroupId?.Value ?? string.Empty),
+                        GroupSubject(GroupIdOf(group)),
                         group.NodeId,
                         groupEpoch,
                         Changed: CollectionChanged(m_resourcesAttributeName)),
@@ -2560,7 +2693,7 @@ namespace Opc.Ua.XRegistry.Server
             {
                 return;
             }
-            SetValue(logical.VersionId, version.VersionId!.Value);
+            SetValue(logical.VersionId, version.BrowseName.Name!);
             SetValue(logical.Epoch, version.Epoch!.Value);
             SetValue(logical.CreatedAt, version.CreatedAt!.Value);
             SetValue(logical.ModifiedAt, version.ModifiedAt!.Value);
@@ -2605,12 +2738,12 @@ namespace Opc.Ua.XRegistry.Server
             }
             foreach (KeyValuePair<string, string> value in desired)
             {
-                _ = await SetAttributeLockedAsync(labels, value.Key, value.Value).ConfigureAwait(false);
+                await SetAttributeLockedAsync(labels, value.Key, value.Value).ConfigureAwait(false);
                 existing.Remove(value.Key);
             }
-            foreach (string stale in existing.Keys)
+            foreach (PropertyState<string> stale in existing.Values)
             {
-                _ = await RemoveAttributeLockedAsync(labels, stale).ConfigureAwait(false);
+                RemoveAttributeLocked(labels, stale);
             }
         }
 
@@ -2745,8 +2878,16 @@ namespace Opc.Ua.XRegistry.Server
         private string GroupIdOf(NodeId groupNodeId)
         {
             return m_groupsByNodeId.TryGetValue(groupNodeId, out GroupState? group)
-                ? group.GroupId?.Value ?? string.Empty
+                ? GroupIdOf(group)
                 : string.Empty;
+        }
+
+        /// <summary>
+        /// Gets the GroupId, which the type exposes only as the Name of the Group's BrowseName.
+        /// </summary>
+        private static string GroupIdOf(GroupState group)
+        {
+            return group.BrowseName.Name ?? string.Empty;
         }
 
         private ResourceState? DefaultVersionFileLocked(ResourceIdentityKey key)
@@ -2905,11 +3046,13 @@ namespace Opc.Ua.XRegistry.Server
             public bool Closing { get; set; }
             public bool SeedStagedContent { get; set; }
             public bool Append { get; set; }
-            public bool HasAcceptedWrite { get; set; }
+            public bool HasStagedContent { get; set; }
+            public bool Committing { get; set; }
             public bool HasCommittedContent { get; set; }
             public int BaselineLength { get; set; }
             public byte[] Baseline { get; set; } = [];
-            public string BaselineContentKey { get; set; } = string.Empty;
+            // A provider may return an empty key for a committed empty document. Only null means absent.
+            public string? BaselineContentKey { get; set; }
 
             public List<byte> Buffer { get; } = [];
             public ByteString Content { get; set; }
@@ -3009,12 +3152,83 @@ namespace Opc.Ua.XRegistry.Server
             return null;
         }
 
-        private static ValueTask<DeleteMethodStateResult> InsecureDelete()
+        private async ValueTask<ServiceResult> AuthorizeCommitAsync(
+            ISystemContext context, ResourceState file, CancellationToken cancellationToken)
         {
-            return new ValueTask<DeleteMethodStateResult>(new DeleteMethodStateResult
+            ServiceResult result = await AuthorizeWriteAsync(context, file.NodeId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(result) || context is not ServerSystemContext { OperationContext: { } op })
             {
-                ServiceResult = StatusCodes.BadSecurityModeInsufficient
-            });
+                return result;
+            }
+            if (file.Write is not { } write)
+            {
+                return StatusCodes.BadMethodInvalid;
+            }
+            // The Call service checked Close, not the writer's still-current permission to change the file.
+            result = await ValidateRolePermissionsAsync(op, file.NodeId, PermissionType.Call, cancellationToken)
+                .ConfigureAwait(false);
+            if (ServiceResult.IsGood(result))
+            {
+                result = await ValidateRolePermissionsAsync(op, write.NodeId, PermissionType.Call, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            return ServiceResult.IsGood(result) ? CheckWriter(context) : result;
+        }
+
+        private async ValueTask<ServiceResult> AuthorizeWriteAsync(
+            ISystemContext context, NodeId target, CancellationToken cancellationToken)
+        {
+            if (context is SystemContext { OperationContext: null } or
+                ServerSystemContext { OperationContext: null, UserIdentity: null })
+            {
+                return ServiceResult.Good;
+            }
+            if (SecurityModeOf(context) != MessageSecurityMode.SignAndEncrypt)
+            {
+                return StatusCodes.BadSecurityModeInsufficient;
+            }
+
+            ServiceResult caller = CheckWriter(context);
+            if (!ServiceResult.IsGood(caller))
+            {
+                return caller;
+            }
+            var request = new ServerAuthorizationRequest(
+                ServerAuthorizationDecision.XRegistryWrite, target, CheckWriter);
+            ServiceResult result = await ServerAuthorizationPolicy.ResolveServer(SystemContext.Server)
+                .AuthorizeAsync(context, request, cancellationToken).ConfigureAwait(false);
+            if (!ServiceResult.IsGood(result))
+            {
+                return ServiceResult.IsBad(result) ? result : StatusCodes.BadUserAccessDenied;
+            }
+            return CheckWriter(context);
+        }
+
+        private ServiceResult CheckWriter(ISystemContext context)
+        {
+            if (context is not ISessionSystemContext { UserIdentity: { } identity } ||
+                (!m_allowAnonymousWrite && identity.TokenType == UserTokenType.Anonymous) ||
+                (context is ServerSystemContext { OperationContext.Session: { } session } &&
+                    (session.IsClosing || session.HasExpired || !ReferenceEquals(identity, session.EffectiveIdentity))))
+            {
+                return StatusCodes.BadUserAccessDenied;
+            }
+            return ServiceResult.Good;
+        }
+
+        private async ValueTask<DeleteMethodStateResult> DeleteAuthorizedAsync<T>(
+            NodeCallbackContext context,
+            T target,
+            uint epoch,
+            Func<T, uint, CancellationToken, ValueTask<DeleteMethodStateResult>> delete)
+            where T : NodeState
+        {
+            ServiceResult access = await AuthorizeWriteAsync(
+                context.SystemContext, target.NodeId, context.CancellationToken).ConfigureAwait(false);
+            return ServiceResult.IsGood(access)
+                ? await delete(target, epoch, context.CancellationToken).ConfigureAwait(false)
+                : new DeleteMethodStateResult { ServiceResult = access };
         }
 
         /// <summary>
@@ -3035,6 +3249,33 @@ namespace Opc.Ua.XRegistry.Server
             property?.Value = value;
         }
 
+        private static bool IsValidLabelKey(string key)
+        {
+            if (string.IsNullOrEmpty(key))
+            {
+                return false;
+            }
+
+            // BrowseNames are limited to 512 Unicode scalar values, not UTF-16 code units.
+            int length = 0;
+            for (int i = 0; i < key.Length; i++)
+            {
+                if (++length > 512 || char.IsControl(key[i]))
+                {
+                    return false;
+                }
+                if (char.IsSurrogate(key[i]))
+                {
+                    if (!char.IsSurrogatePair(key, i))
+                    {
+                        return false;
+                    }
+                    i++;
+                }
+            }
+            return true;
+        }
+
         private void BindMetaAttributeMethods(ResourceState resource)
         {
             AttributesState? labels = resource.MetaLabels;
@@ -3044,22 +3285,24 @@ namespace Opc.Ua.XRegistry.Server
             }
             labels.AddAddAttribute(SystemContext)
                 .AddRemoveAttribute(SystemContext);
-            labels.AddAttribute?.OnCall = (ctx, m, id, key, value, expectedEpoch) =>
-                    IsWriteChannelSecure(ctx.SystemContext)
-                        ? OnAddMetaAttributeAsync(resource, key, value, expectedEpoch, ctx.CancellationToken)
-                        : new ValueTask<AddAttributeMethodStateResult>(
-                            new AddAttributeMethodStateResult
-                            {
-                                ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                            });
-            labels.RemoveAttribute?.OnCall = (ctx, m, id, key, expectedEpoch) =>
-                    IsWriteChannelSecure(ctx.SystemContext)
-                        ? OnRemoveMetaAttributeAsync(resource, key, expectedEpoch, ctx.CancellationToken)
-                        : new ValueTask<RemoveAttributeMethodStateResult>(
-                            new RemoveAttributeMethodStateResult
-                            {
-                                ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                            });
+            labels.AddAttribute?.OnCall = async (ctx, m, id, key, value, expectedEpoch) =>
+            {
+                ServiceResult access = await AuthorizeWriteAsync(
+                    ctx.SystemContext, labels.NodeId, ctx.CancellationToken).ConfigureAwait(false);
+                return ServiceResult.IsGood(access)
+                    ? await OnAddMetaAttributeAsync(resource, key, value, expectedEpoch, ctx.CancellationToken)
+                        .ConfigureAwait(false)
+                    : new AddAttributeMethodStateResult { ServiceResult = access };
+            };
+            labels.RemoveAttribute?.OnCall = async (ctx, m, id, key, expectedEpoch) =>
+            {
+                ServiceResult access = await AuthorizeWriteAsync(
+                    ctx.SystemContext, labels.NodeId, ctx.CancellationToken).ConfigureAwait(false);
+                return ServiceResult.IsGood(access)
+                    ? await OnRemoveMetaAttributeAsync(resource, key, expectedEpoch, ctx.CancellationToken)
+                        .ConfigureAwait(false)
+                    : new RemoveAttributeMethodStateResult { ServiceResult = access };
+            };
         }
 
         private async ValueTask<AddAttributeMethodStateResult> OnAddMetaAttributeAsync(
@@ -3070,7 +3313,7 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
-            if (string.IsNullOrEmpty(key))
+            if (!IsValidLabelKey(key))
             {
                 return new AddAttributeMethodStateResult
                 {
@@ -3097,6 +3340,15 @@ namespace Opc.Ua.XRegistry.Server
                         ServiceResult = StatusCodes.BadInvalidState
                     };
                 }
+                if (m_logicalResources.TryGetValue(logicalKey, out ResourceState? logical) &&
+                    logical.MetaLabels is AttributesState logicalLabels &&
+                    HasFixedAttributeMemberLocked(logicalLabels, key))
+                {
+                    return new AddAttributeMethodStateResult
+                    {
+                        ServiceResult = StatusCodes.BadBrowseNameDuplicated
+                    };
+                }
                 foreach (KeyValuePair<ResourceKey, ResourceState> version in m_resources)
                 {
                     if (version.Key.GroupNodeId == logicalKey.GroupNodeId &&
@@ -3110,10 +3362,9 @@ namespace Opc.Ua.XRegistry.Server
                         };
                     }
                 }
-                if (meta.Labels.TryGetValue(key, out string? existing) &&
-                    string.Equals(existing, value, StringComparison.Ordinal))
+                if (meta.Epoch == uint.MaxValue)
                 {
-                    return new AddAttributeMethodStateResult { ServiceResult = ServiceResult.Good };
+                    return new AddAttributeMethodStateResult { ServiceResult = StatusCodes.BadOutOfRange };
                 }
                 meta.Labels[key] = value;
                 meta.Epoch++;
@@ -3152,13 +3403,18 @@ namespace Opc.Ua.XRegistry.Server
                         ServiceResult = StatusCodes.BadInvalidState
                     };
                 }
-                if (!meta.Labels.Remove(key))
+                if (!IsValidLabelKey(key) || !meta.Labels.ContainsKey(key))
                 {
                     return new RemoveAttributeMethodStateResult
                     {
-                        ServiceResult = StatusCodes.BadNotFound
+                        ServiceResult = StatusCodes.BadInvalidArgument
                     };
                 }
+                if (meta.Epoch == uint.MaxValue)
+                {
+                    return new RemoveAttributeMethodStateResult { ServiceResult = StatusCodes.BadOutOfRange };
+                }
+                meta.Labels.Remove(key);
                 meta.Epoch++;
                 meta.ModifiedAt = DateTimeUtc.Now;
                 await ApplyResourceMetaLockedAsync(logicalKey).ConfigureAwait(false);
@@ -3218,40 +3474,29 @@ namespace Opc.Ua.XRegistry.Server
             labels.AddAddAttribute(SystemContext)
                 .AddRemoveAttribute(SystemContext);
 
-            labels.AddAttribute?.OnCall = (ctx, m, id, key, value, expectedEpoch) =>
-                    IsWriteChannelSecure(ctx.SystemContext)
-                        ? OnAddBoundAttributeAsync(
-                            labels,
-                            epoch(),
-                            key,
-                            value,
-                            expectedEpoch,
-                            captureChangesLocked,
-                            ctx.CancellationToken)
-                        : new ValueTask<AddAttributeMethodStateResult>(
-                            new AddAttributeMethodStateResult
-                            {
-                                ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                            });
-            labels.RemoveAttribute?.OnCall = (ctx, m, id, key, expectedEpoch) =>
-                    IsWriteChannelSecure(ctx.SystemContext)
-                        ? OnRemoveBoundAttributeAsync(
-                            labels,
-                            epoch(),
-                            key,
-                            expectedEpoch,
-                            captureChangesLocked,
-                            ctx.CancellationToken)
-                        : new ValueTask<RemoveAttributeMethodStateResult>(
-                            new RemoveAttributeMethodStateResult
-                            {
-                                ServiceResult = StatusCodes.BadSecurityModeInsufficient
-                            });
+            labels.AddAttribute?.OnCall = async (ctx, m, id, key, value, expectedEpoch) =>
+            {
+                ServiceResult access = await AuthorizeWriteAsync(
+                    ctx.SystemContext, labels.NodeId, ctx.CancellationToken).ConfigureAwait(false);
+                return ServiceResult.IsGood(access)
+                    ? await OnAddBoundAttributeAsync(labels, epoch, key, value, expectedEpoch,
+                        captureChangesLocked, ctx.CancellationToken).ConfigureAwait(false)
+                    : new AddAttributeMethodStateResult { ServiceResult = access };
+            };
+            labels.RemoveAttribute?.OnCall = async (ctx, m, id, key, expectedEpoch) =>
+            {
+                ServiceResult access = await AuthorizeWriteAsync(
+                    ctx.SystemContext, labels.NodeId, ctx.CancellationToken).ConfigureAwait(false);
+                return ServiceResult.IsGood(access)
+                    ? await OnRemoveBoundAttributeAsync(labels, epoch, key, expectedEpoch,
+                        captureChangesLocked, ctx.CancellationToken).ConfigureAwait(false)
+                    : new RemoveAttributeMethodStateResult { ServiceResult = access };
+            };
         }
 
         private async ValueTask<AddAttributeMethodStateResult> OnAddBoundAttributeAsync(
             AttributesState labels,
-            PropertyState<uint>? epoch,
+            Func<PropertyState<uint>?> getEpoch,
             string key,
             string value,
             uint expectedEpoch,
@@ -3259,19 +3504,12 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
-            if (string.IsNullOrEmpty(key))
-            {
-                return new AddAttributeMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadInvalidArgument
-                };
-            }
-
             List<XRegistryEventChange>? changes;
             ResourceIdentityKey identity = default;
             bool resourceChanged = false;
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
+                PropertyState<uint>? epoch = getEpoch();
                 if (labels.Parent is ResourceState resource &&
                     TryResolveVersionLocked(resource, out ResourceState? version))
                 {
@@ -3283,25 +3521,12 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     return new AddAttributeMethodStateResult { ServiceResult = StatusCodes.BadNodeIdUnknown };
                 }
-                if (!IsEpochCurrent(epoch, expectedEpoch))
+                ServiceResult result = await AddLabelLockedAsync(labels, epoch, key, value, expectedEpoch)
+                    .ConfigureAwait(false);
+                if (ServiceResult.IsBad(result))
                 {
-                    return new AddAttributeMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadInvalidState
-                    };
+                    return new AddAttributeMethodStateResult { ServiceResult = result };
                 }
-                if (HasFixedAttributeMemberLocked(labels, key))
-                {
-                    return new AddAttributeMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadBrowseNameDuplicated
-                    };
-                }
-                if (!await SetAttributeLockedAsync(labels, key, value).ConfigureAwait(false))
-                {
-                    return new AddAttributeMethodStateResult { ServiceResult = ServiceResult.Good };
-                }
-                BumpEpoch(epoch);
                 changes = captureChangesLocked?.Invoke();
                 if (labels.Parent is ResourceState owner &&
                     TryGetResourceIdentityLocked(owner, out identity))
@@ -3320,7 +3545,7 @@ namespace Opc.Ua.XRegistry.Server
 
         private async ValueTask<RemoveAttributeMethodStateResult> OnRemoveBoundAttributeAsync(
             AttributesState labels,
-            PropertyState<uint>? epoch,
+            Func<PropertyState<uint>?> getEpoch,
             string key,
             uint expectedEpoch,
             Func<List<XRegistryEventChange>?>? captureChangesLocked,
@@ -3332,6 +3557,7 @@ namespace Opc.Ua.XRegistry.Server
             bool resourceChanged = false;
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
+                PropertyState<uint>? epoch = getEpoch();
                 if (labels.Parent is ResourceState resource &&
                     TryResolveVersionLocked(resource, out ResourceState? version))
                 {
@@ -3343,21 +3569,11 @@ namespace Opc.Ua.XRegistry.Server
                 {
                     return new RemoveAttributeMethodStateResult { ServiceResult = StatusCodes.BadNodeIdUnknown };
                 }
-                if (!IsEpochCurrent(epoch, expectedEpoch))
+                ServiceResult result = RemoveLabelLocked(labels, epoch, key, expectedEpoch);
+                if (ServiceResult.IsBad(result))
                 {
-                    return new RemoveAttributeMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadInvalidState
-                    };
+                    return new RemoveAttributeMethodStateResult { ServiceResult = result };
                 }
-                if (!await RemoveAttributeLockedAsync(labels, key).ConfigureAwait(false))
-                {
-                    return new RemoveAttributeMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadNotFound
-                    };
-                }
-                BumpEpoch(epoch);
                 changes = captureChangesLocked?.Invoke();
                 if (labels.Parent is ResourceState owner &&
                     TryGetResourceIdentityLocked(owner, out identity))
@@ -3395,31 +3611,14 @@ namespace Opc.Ua.XRegistry.Server
             CancellationToken cancellationToken = default)
         {
             using OperationLease operation = BeginOperation(cancellationToken);
-            if (string.IsNullOrEmpty(key))
-            {
-                return new AddAttributeMethodStateResult { ServiceResult = StatusCodes.BadInvalidArgument };
-            }
-
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (!IsEpochCurrent(epoch, expectedEpoch))
+                ServiceResult result = await AddLabelLockedAsync(labels, epoch, key, value, expectedEpoch)
+                    .ConfigureAwait(false);
+                if (ServiceResult.IsBad(result))
                 {
-                    return new AddAttributeMethodStateResult { ServiceResult = StatusCodes.BadInvalidState };
+                    return new AddAttributeMethodStateResult { ServiceResult = result };
                 }
-                if (HasFixedAttributeMemberLocked(labels, key))
-                {
-                    return new AddAttributeMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadBrowseNameDuplicated
-                    };
-                }
-
-                if (!await SetAttributeLockedAsync(labels, key, value).ConfigureAwait(false))
-                {
-                    return new AddAttributeMethodStateResult { ServiceResult = ServiceResult.Good };
-                }
-
-                BumpEpoch(epoch);
             }
             await NotifyMetadataAsync(labels.Parent ?? labels).ConfigureAwait(false);
             changed?.Invoke();
@@ -3440,27 +3639,61 @@ namespace Opc.Ua.XRegistry.Server
             using OperationLease operation = BeginOperation(cancellationToken);
             await using (await EnterGateAsync(cancellationToken).ConfigureAwait(false))
             {
-                if (!IsEpochCurrent(epoch, expectedEpoch))
+                ServiceResult result = RemoveLabelLocked(labels, epoch, key, expectedEpoch);
+                if (ServiceResult.IsBad(result))
                 {
-                    return new RemoveAttributeMethodStateResult
-                    {
-                        ServiceResult = StatusCodes.BadInvalidState
-                    };
+                    return new RemoveAttributeMethodStateResult { ServiceResult = result };
                 }
-
-                if (!await RemoveAttributeLockedAsync(labels, key).ConfigureAwait(false))
-                {
-                    return new RemoveAttributeMethodStateResult { ServiceResult = StatusCodes.BadNotFound };
-                }
-
-                BumpEpoch(epoch);
             }
             await NotifyMetadataAsync(labels.Parent ?? labels).ConfigureAwait(false);
             changed?.Invoke();
             return new RemoveAttributeMethodStateResult { ServiceResult = ServiceResult.Good };
         }
 
-        private async ValueTask<bool> SetAttributeLockedAsync(AttributesState labels, string key, string value)
+        private static bool TryGetLabelEpoch(
+            [NotNullWhen(true)] PropertyState<uint>? epoch,
+            uint expectedEpoch,
+            out uint current)
+        {
+            current = 0;
+            return epoch is not null &&
+                epoch.WrappedValue.TryGetValue(out current) &&
+                (expectedEpoch == 0 || current == expectedEpoch);
+        }
+
+        private async ValueTask<ServiceResult> AddLabelLockedAsync(
+            AttributesState labels,
+            PropertyState<uint>? epoch,
+            string key,
+            string value,
+            uint expectedEpoch)
+        {
+            if (!IsValidLabelKey(key))
+            {
+                return StatusCodes.BadInvalidArgument;
+            }
+            if (!TryGetLabelEpoch(epoch, expectedEpoch, out uint current))
+            {
+                return StatusCodes.BadInvalidState;
+            }
+            if (HasFixedAttributeMemberLocked(labels, key))
+            {
+                return StatusCodes.BadBrowseNameDuplicated;
+            }
+            if (IsLastVersionEpochReservedLocked(epoch, current))
+            {
+                return StatusCodes.BadInvalidState;
+            }
+            if (current == uint.MaxValue)
+            {
+                return StatusCodes.BadOutOfRange;
+            }
+            await SetAttributeLockedAsync(labels, key, value).ConfigureAwait(false);
+            epoch.Value = current + 1;
+            return ServiceResult.Good;
+        }
+
+        private async ValueTask SetAttributeLockedAsync(AttributesState labels, string key, string value)
         {
             if (HasFixedAttributeMemberLocked(labels, key))
             {
@@ -3471,14 +3704,13 @@ namespace Opc.Ua.XRegistry.Server
             var browseName = new QualifiedName(key, ns);
             if (labels.FindChild(SystemContext, browseName) is PropertyState<string> existing)
             {
-                if (string.Equals(existing.Value, value, StringComparison.Ordinal))
+                if (!string.Equals(existing.Value, value, StringComparison.Ordinal))
                 {
-                    return false;
+                    existing.Value = value;
                 }
-                existing.Value = value;
-                return true;
+                return;
             }
-            var attribute = PropertyState<string>.With<VariantBuilder>(labels, value);
+            PropertyState<string> attribute = PropertyState<string>.With<VariantBuilder>(labels, value);
             attribute.NodeId = new NodeId(m_nextInstanceId++, ns);
             attribute.BrowseName = browseName;
             attribute.DisplayName = new LocalizedText(key);
@@ -3491,7 +3723,6 @@ namespace Opc.Ua.XRegistry.Server
             labels.AddChild(attribute);
             m_dynamicAttributes.Add(attribute.NodeId, attribute);
             await AddressSpace.AddNodeAsync(attribute).ConfigureAwait(false);
-            return true;
         }
 
         private bool HasFixedAttributeMemberLocked(AttributesState labels, string key)
@@ -3515,20 +3746,43 @@ namespace Opc.Ua.XRegistry.Server
             };
         }
 
-        private ValueTask<bool> RemoveAttributeLockedAsync(AttributesState labels, string key)
+        private ServiceResult RemoveLabelLocked(
+            AttributesState labels,
+            PropertyState<uint>? epoch,
+            string key,
+            uint expectedEpoch)
         {
+            if (!TryGetLabelEpoch(epoch, expectedEpoch, out uint current))
+            {
+                return StatusCodes.BadInvalidState;
+            }
             ushort ns = (ushort)Context.NamespaceUris.GetIndex(m_namespaceUri);
-            if (labels.FindChild(
+            if (!IsValidLabelKey(key) ||
+                labels.FindChild(
                     SystemContext,
                     new QualifiedName(key, ns)) is not PropertyState<string> attribute ||
                 !m_dynamicAttributes.TryGetValue(attribute.NodeId, out PropertyState<string>? registered) ||
                 !ReferenceEquals(registered, attribute))
             {
-                return new ValueTask<bool>(false);
+                return StatusCodes.BadInvalidArgument;
             }
+            if (IsLastVersionEpochReservedLocked(epoch, current))
+            {
+                return StatusCodes.BadInvalidState;
+            }
+            if (current == uint.MaxValue)
+            {
+                return StatusCodes.BadOutOfRange;
+            }
+            RemoveAttributeLocked(labels, attribute);
+            epoch.Value = current + 1;
+            return ServiceResult.Good;
+        }
+
+        private void RemoveAttributeLocked(AttributesState labels, PropertyState<string> attribute)
+        {
             labels.RemoveChild(attribute);
             ScheduleNodeDeletionLocked(attribute);
-            return new ValueTask<bool>(true);
         }
 
         private static void BumpEpoch(PropertyState<uint>? epoch)
@@ -3766,6 +4020,7 @@ namespace Opc.Ua.XRegistry.Server
             m_fileHandles.Clear();
             m_writeHandlesByResource.Clear();
             m_groups.Clear();
+            m_durableGroups.Clear();
             m_groupsByNodeId.Clear();
             m_resources.Clear();
             m_logicalResources.Clear();
@@ -3777,6 +4032,11 @@ namespace Opc.Ua.XRegistry.Server
             m_fastPathReferences.Clear();
             m_registeredResourceCount = 0;
             m_registry = null;
+            m_groupCollection = null;
+            m_mountedGroups = null;
+            m_mountedGroupSelections.Clear();
+            m_mountedPayloads.Clear();
+            m_federationProxies.Clear();
             m_eventEmitter = null;
             m_addressSpaceReady = false;
         }
@@ -3840,6 +4100,7 @@ namespace Opc.Ua.XRegistry.Server
         private readonly int m_maxConcurrentUploads;
         private readonly int m_maxResourceBytes;
         private readonly int m_maxRegisteredResources;
+        private readonly bool m_allowAnonymousWrite;
         private readonly bool m_requireEncryptionForReads;
         private readonly bool m_eventsEnabled;
         private readonly string m_eventSourceUrl;

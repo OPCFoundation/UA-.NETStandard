@@ -211,6 +211,7 @@ namespace Opc.Ua.AI.Tests
                 // imported: the question is what COULD be deployed.
                 Assert.That(listed.Models.Count, Is.EqualTo(1));
                 Assert.That(listed.Models[0].Name, Is.EqualTo("weld-inspect"));
+                Assert.That(listed.NextContinuationPoint, Is.EqualTo(ByteString.Empty));
             });
         }
 
@@ -277,7 +278,7 @@ namespace Opc.Ua.AI.Tests
         /// Polls rather than sleeping a fixed interval, so the test is neither
         /// flaky on a loaded machine nor slower than it needs to be on an idle one.
         /// </remarks>
-        private static async Task WaitForHaltedAsync(InferenceJobState job)
+        internal static async Task WaitForHaltedAsync(InferenceJobState job)
         {
             var stopwatch = Stopwatch.StartNew();
 
@@ -292,6 +293,49 @@ namespace Opc.Ua.AI.Tests
             }
 
             Assert.Fail("The job did not reach Halted.");
+        }
+
+        /// <summary>
+        /// A running job retains its slot until its provider call has ended.
+        /// </summary>
+        [Test]
+        public async Task ActiveJobsCannotBeEvictedToAdmitMoreWorkAsync()
+        {
+            var backend = new BlockingInferenceBackend();
+            using AINodeManager manager = await AIServerTestHarness.CreateAsync(
+                new InferenceBackends(backend),
+                new AIOptions { EnableFallback = false, AsyncInferenceDelay = TimeSpan.Zero, MaxRetainedJobs = 1 })
+                .ConfigureAwait(false);
+            var deployment = manager.FindPredefinedNode<DeploymentState>(manager.PrimaryDeploymentId);
+            InvokeAsyncMethodStateResult first = await StartAsync().ConfigureAwait(false);
+            Assert.That(first.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            var running = manager.FindPredefinedNode<InferenceJobState>(first.Job);
+            try
+            {
+                await backend.Entered.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                InvokeAsyncMethodStateResult refused = await StartAsync().ConfigureAwait(false);
+                Assert.That(refused.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadTooManyOperations));
+                Assert.That(refused.Job.IsNull, Is.True);
+                Assert.That(manager.IndexedNode(first.Job), Is.SameAs(running));
+            }
+            finally
+            {
+                backend.Release();
+            }
+            await WaitForHaltedAsync(running).ConfigureAwait(false);
+            InvokeAsyncMethodStateResult next = await StartAsync().ConfigureAwait(false);
+            Assert.That(next.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(next.Job, Is.Not.EqualTo(first.Job));
+            Assert.That(manager.IndexedNode(first.Job), Is.Null);
+            await WaitForHaltedAsync(manager.FindPredefinedNode<InferenceJobState>(next.Job)).ConfigureAwait(false);
+
+            ValueTask<InvokeAsyncMethodStateResult> StartAsync()
+            {
+                return deployment.InvokeAsync!.OnCall!(
+                    new NodeCallbackContext(manager.SystemContext, CancellationToken.None),
+                    deployment.InvokeAsync, deployment.NodeId, ByteString.From(Encoding.UTF8.GetBytes("{}")),
+                    string.Empty, "application/json", []);
+            }
         }
 
         private sealed class BlockingInferenceBackend : IInferenceBackend

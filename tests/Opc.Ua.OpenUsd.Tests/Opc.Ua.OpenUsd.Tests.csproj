@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFrameworks>$(TestsTargetFrameworks)</TargetFrameworks>
@@ -34,8 +36,11 @@
              Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))" />
     <ProjectReference Include="..\..\src\Opc.Ua.OpenUsd.Client\Opc.Ua.OpenUsd.Client.csproj" />
     <ProjectReference Include="..\Opc.Ua.Test.Common\Opc.Ua.Test.Common.csproj" />
+    <ProjectReference Include="..\Opc.Ua.Client.TestFramework\Opc.Ua.Client.TestFramework.csproj" />
+    <ProjectReference Include="..\Opc.Ua.Server.TestFramework\Opc.Ua.Server.TestFramework.csproj" />
     <ProjectReference Include="..\..\src\Opc.Ua.OpenUsd\Opc.Ua.OpenUsd.csproj" />
     <ProjectReference Include="..\..\src\Opc.Ua.OpenUsd.Server\Opc.Ua.OpenUsd.Server.csproj" />
+    <ProjectReference Include="..\..\src\Opc.Ua.PubSub\Opc.Ua.PubSub.csproj" />
     <ProjectReference Include="..\..\src\Opc.Ua.Robotics\Opc.Ua.Robotics.csproj"
                       Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net10.0'))" />
     <ProjectReference Include="..\..\tools\Opc.Ua.OpenUsd.Connector\Opc.Ua.OpenUsd.Connector.csproj"
@@ -59,6 +64,13 @@
     <Compile Remove="ViewportCaptureFailureTests.cs" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Opc.Ua.OpenUsd.ModelHandoff\GeneratedOpenUsdContractTests.cs"
+             Link="GeneratedOpenUsdContractTests.cs" />
+    <Compile Include="..\Common\CompanionEnumContract.cs" Link="CompanionEnumContract.cs" />
+    <Content Include="..\..\src\Opc.Ua.XRegistry\Opc.Ua.XRegistry.NodeSet2.xml"
+             Link="Models\Opc.Ua.XRegistry.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\src\Opc.Ua.OpenUsd\Model\Opc.Ua.OpenUsd.NodeSet2.xml"
+             Link="Models\Opc.Ua.OpenUsd.NodeSet2.xml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Assets\*.usda">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>

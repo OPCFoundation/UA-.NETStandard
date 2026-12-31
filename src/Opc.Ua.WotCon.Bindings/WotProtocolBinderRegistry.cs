@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Opc.Ua.WotCon.Bindings.Planners;
 
 namespace Opc.Ua.WotCon.Bindings
 {
@@ -119,8 +120,11 @@ namespace Opc.Ua.WotCon.Bindings
             }
             if (request.Forms.IsEmpty)
             {
-                return request.ProjectedAffordances.IsEmpty && !request.IsDeclarationContext ? WotBindingPlan.Empty :
-                    new WotBindingPlan(request.ResourceXid, [], [], [], [])
+                return request.ProjectedAffordances.IsEmpty &&
+                    !request.IsDeclarationContext &&
+                    request.RevisionDiagnostic is null ? WotBindingPlan.Empty :
+                    new WotBindingPlan(request.ResourceXid, [], [], [],
+                        request.RevisionDiagnostic is { } warning ? [warning] : [])
                         .WithProjectedAffordances(request.ProjectedAffordances)
                         .WithDeclarationContext(request.IsDeclarationContext);
             }
@@ -130,6 +134,10 @@ namespace Opc.Ua.WotCon.Bindings
             ImmutableArray<WotAffordanceForm>.Builder unsupported = ImmutableArray.CreateBuilder<WotAffordanceForm>();
             ImmutableArray<WotBindingDiagnostic>.Builder diagnostics =
                 ImmutableArray.CreateBuilder<WotBindingDiagnostic>();
+            if (request.RevisionDiagnostic is { } revisionDiagnostic)
+            {
+                diagnostics.Add(revisionDiagnostic);
+            }
             var participating = new Dictionary<string, WoTBindingCapabilityDataType>(StringComparer.Ordinal);
 
             foreach (WotAffordanceForm authored in request.Forms)
@@ -344,10 +352,12 @@ namespace Opc.Ua.WotCon.Bindings
         {
             IWotProtocolBinder? best = null;
             WotBindingMatch bestMatch = WotBindingMatch.NoMatch;
+            bool brokerRequired = MqttBindingPlanner.RequiresBrokerBinding(form);
             foreach (IWotProtocolBinder binder in m_ordered)
             {
                 WotBindingMatch match = binder.Identification.Match(form, selection);
-                if (!match.IsMatch)
+                // A classified broker interaction must never fall back to its descriptive href.
+                if (!match.IsMatch || (brokerRequired && match.Kind != WotBindingMatchKind.PinnedRule))
                 {
                     continue;
                 }

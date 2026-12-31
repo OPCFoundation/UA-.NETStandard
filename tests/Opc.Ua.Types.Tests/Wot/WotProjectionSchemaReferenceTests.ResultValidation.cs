@@ -25,7 +25,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             JsonObject plan = Plan();
             plan["@type"] = new JsonArray(
-                thingModel ? "tm:ThingModel" : "Thing", "uav:projection");
+                thingModel ? "tm:ThingModel" : "Thing", "wot:projection");
             string href = scenario switch
             {
                 "Malformed" => "https://host.test/all{device:0}",
@@ -85,7 +85,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             JsonObject plan = Plan();
             plan["@type"] = new JsonArray(
-                thingModel ? "tm:ThingModel" : "Thing", "uav:projection");
+                thingModel ? "tm:ThingModel" : "Thing", "wot:projection");
             plan["forms"] = new JsonArray(new JsonObject
             {
                 ["href"] = "https://host.test/all{?device}",

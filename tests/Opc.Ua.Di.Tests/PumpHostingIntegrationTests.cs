@@ -1,10 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System.Threading.Tasks;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
 using NUnit.Framework;
 using Opc.Ua.Di.Server;
 using Opc.Ua.Di.Server.Hosting;
+using Opc.Ua.Server;
+using Opc.Ua.Server.Hosting;
 using Pumps;
 
 namespace Opc.Ua.Di.Tests
@@ -21,6 +25,24 @@ namespace Opc.Ua.Di.Tests
     [Category("Hosting")]
     public sealed class PumpHostingIntegrationTests
     {
+        /// <summary>
+        /// Opting in to the stage but omitting the publishing manager must fail startup.
+        /// </summary>
+        [Test]
+        public async Task UnpublishedPumpStageFailsStartupAsync()
+        {
+            var services = new ServiceCollection();
+            services.AddOpcUa()
+                .AddServer(o => o.ApplicationName = "pumptest")
+                .AddPumpOpenUsd();
+
+            await using ServiceProvider provider = services.BuildServiceProvider();
+            IServerStartupTask startup = provider.GetRequiredService<IServerStartupTask>();
+            ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await startup.OnServerStartedAsync(Mock.Of<IServerContext>()).ConfigureAwait(false));
+            Assert.That(failure!.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadConfigurationError));
+        }
+
         [Test]
         public void PumpFactoryDefaultConstructorRunnerIsNull()
         {

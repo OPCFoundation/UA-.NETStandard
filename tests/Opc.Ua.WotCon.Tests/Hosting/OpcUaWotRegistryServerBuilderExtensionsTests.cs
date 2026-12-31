@@ -157,6 +157,11 @@ namespace Opc.Ua.WotCon.Tests.Hosting
             Assert.That(publication.CleanupFailure, Is.Null);
             Assert.That(publication.Registrations[0].TryGetRegistration(out NodeManagerRegistration? registration),
                 Is.True);
+            NodeId registryId = ExpandedNodeId.ToNodeId(ObjectIds.WoTRegistry, runtime.Namespaces);
+            (NodeHandle? registryHandle, IAsyncNodeManager? registryOwner) = await runtime.Server.NodeManager
+                .GetManagerHandleAsync(registryId, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(registryHandle, Is.Not.Null, "The staged WoT Registry singleton must be registered.");
+            Assert.That(registryOwner, Is.SameAs(registration!.NodeManager));
             await registry.UpsertResourceAsync(new WotUpsertResourceRequest
             {
                 GroupId = "plans",
@@ -172,12 +177,13 @@ namespace Opc.Ua.WotCon.Tests.Hosting
                 Content = ByteString.From(Encoding.UTF8.GetBytes(/*lang=json,strict*/ """
                     {
                       "@context":"https://www.w3.org/2022/wot/td/v1.1",
-                      "@type":["Thing","uav:projection"],
+                      "@type":["Thing","wot:projection"],
                       "id":"urn:projection","title":"Projection",
-                      "uav:scenario":"urn:scenario",
+                      "wot:scenario":"urn:scenario",
                       "securityDefinitions":{"none":{"scheme":"nosec"}},"security":"none",
-                      "uav:projects":[
-                        {"uav:sourceName":"source","href":"urn:source","type":"application/td+json","uav:selectAll":true}
+                      "wot:projects":[
+                        {"wot:sourceName":"source","href":"urn:source","type":"application/td+json",
+                          "wot:selectAll":true}
                       ]
                     }
                     """))
@@ -186,6 +192,15 @@ namespace Opc.Ua.WotCon.Tests.Hosting
             Assert.That(registration!.NodeManager, Is.InstanceOf<IWotRegistryRecoveryProjection>());
             await ((IWotRegistryRecoveryProjection)registration!.NodeManager)
                 .SynchronizeAsync(registry.Current, CancellationToken.None).ConfigureAwait(false);
+            WotResource logical = registered.Resource!;
+            var resourceId = new NodeId(
+                $"WoTRegistry/groups/{logical.GroupId}/resources/{logical.ResourceId}", registryId.NamespaceIndex);
+            (NodeHandle? resourceHandle, IAsyncNodeManager? resourceOwner) = await runtime.Server.NodeManager
+                .GetManagerHandleAsync(resourceId, CancellationToken.None).ConfigureAwait(false);
+            Assert.That(
+                resourceHandle,
+                Is.Not.Null, "The exact logical Resource must be in the hosted Registry image.");
+            Assert.That(resourceOwner, Is.SameAs(registration.NodeManager));
             WotMaterializationCoordinator coordinator = provider.GetRequiredService<WotMaterializationCoordinator>();
             coordinator.ServerNamespaceUris = runtime.Namespaces;
 

@@ -128,6 +128,7 @@ builder.Services
             }
         }
     }))
+    .AddBinPickingOpenUsd()
     .AddRobotIntent()
     .AddRobotIntentExecutor<SimulatedArmExecutor>()
     .ConfigureRobotIntent(async (context, cancellationToken) =>

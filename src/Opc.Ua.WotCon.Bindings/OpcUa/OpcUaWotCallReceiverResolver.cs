@@ -31,9 +31,18 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             NamespaceTable namespaceUris,
             CancellationToken cancellationToken = default)
         {
-            ArgumentNullException.ThrowIfNull(session);
-            ArgumentNullException.ThrowIfNull(form);
-            ArgumentNullException.ThrowIfNull(namespaceUris);
+            if (session is null)
+            {
+                throw new ArgumentNullException(nameof(session));
+            }
+            if (form is null)
+            {
+                throw new ArgumentNullException(nameof(form));
+            }
+            if (namespaceUris is null)
+            {
+                throw new ArgumentNullException(nameof(namespaceUris));
+            }
             if (!WotCallReceiver.TryGetEndpoint(form.Endpoint.BaseUri, out string expectedEndpoint) ||
                 !WotCallReceiver.TryGetEndpoint(
                     session.ConfiguredEndpoint?.Description.EndpointUrl, out string actualEndpoint) ||
@@ -111,7 +120,7 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                         throw new ServiceResultException(
                             StatusCodes.BadNodeIdInvalid, "A browse-path target must be complete and local.");
                     }
-                    var target = ExpandedNodeId.ToNodeId(candidate.TargetId, namespaceUris);
+                    NodeId target = ExpandedNodeId.ToNodeId(candidate.TargetId, namespaceUris);
                     if (target.IsNull || (!method.IsNull && method != target))
                     {
                         throw new ServiceResultException(
@@ -190,9 +199,18 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             Action? validateSessionState,
             CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(session);
-            ArgumentNullException.ThrowIfNull(form);
-            ArgumentNullException.ThrowIfNull(namespaceUris);
+            if (session is null)
+            {
+                throw new ArgumentNullException(nameof(session));
+            }
+            if (form is null)
+            {
+                throw new ArgumentNullException(nameof(form));
+            }
+            if (namespaceUris is null)
+            {
+                throw new ArgumentNullException(nameof(namespaceUris));
+            }
             validateSessionState?.Invoke();
             if (form.Addressing.Metadata.TryGetValue("callObjectId", out string? explicitReceiver))
             {

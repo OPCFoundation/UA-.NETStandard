@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+
 namespace Opc.Ua.OpenUsd.Client
 {
     /// <summary>
@@ -12,6 +14,23 @@ namespace Opc.Ua.OpenUsd.Client
     /// </summary>
     internal static class VariantConversions
     {
+        /// <summary>
+        /// Clamps and casts a finite scalar to USD <c>int</c> after unit conversion,
+        /// scale and offset. The caller must first qualify the declared target type.
+        /// </summary>
+        public static bool TryCreateUsdInt(double converted, out Variant result)
+        {
+            if (double.IsNaN(converted) || double.IsInfinity(converted))
+            {
+                result = default;
+                return false;
+            }
+
+            double clamped = Math.Max(int.MinValue, Math.Min(int.MaxValue, converted));
+            result = Variant.From((int)clamped);
+            return true;
+        }
+
         /// <summary>
         /// Widens any OPC UA numeric or Boolean <paramref name="value"/> to a
         /// <see cref="double"/>.

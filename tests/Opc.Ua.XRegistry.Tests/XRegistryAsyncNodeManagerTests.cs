@@ -19,7 +19,9 @@ namespace Opc.Ua.XRegistry.Tests
     {
         [TestCase("registration")]
         [TestCase("fast-path")]
+#if !XREGISTRY_PROBE_EXCLUDES_FEDERATION
         [TestCase("federation")]
+#endif
         public void CancelledStartupPublishesNoNodes(string managerKind)
         {
             var options = new XRegistryServerOptions();
@@ -41,7 +43,9 @@ namespace Opc.Ua.XRegistry.Tests
 
         [TestCase("registration")]
         [TestCase("fast-path")]
+#if !XREGISTRY_PROBE_EXCLUDES_FEDERATION
         [TestCase("federation")]
+#endif
         public async Task InterruptedRecursiveStartupRollsBackPublishedNodes(string managerKind)
         {
             var options = new XRegistryServerOptions();
@@ -53,7 +57,9 @@ namespace Opc.Ua.XRegistry.Tests
             {
                 "registration" => new InterceptedRegistrationNodeManager(server, options, BeforeAdd),
                 "fast-path" => new InterceptedFastPathNodeManager(server, options, BeforeAdd),
+#if !XREGISTRY_PROBE_EXCLUDES_FEDERATION
                 "federation" => new InterceptedFederationNodeManager(server, options, BeforeAdd),
+#endif
                 _ => throw new ArgumentOutOfRangeException(nameof(managerKind))
             };
             var existingReference = new NodeStateReference(
@@ -65,7 +71,7 @@ namespace Opc.Ua.XRegistry.Tests
             using var cancellation = new CancellationTokenSource();
             Task startup = manager.CreateAddressSpaceAsync(externalReferences, cancellation.Token).AsTask();
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            var registryTypeId = ExpandedNodeId.ToNodeId(
+            NodeId registryTypeId = ExpandedNodeId.ToNodeId(
                 ObjectTypeIds.RegistryType, manager.SystemContext.NamespaceUris);
             Assert.That(manager.Find(registryTypeId), Is.Not.Null);
             cancellation.Cancel();
@@ -277,9 +283,7 @@ namespace Opc.Ua.XRegistry.Tests
                 (await contents.ReadAsync(first.NodeId.ToString(), 0, 8).ConfigureAwait(false)).IsNull, Is.True);
             Assert.That(
                 (await contents.ReadAsync(second.NodeId.ToString(), 0, 8).ConfigureAwait(false)).IsNull, Is.True);
-            var remaining = new List<BaseInstanceState>();
-            RegistryOf(manager).GetChildren(manager.SystemContext, remaining);
-            Assert.That(remaining, Does.Not.Contain(group));
+            Assert.That(GroupChildren(manager), Does.Not.Contain(group));
         }
 
         [TestCase(false)]
@@ -426,13 +430,29 @@ namespace Opc.Ua.XRegistry.Tests
         [TestCase(true)]
         public async Task FailedHandleNotificationReleasesTheUndisclosedReservation(bool duringCreation)
         {
-            using XRegistryRegistrationNodeManager manager = await CreateRegistrationAsync(new InMemoryResourceStore())
-                .ConfigureAwait(false);
+            NodeState? changedNode = null;
+            Func<NodeState, CancellationToken, ValueTask<NodeState>>? beforeAdd = null;
+            if (duringCreation)
+            {
+                beforeAdd = (node, _) =>
+                {
+                    if (node is ResourceState { Parent: ResourceVersionsState { Parent: ResourceState logical } }
+                        version &&
+                        logical.BrowseName.Name == "undisclosed")
+                    {
+                        InjectNotificationFailure(version.OpenCount!);
+                    }
+                    return new ValueTask<NodeState>(node);
+                };
+            }
+            using XRegistryRegistrationNodeManager manager = await CreateRegistrationAsync(
+                new InMemoryResourceStore(), beforeAdd: beforeAdd).ConfigureAwait(false);
             ResourceState resource = await CreateCommittedResourceAsync(manager).ConfigureAwait(false);
             GroupState group = GroupOf(resource);
-            NodeState changedNode = duringCreation ? group : resource.OpenCount!;
-            changedNode.OnStateChangedAsync = (_, _, _, _) =>
-                throw new InvalidOperationException("Injected notification failure.");
+            if (!duringCreation)
+            {
+                InjectNotificationFailure(resource.OpenCount!);
+            }
 
             if (duringCreation)
             {
@@ -450,7 +470,8 @@ namespace Opc.Ua.XRegistry.Tests
                         .ConfigureAwait(false),
                     Throws.InvalidOperationException.With.Message.EqualTo("Injected notification failure."));
             }
-            changedNode.OnStateChangedAsync = null;
+            Assert.That(changedNode, Is.Not.Null);
+            changedNode!.OnStateChangedAsync = null;
 
             OpenMethodStateResult opened = await resource.Open!.OnCall!(
                 new NodeCallbackContext(manager.SystemContext), resource.Open, resource.NodeId, 2).ConfigureAwait(false);
@@ -460,6 +481,13 @@ namespace Opc.Ua.XRegistry.Tests
                 .ConfigureAwait(false);
             Assert.That(ServiceResult.IsGood(closed.ServiceResult), Is.True);
             Assert.That(resource.OpenCount!.Value, Is.Zero);
+
+            void InjectNotificationFailure(NodeState node)
+            {
+                changedNode = node;
+                node.OnStateChangedAsync = (_, _, _, _) =>
+                    throw new InvalidOperationException("Injected notification failure.");
+            }
         }
 
         [Test]
@@ -658,13 +686,13 @@ namespace Opc.Ua.XRegistry.Tests
                 manager.ReleaseGroup.TrySetResult(true);
             }
             CreateGroupMethodStateResult completed = await first.ConfigureAwait(false);
-            var children = new List<BaseInstanceState>();
-            registry.GetChildren(manager.SystemContext, children);
+            List<BaseInstanceState> children = GroupChildren(manager);
             Assert.Multiple(() =>
             {
                 Assert.That(ServiceResult.IsGood(completed.ServiceResult), Is.True);
+                Assert.That(children, Does.Contain(manager.Find(completed.GroupNodeId)));
                 Assert.That(children.Exists(node => node is GroupState group &&
-                    group.GroupId?.Value == "cancelled"), Is.False);
+                    group.BrowseName.Name == "cancelled"), Is.False);
             });
         }
 
@@ -728,6 +756,76 @@ namespace Opc.Ua.XRegistry.Tests
                 Assert.That(observed[0], Is.EqualTo(1));
                 Assert.That(observed[1], Is.Zero);
             });
+        }
+
+        [Test]
+        public async Task CommittingDocumentReservesTheLastVersionEpochAndRejectsOverflowAsync()
+        {
+            var contents = new InMemoryResourceStore();
+            Mock<IXRegistryResourceStore> store = CreateStore(contents);
+            using XRegistryRegistrationNodeManager manager = await CreateRegistrationAsync(
+                store.Object, eventsEnabled: true).ConfigureAwait(false);
+            ResourceState version = await CreateCommittedResourceAsync(manager).ConfigureAwait(false);
+            var context = new NodeCallbackContext(manager.SystemContext);
+            AttributesState labels = version.Labels!;
+            AddAttributeMethodStateResult added = await labels.AddAttribute!.OnCall!(
+                context, labels.AddAttribute, labels.NodeId, "owner", "first", 0).ConfigureAwait(false);
+            Assert.That(added.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            version.Epoch!.Value = uint.MaxValue - 1;
+            int reports = 0;
+            RegistryOf(manager).OnReportEvent = (_, _, _) => reports++;
+            int replacements = 0;
+            store.As<IXRegistryAtomicResourceStore>().Setup(s => s.ReplaceAsync(
+                    It.IsAny<string>(), It.IsAny<ByteString>(), It.IsAny<CancellationToken>()))
+                .Returns(async (string key, ByteString data, CancellationToken ct) =>
+                {
+                    replacements++;
+                    // The store runs outside the manager gate. Neither label operation can claim
+                    // the revision already needed by this Close.
+                    AddAttributeMethodStateResult update = await labels.AddAttribute.OnCall!(
+                        context, labels.AddAttribute, labels.NodeId, "owner", "second", 0).ConfigureAwait(false);
+                    RemoveAttributeMethodStateResult removal = await labels.RemoveAttribute!.OnCall!(
+                        context, labels.RemoveAttribute, labels.NodeId, "owner", 0).ConfigureAwait(false);
+                    Assert.That(update.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                    Assert.That(removal.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidState));
+                    Assert.That(version.Epoch.Value, Is.EqualTo(uint.MaxValue - 1));
+                    Assert.That(reports, Is.Zero);
+                    await contents.ReplaceAsync(key, data, ct).ConfigureAwait(false);
+                });
+            OpenMethodStateResult writer = await version.Open!.OnCall!(
+                context, version.Open, version.NodeId, 6).ConfigureAwait(false);
+            var document = ByteString.From(8, 9);
+            WriteMethodStateResult written = await version.Write!.OnCall!(
+                context, version.Write, version.NodeId, writer.FileHandle, document).ConfigureAwait(false);
+            Assert.That(written.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            CloseMethodStateResult committed = await version.Close!.OnCall!(
+                context, version.Close, version.NodeId, writer.FileHandle).AsTask()
+                .WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            Assert.That(committed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(version.Epoch.Value, Is.EqualTo(uint.MaxValue));
+            Assert.That(reports, Is.EqualTo(2));
+            DateTimeUtc modified = version.ModifiedAt!.Value;
+            reports = 0;
+
+            OpenMethodStateResult erase = await version.Open.OnCall!(
+                context, version.Open, version.NodeId, 6).ConfigureAwait(false);
+            Assert.That(erase.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            CloseMethodStateResult exhausted = await version.Close.OnCall!(
+                context, version.Close, version.NodeId, erase.FileHandle).ConfigureAwait(false);
+            Assert.That(exhausted.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadOutOfRange));
+            OpenMethodStateResult clean = await version.Open.OnCall!(
+                context, version.Open, version.NodeId, 2).ConfigureAwait(false);
+            Assert.That(clean.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            CloseMethodStateResult released = await version.Close.OnCall!(
+                context, version.Close, version.NodeId, clean.FileHandle).ConfigureAwait(false);
+            Assert.That(released.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(version.Epoch.Value, Is.EqualTo(uint.MaxValue));
+            Assert.That(version.ModifiedAt.Value, Is.EqualTo(modified));
+            Assert.That(version.OpenCount!.Value, Is.Zero);
+            Assert.That(reports, Is.Zero);
+            Assert.That(replacements, Is.EqualTo(1));
+            Assert.That(await contents.ReadAsync(version.NodeId.ToString(), 0, 8).ConfigureAwait(false),
+                Is.EqualTo(document));
         }
 
         [Test]
@@ -819,7 +917,8 @@ namespace Opc.Ua.XRegistry.Tests
 
         private static async Task<XRegistryRegistrationNodeManager> CreateRegistrationAsync(
             IXRegistryResourceStore store,
-            bool eventsEnabled = false)
+            bool eventsEnabled = false,
+            Func<NodeState, CancellationToken, ValueTask<NodeState>>? beforeAdd = null)
         {
             var options = new XRegistryServerOptions
             {
@@ -829,7 +928,10 @@ namespace Opc.Ua.XRegistry.Tests
                 EventsEnabled = eventsEnabled,
                 EventSourceUrl = "https://registry.example.test"
             };
-            var manager = (XRegistryRegistrationNodeManager)CreateManager("registration", options);
+            IServerInternal server = XRegistryServerTestHarness.CreateServer(options.RegistryNamespaceUri).Object;
+            RegistrationTestOwner manager = beforeAdd is null
+                ? new RegistrationTestOwner(server.AsNodeProviderContext(), null!, options)
+                : new InterceptedRegistrationNodeManager(server, options, beforeAdd);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>())
                 .ConfigureAwait(false);
             return manager;
@@ -879,8 +981,13 @@ namespace Opc.Ua.XRegistry.Tests
             var versions = (ResourceVersionsState)version.Parent!;
             Assert.That(versions.Parent, Is.TypeOf<ResourceState>());
             var logical = (ResourceState)versions.Parent!;
-            Assert.That(logical.Parent, Is.TypeOf<GroupState>());
-            return (GroupState)logical.Parent!;
+            Assert.That(logical.Parent, Is.TypeOf<ResourceCollectionState>());
+            var collection = (ResourceCollectionState)logical.Parent!;
+            Assert.That(collection.CollectionName!.Value, Is.EqualTo("resources"));
+            Assert.That(logical.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
+            Assert.That(collection.ReferenceTypeId, Is.EqualTo(ReferenceTypeIds.Organizes));
+            Assert.That(collection.Parent, Is.TypeOf<GroupState>());
+            return (GroupState)collection.Parent!;
         }
 
         private static RegistryState RegistryOf(XRegistryRegistrationNodeManager manager)
@@ -889,6 +996,17 @@ namespace Opc.Ua.XRegistry.Tests
                 XRegistryWellKnown.RegistryObject,
                 manager.SystemContext.NamespaceUris.GetIndexOrAppend(
                     XRegistryWellKnown.XRegistryNamespaceUri)))!;
+        }
+
+        private static List<BaseInstanceState> GroupChildren(XRegistryRegistrationNodeManager manager)
+        {
+            var children = new List<BaseInstanceState>();
+            RegistryOf(manager).GetChildren(manager.SystemContext, children);
+            var groups = (GroupCollectionState)children.Find(static child => child is GroupCollectionState)!;
+            Assert.That(groups, Is.Not.Null);
+            children.Clear();
+            groups.GetChildren(manager.SystemContext, children);
+            return children;
         }
 
         private static Mock<IXRegistryResourceStore> CreateStore(InMemoryResourceStore contents)
@@ -918,13 +1036,15 @@ namespace Opc.Ua.XRegistry.Tests
             string managerKind,
             XRegistryServerOptions options)
         {
-            IServerInternal server = XRegistryServerTestHarness
-                .CreateServer(options.RegistryNamespaceUri).Object;
+            INodeProviderContext context = XRegistryServerTestHarness
+                .CreateServer(options.RegistryNamespaceUri).Object.AsNodeProviderContext();
             return managerKind switch
             {
-                "registration" => new XRegistryRegistrationNodeManager(server.AsNodeProviderContext(), null!, options),
-                "fast-path" => new XRegistryFastPathNodeManager(server.AsNodeProviderContext(), null!, options),
-                "federation" => new XRegistryFederationNodeManager(server.AsNodeProviderContext(), null!, options),
+                "registration" => new RegistrationTestOwner(context, null!, options),
+                "fast-path" => new XRegistryFastPathNodeManager(context, null!, options),
+#if !XREGISTRY_PROBE_EXCLUDES_FEDERATION
+                "federation" => new XRegistryFederationNodeManager(context, null!, options),
+#endif
                 _ => throw new ArgumentOutOfRangeException(nameof(managerKind))
             };
         }
@@ -962,7 +1082,7 @@ namespace Opc.Ua.XRegistry.Tests
             IServerInternal server,
             XRegistryServerOptions options,
             Func<NodeState, CancellationToken, ValueTask<NodeState>> beforeAdd)
-            : XRegistryRegistrationNodeManager(server.AsNodeProviderContext(), null!, options)
+            : RegistrationTestOwner(server.AsNodeProviderContext(), null!, options)
         {
             protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)
             {
@@ -984,6 +1104,7 @@ namespace Opc.Ua.XRegistry.Tests
             }
         }
 
+#if !XREGISTRY_PROBE_EXCLUDES_FEDERATION
         private sealed class InterceptedFederationNodeManager(
             IServerInternal server,
             XRegistryServerOptions options,
@@ -996,10 +1117,11 @@ namespace Opc.Ua.XRegistry.Tests
                 Intercept(definition, beforeAdd);
             }
         }
+#endif
 
         private sealed class DelayedRegistrationNodeManager(
             IServerInternal server,
-            XRegistryServerOptions options) : XRegistryRegistrationNodeManager(server.AsNodeProviderContext(), null!, options)
+            XRegistryServerOptions options) : RegistrationTestOwner(server.AsNodeProviderContext(), null!, options)
         {
             public TaskCompletionSource<bool> LoadEntered { get; } =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1028,7 +1150,7 @@ namespace Opc.Ua.XRegistry.Tests
                         Ua.ObjectTypeIds.BaseObjectType,
                         async (context, node) =>
                         {
-                            if (node is GroupState group && group.GroupId?.Value == "held")
+                            if (node is GroupState group && group.BrowseName.Name == "held")
                             {
                                 GroupEntered.TrySetResult(true);
                                 await ReleaseGroup.Task.WaitAsync(

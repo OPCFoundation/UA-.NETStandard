@@ -73,6 +73,15 @@ namespace Opc.Ua.Robotics.Server.Builders
         IIntentControllerBuilder WithMaxQueueDepth(uint maxQueueDepth);
 
         /// <summary>
+        /// Sets the guaranteed interval after each terminal transition, in milliseconds,
+        /// and the controller's finite storage limits for intent and mission invocations.
+        /// </summary>
+        IIntentControllerBuilder WithResultRetention(
+            double minimumDurationMilliseconds,
+            uint maxOperations = 128,
+            uint maxMissions = 32);
+
+        /// <summary>
         /// Sets the executor used by the controller host.
         /// </summary>
         IIntentControllerBuilder WithExecutor(IIntentExecutor executor);

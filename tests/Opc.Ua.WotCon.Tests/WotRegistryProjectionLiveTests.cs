@@ -1496,11 +1496,11 @@ namespace Opc.Ua.WotCon.Tests
 
             await v2.SetDefaultVersionAsync("v2", expectedEpoch: 0)
                 .ConfigureAwait(false);
-            string v1Title = await ReadWotChildValueAsync<string>(
+            LocalizedText v1Title = await ReadWotChildValueAsync<LocalizedText>(
                     v1.ResourceNodeId,
                     BrowseNames.ThingTitle)
                 .ConfigureAwait(false);
-            string v2Title = await ReadWotChildValueAsync<string>(
+            LocalizedText v2Title = await ReadWotChildValueAsync<LocalizedText>(
                     v2.ResourceNodeId,
                     BrowseNames.ThingTitle)
                 .ConfigureAwait(false);
@@ -1520,8 +1520,8 @@ namespace Opc.Ua.WotCon.Tests
             {
                 Assert.That(stored.DefaultVersionId, Is.EqualTo("v2"));
                 Assert.That(stored.Title, Is.EqualTo("urn:version-titles-second"));
-                Assert.That(v1Title, Is.EqualTo("urn:version-titles-first"));
-                Assert.That(v2Title, Is.EqualTo("urn:version-titles-second"));
+                Assert.That(v1Title.Text, Is.EqualTo("urn:version-titles-first"));
+                Assert.That(v2Title.Text, Is.EqualTo("urn:version-titles-second"));
                 Assert.That(v1BaseUri, Is.EqualTo("https://example.test/first/"));
                 Assert.That(v2BaseUri, Is.EqualTo("https://example.test/second/"));
             });
@@ -1558,11 +1558,11 @@ namespace Opc.Ua.WotCon.Tests
 
             await v2.SetDefaultVersionAsync("v2", expectedEpoch: 0)
                 .ConfigureAwait(false);
-            string v1Title = await ReadWotChildValueAsync<string>(
+            LocalizedText v1Title = await ReadWotChildValueAsync<LocalizedText>(
                     v1.ResourceNodeId,
                     BrowseNames.ModelTitle)
                 .ConfigureAwait(false);
-            string v2Title = await ReadWotChildValueAsync<string>(
+            LocalizedText v2Title = await ReadWotChildValueAsync<LocalizedText>(
                     v2.ResourceNodeId,
                     BrowseNames.ModelTitle)
                 .ConfigureAwait(false);
@@ -1577,8 +1577,8 @@ namespace Opc.Ua.WotCon.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(v1Title, Is.EqualTo("urn:model-titles-first"));
-                Assert.That(v2Title, Is.EqualTo("urn:model-titles-second"));
+                Assert.That(v1Title.Text, Is.EqualTo("urn:model-titles-first"));
+                Assert.That(v2Title.Text, Is.EqualTo("urn:model-titles-second"));
                 Assert.That(v1ModelVersion, Is.EqualTo("1.0.0"));
                 Assert.That(v2ModelVersion, Is.EqualTo("2.0.0"));
                 Assert.That(
@@ -1755,10 +1755,10 @@ namespace Opc.Ua.WotCon.Tests
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
                 "\"@type\":[\"" +
                 rootType +
-                "\",\"uav:projection\"]," +
-                "\"id\":\"urn:uploaded:plan\",\"title\":\"Plan\",\"uav:scenario\":\"urn:scenario\"," +
-                "\"uav:projects\":[{\"uav:sourceName\":\"source\",\"href\":\"urn:source\"," +
-                "\"type\":\"application/td+json\",\"uav:selectAll\":true}]}";
+                "\",\"wot:projection\"]," +
+                "\"id\":\"urn:uploaded:plan\",\"title\":\"Plan\",\"wot:scenario\":\"urn:scenario\"," +
+                "\"wot:projects\":[{\"wot:sourceName\":\"source\",\"href\":\"urn:source\"," +
+                "\"type\":\"application/td+json\",\"wot:selectAll\":true}]}";
             var content = ByteString.From(Encoding.UTF8.GetBytes(json));
 
             await resource.Proxy.UploadAsync(content).ConfigureAwait(false);
@@ -1792,11 +1792,12 @@ namespace Opc.Ua.WotCon.Tests
             WotRegistryResourceClient resource = allocation.Version;
             var content = ByteString.From(Encoding.UTF8.GetBytes(/*lang=json,strict*/ """
                 {
-                  "@context":"https://www.w3.org/2022/wot/td/v1.1","@type":"uav:projection",
+                  "@context":"https://www.w3.org/2022/wot/td/v1.1","@type":"wot:projection",
                   "uav:projectionKind":"ThingDescription",
-                  "id":"urn:draft-plan","title":"Plan","uav:scenario":"urn:scenario",
-                  "uav:projects":[
-                    {"uav:sourceName":"source","href":"urn:source","type":"application/td+json","uav:selectAll":true}
+                  "id":"urn:draft-plan","title":"Plan","wot:scenario":"urn:scenario",
+                  "wot:projects":[
+                    {"wot:sourceName":"source","href":"urn:source","type":"application/td+json",
+                      "wot:selectAll":true}
                   ]
                 }
                 """));
@@ -1908,14 +1909,14 @@ namespace Opc.Ua.WotCon.Tests
                 .ConfigureAwait(false);
             Assert.That(labelsNodeId.IsNull, Is.False, "Labels node must be browsable via HasComponent.");
 
-            ushort xNs = m_session.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri);
+            NodeId addAttribute = ExpandedNodeId.ToNodeId(
+                XRegistry.MethodIds.AttributesType_AddAttribute, m_session.NamespaceUris);
             ServiceResultException? ex = null;
             try
             {
-                // AddAttribute type-declaration NodeId is ns=xRegistry;i=63501.
                 // Epoch 0 means no epoch check.
                 await m_session.CallAsync(
-                    labelsNodeId, new NodeId(63501u, xNs), default,
+                    labelsNodeId, addAttribute, default,
                     new Variant("env"), new Variant("prod"), new Variant(0u))
                     .ConfigureAwait(false);
             }
@@ -1955,11 +1956,11 @@ namespace Opc.Ua.WotCon.Tests
                 "MetaLabels").ConfigureAwait(false);
             Assert.That(labelsNodeId.IsNull, Is.False);
 
-            ushort xNs = m_session.NamespaceUris.GetIndexOrAppend(
-                XRegistryWellKnown.XRegistryNamespaceUri);
+            NodeId addAttribute = ExpandedNodeId.ToNodeId(
+                XRegistry.MethodIds.AttributesType_AddAttribute, m_session.NamespaceUris);
             await m_session.CallAsync(
                 labelsNodeId,
-                new NodeId(63501u, xNs),
+                addAttribute,
                 default,
                 new Variant("owner"),
                 new Variant("plant-1"),
@@ -1989,12 +1990,13 @@ namespace Opc.Ua.WotCon.Tests
                 .ConfigureAwait(false);
             Assert.That(labelsNodeId.IsNull, Is.False, "Labels node must be browsable via HasComponent.");
 
-            ushort xNs = m_session.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri);
+            NodeId addAttribute = ExpandedNodeId.ToNodeId(
+                XRegistry.MethodIds.AttributesType_AddAttribute, m_session.NamespaceUris);
             ServiceResultException? ex = null;
             try
             {
                 await m_session.CallAsync(
-                    labelsNodeId, new NodeId(63501u, xNs), default,
+                    labelsNodeId, addAttribute, default,
                     new Variant(string.Empty), new Variant("value"), new Variant(0u))
                     .ConfigureAwait(false);
             }
@@ -2022,13 +2024,14 @@ namespace Opc.Ua.WotCon.Tests
                 .ConfigureAwait(false);
             Assert.That(labelsNodeId.IsNull, Is.False, "Labels node must be browsable via HasComponent.");
 
-            ushort xNs = m_session.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri);
+            NodeId addAttribute = ExpandedNodeId.ToNodeId(
+                XRegistry.MethodIds.AttributesType_AddAttribute, m_session.NamespaceUris);
             ServiceResultException? ex = null;
             try
             {
                 // Epoch 999999 will not match the current resource epoch (which starts at 1).
                 await m_session.CallAsync(
-                    labelsNodeId, new NodeId(63501u, xNs), default,
+                    labelsNodeId, addAttribute, default,
                     new Variant("env"), new Variant("value"), new Variant(999999u))
                     .ConfigureAwait(false);
             }
@@ -2057,13 +2060,13 @@ namespace Opc.Ua.WotCon.Tests
                 .ConfigureAwait(false);
             Assert.That(labelsNodeId.IsNull, Is.False, "Labels node must be browsable via HasComponent.");
 
-            ushort xNs = m_session.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri);
+            NodeId removeAttribute = ExpandedNodeId.ToNodeId(
+                XRegistry.MethodIds.AttributesType_RemoveAttribute, m_session.NamespaceUris);
             ServiceResultException? ex = null;
             try
             {
-                // RemoveAttribute type-declaration NodeId is ns=xRegistry;i=63503.
                 await m_session.CallAsync(
-                    labelsNodeId, new NodeId(63503u, xNs), default,
+                    labelsNodeId, removeAttribute, default,
                     new Variant("no-such-label"), new Variant(0u))
                     .ConfigureAwait(false);
             }
@@ -2697,7 +2700,7 @@ namespace Opc.Ua.WotCon.Tests
                     StatusCodes.BadNoMatch,
                     $"Child '{name}' was not found below '{parent}'.");
             }
-            var nodeId = ExpandedNodeId.ToNodeId(
+            NodeId nodeId = ExpandedNodeId.ToNodeId(
                 response.Results[0].Targets[0].TargetId,
                 m_session.NamespaceUris);
             DataValue value = await m_session.ReadValueAsync(nodeId).ConfigureAwait(false);

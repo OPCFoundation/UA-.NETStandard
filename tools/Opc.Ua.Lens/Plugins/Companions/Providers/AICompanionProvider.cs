@@ -87,7 +87,8 @@ namespace UaLens.Plugins.Companions.Providers
                             new("Digest algorithm", Text(model.DigestAlgorithm)),
                             new("Created", Variant.From(model.CreatedAt)),
                             new("Modified", Variant.From(model.LastModifiedAt)),
-                            new("Source", Variant.From(model.SourceId))
+                            new("Publisher", Text(model.Publisher)),
+                            new("Imported version", Variant.From(model.ImportedVersionId))
                         ],
                         [],
                         "Read-only model metadata. No model download or execution was requested.");
@@ -141,12 +142,12 @@ namespace UaLens.Plugins.Companions.Providers
                     return new CompanionInspection(
                         [
                             new("Job ID", Text(job.JobId)),
-                            new("State", Variant.From(job.State.ToString())),
+                            new("State", Variant.From(job.LearningState)),
                             new("Progress", Variant.From(job.Progress)),
-                            new("Candidate model", Variant.From(job.CandidateModelId)),
-                            new("Target deployment", Variant.From(job.TargetDeploymentId))
+                            new("Candidate model", Variant.From(job.CandidateModelId))
                         ],
-                        await LearningTasksAsync(context, target, job.State, cancellationToken).ConfigureAwait(false),
+                        await LearningTasksAsync(context, target, job.LearningStateId, cancellationToken)
+                            .ConfigureAwait(false),
                         "Learning-job observation does not start training or promote a model. " +
                         "The reference server's LearningSamples job only accounts for samples.");
                 case "Inference job":

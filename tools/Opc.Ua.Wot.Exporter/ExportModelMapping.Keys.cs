@@ -116,7 +116,7 @@ namespace Opc.Ua.Wot.Exporter
         {
             foreach ((string member, JsonNode? value) in node.ToArray())
             {
-                if (member is "tm:ref" or "$ref" or "uav:withUnit" or "uav:actsOn" or "uav:resolvedFrom" &&
+                if (member is "tm:ref" or "wot:ref" or "$ref" or "uav:withUnit" or "uav:actsOn" or "wot:resolvedFrom" &&
                     String(node, member) is { } reference)
                 {
                     if (member == "uav:actsOn" && !reference.AsSpan().StartsWith("/", StringComparison.Ordinal))
@@ -247,7 +247,9 @@ namespace Opc.Ua.Wot.Exporter
             }
         }
 
-        /// <summary>Maps original complete-affordance pointers to emitted pointers for each native root.</summary>
+        /// <summary>
+        /// Maps original complete-affordance pointers to emitted pointers for each native root.
+        /// </summary>
         private readonly Dictionary<string, Dictionary<string, string>> m_keyMaps = new(StringComparer.Ordinal);
     }
 }

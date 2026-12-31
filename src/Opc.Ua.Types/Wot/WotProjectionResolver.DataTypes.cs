@@ -13,7 +13,7 @@ namespace Opc.Ua.Wot
     /// <summary>
     /// Resolves a projection document (OPC 10101-2) into a resolved
     /// view: an ordinary Thing Description or Thing Model that carries no
-    /// <c>uav:projection</c> marker, so a consumer needs no projection support
+    /// <c>wot:projection</c> marker, so a consumer needs no projection support
     /// to use it.
     /// </summary>
     public sealed partial class WotProjectionResolver
@@ -154,7 +154,7 @@ namespace Opc.Ua.Wot
                         }
                         if ((indexMap ||
                             (!WotDocument.IsSemanticBoundary(member.Name) &&
-                            !WotNodeSetConverter.IsLiteralSchemaMember(member.Name))) &&
+                                !WotNodeSetConverter.IsLiteralSchemaMember(member.Name))) &&
                             !ValidateDefinitionMembers(member.Value, location,
                                 !indexMap && WotNodeSetConverter.IsSchemaDeclarationMap(member.Name)))
                         {
@@ -666,7 +666,8 @@ namespace Opc.Ua.Wot
                     "uav:allowSubtypes" or "uav:maxStringLength" or "uav:valueRank" or "uav:arrayDimensions" or
                     "uav:fieldOrder" or "uav:hasDefaultEncoding" or "uav:defaultEncodings" or
                     "uav:defaultEncodingId" or "uav:binaryEncodingId" or "uav:xmlEncodingId" or "uav:jsonEncodingId" or
-                    "uav:externalSchema" or "$ref" or "tm:ref" or "type" or "format" or "contentEncoding" or
+                    "uav:externalSchema" or "$ref" or "tm:ref" or "wot:ref" or "type" or "format" or
+                    "contentEncoding" or
                     "minimum" or "maximum" or "exclusiveMinimum" or "exclusiveMaximum" or "multipleOf" or
                     "minLength" or "maxLength" or "pattern" or "items" or "minItems" or "maxItems" or "uniqueItems" or
                     "properties" or "required" or "additionalProperties" or "minProperties" or "maxProperties" or

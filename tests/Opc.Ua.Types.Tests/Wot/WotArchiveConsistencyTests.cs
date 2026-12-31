@@ -82,6 +82,43 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
+        /// Checks the archived native interval independently of the payload bounds and preserves the marker alias.
+        /// </summary>
+        [Test]
+        public void AliasedRangeDeclarationPreservesIndependentArchivedBounds()
+        {
+            UANodeSet source = WotAnalogTestData.CreateAnalogNodeSet(withInstrumentRange: false);
+            JsonObject root = ArchiveWithEngineeringRange(source, new JsonObject { ["minimum"] = -5 });
+            root["@context"]!.AsArray().Add(new JsonObject
+            {
+                ["separate"] = WotVocabulary.VocabularyNamespace + "separateEngineeringRange"
+            });
+            JsonNode property = root["properties"]!["Measurement"]!;
+            property["@type"] = "separate";
+            property["minimum"] = 0;
+            property["maximum"] = 100;
+            using WotDocument document = Parse(root);
+
+            WotConversionResult<UANodeSet> result = WotNodeSetConverter.ToNodeSetResult(document);
+
+            Assert.That(result.Success, Is.True, Describe(result));
+            AssertEngineeringRangePreserved(
+                source.Items!.OfType<UAVariable>().Single(variable => variable.BrowseName == "EURange"),
+                result.Value!);
+            using WotDocument restored = WotNodeSetConverter.FromNodeSet(result.Value!);
+            System.Text.Json.JsonElement authored = restored.Properties["Measurement"];
+            Assert.Multiple(() =>
+            {
+                Assert.That(authored.GetProperty("minimum").GetInt32(), Is.Zero);
+                Assert.That(authored.GetProperty("maximum").GetInt32(), Is.EqualTo(100));
+                Assert.That(authored.GetProperty("uav:euRange").TryGetProperty("maximum", out _), Is.False);
+                Assert.That(WotNodeSetConverter.TryReadPropertyEngineeringRange(restored, "Measurement", out var range),
+                    Is.True);
+                Assert.That(range, Is.EqualTo(((double?)-5, (double?)null)));
+            });
+        }
+
+        /// <summary>
         /// Checks each finite native endpoint even when the other endpoint cannot be represented in JSON.
         /// </summary>
         [TestCase(false, false)]

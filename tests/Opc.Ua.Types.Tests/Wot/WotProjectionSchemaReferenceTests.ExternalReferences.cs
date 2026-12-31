@@ -58,7 +58,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             AssertExternalSelection(result.Value.Required());
             Assert.That(requests, Is.EqualTo(s_externalLocationChain));
-            Assert.That(view.Events["projectedAlarm"].GetProperty("uav:resolvedFrom").GetString(),
+            Assert.That(view.Events["projectedAlarm"].GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo(SourceHref + "#/events/alarm"));
         }
 
@@ -443,7 +443,7 @@ namespace Opc.Ua.Types.Tests.Wot
             string original = source.ToJsonString();
             string supplied = sameBytes ? original : "\n" + original;
             JsonObject plan = ExternalEventPlan();
-            plan["uav:projects"]![0]!["uav:sourceDigest"] = "sha-256:" + ExternalSha256(original);
+            plan["wot:projects"]![0]!["wot:sourceDigest"] = "sha-256:" + ExternalSha256(original);
 
             WotConversionResult<WotDocument> result = await ResolveAsync(plan.ToJsonString(), supplied)
                 .ConfigureAwait(false);
@@ -508,7 +508,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             Assert.That(view.Properties["reading"].GetProperty("const").GetString(), Is.EqualTo("rpm"));
             Assert.That(view.Properties["reading"].TryGetProperty("forms", out _), Is.False);
-            Assert.That(view.Properties["reading"].GetProperty("uav:resolvedFrom").GetString(),
+            Assert.That(view.Properties["reading"].GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo(SourceHref + "#/properties/Value"));
         }
 
@@ -556,8 +556,8 @@ namespace Opc.Ua.Types.Tests.Wot
             source["@type"] = "tm:ThingModel";
             source["properties"]!["Value"]!.AsObject().Remove("forms");
             JsonObject plan = Plan();
-            plan["@type"] = new JsonArray("tm:ThingModel", "uav:projection");
-            plan["uav:projects"]![0]!["type"] = "application/tm+json";
+            plan["@type"] = new JsonArray("tm:ThingModel", "wot:projection");
+            plan["wot:projects"]![0]!["type"] = "application/tm+json";
 
             WotConversionResult<WotDocument> result = await ResolveAsync(plan, source).ConfigureAwait(false);
             using WotDocument view = result.Value.Required();
@@ -565,6 +565,45 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             Assert.That(view.Kind, Is.EqualTo(WotDocumentKind.ThingModel));
             Assert.That(view.Properties["reading"].TryGetProperty("forms", out _), Is.False);
+        }
+
+        /// <summary>
+        /// Host identity modes annotate only events served by the projection.
+        /// </summary>
+        [TestCase("projection", "transparent-forwarding", true)]
+        [TestCase("projection", "local-re-emission", true)]
+        [TestCase("projection", "unknown", false)]
+        [TestCase("source", "transparent-forwarding", false)]
+        public async Task EventSelectorIdentityModeRequiresHostRouting(string routing, string mode, bool valid)
+        {
+            JsonObject plan = ExternalEventPlan();
+            plan["wot:projects"]![0]!["wot:routing"] = routing;
+            JsonNode selector = plan["events"]!["projectedAlarm"]!;
+            selector["uav:eventIdentityMode"] = mode;
+            if (routing == "projection")
+            {
+                selector["forms"] = new JsonArray(new JsonObject
+                {
+                    ["href"] = "https://host.test/runtime/alarms",
+                    ["op"] = "subscribeevent"
+                });
+            }
+            WotConversionResult<WotDocument> result = await ResolveAsync(
+                plan.ToJsonString(), ExternalEventSource(null).ToJsonString(),
+                expectedSourceCalls: mode == "unknown" ? 0 : 1).ConfigureAwait(false);
+            using WotDocument? view = result.Value;
+            Assert.That(result.Success, Is.EqualTo(valid), string.Join("; ", result.Diagnostics));
+            if (valid)
+            {
+                Assert.That(view!.Events["projectedAlarm"].GetProperty("uav:eventIdentityMode").GetString(),
+                    Is.EqualTo(mode));
+            }
+            else
+            {
+                Assert.That(view, Is.Null);
+                Assert.That(result.Diagnostics.Any(d => d.Code == WotDiagnosticCode.ProjectionAnnotationNotPermitted),
+                    Is.True);
+            }
         }
 
         private static JsonObject ExternalEventPlan()
@@ -575,7 +614,7 @@ namespace Opc.Ua.Types.Tests.Wot
             plan["base"] = "https://host.test/runtime/";
             plan["events"] = new JsonObject
             {
-                ["projectedAlarm"] = new JsonObject { ["tm:ref"] = SourceHref + "#/events/alarm" }
+                ["projectedAlarm"] = new JsonObject { ["wot:ref"] = SourceHref + "#/events/alarm" }
             };
             return plan;
         }

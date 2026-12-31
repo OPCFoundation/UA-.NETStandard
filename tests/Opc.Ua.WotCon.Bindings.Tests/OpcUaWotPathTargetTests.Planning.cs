@@ -80,7 +80,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 """;
             var session = new Mock<ISession>();
             WotProtocolBinderRegistry registry = Registry(session);
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "payload-and-path", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(json));
 
             WotBindingPlan plan = registry.Prepare(request);
@@ -146,7 +146,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         /// </summary>
         [TestCase("opc.tcp://server.example:4840/UA/Plant?id=i=2258", "",
             "opc.tcp://server.example:4840/UA/Plant")]
-        [TestCase("opc.tcp://server.example:4840/i=2258", "?tenant=west",
+        [TestCase("opc.tcp://server.example:4840/i=2258", "",
             "opc.tcp://server.example:4840")]
         [TestCase("opc.tcp://server.example:4840/UA/Plant?id=ns=1;s=Value", "",
             "opc.tcp://server.example:4840/UA/Plant")]

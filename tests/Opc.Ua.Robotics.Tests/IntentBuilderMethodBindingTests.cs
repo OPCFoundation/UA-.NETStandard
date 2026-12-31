@@ -75,6 +75,7 @@ namespace Opc.Ua.Robotics.Tests
                 async (controller, context) =>
                 {
                     Assert.That(controller.RequestControl!.OnCall, Is.Not.Null);
+                    Assert.That(controller.RequestControl.InputArguments, Is.Null);
                     RequestControlMethodStateResult result = await controller.RequestControl.OnCall!(
                         new NodeCallbackContext(context),
                         controller.RequestControl,
@@ -87,6 +88,8 @@ namespace Opc.Ua.Robotics.Tests
                 async (controller, context) =>
                 {
                     Assert.That(controller.ReleaseControl!.OnCall, Is.Not.Null);
+                    Assert.That(controller.ReleaseControl.InputArguments, Is.Null);
+                    Assert.That(controller.ReleaseControl.OutputArguments, Is.Null);
                     var outputs = new List<Variant>();
                     ServiceResult result = await controller.ReleaseControl.InvokeOnCallAsync(
                         context,
@@ -95,7 +98,7 @@ namespace Opc.Ua.Robotics.Tests
                         outputs).ConfigureAwait(false);
                     return (result, outputs.Count);
                 },
-                controller => controller.ReleaseControl!.OutputArguments!.Value.Count);
+                controller => controller.ReleaseControl!.OutputArguments?.Value.Count ?? 0);
             yield return Call(
                 "SubmitIntent",
                 async (controller, context) =>
@@ -106,6 +109,14 @@ namespace Opc.Ua.Robotics.Tests
                         controller.SubmitIntent,
                         controller.NodeId,
                         Move()).ConfigureAwait(false);
+                    Assert.Multiple(() =>
+                    {
+                        Assert.That(result.Accepted, Is.False);
+                        Assert.That(result.IntentId, Is.Empty);
+                        Assert.That(result.Operation.IsNull, Is.True);
+                        Assert.That(result.Failure, Is.EqualTo(IntentFailureEnum.ControlNotOwned));
+                        Assert.That(result.Message.Text, Is.Not.Null.And.Not.Empty);
+                    });
                     return (result.ServiceResult, 5);
                 },
                 controller => controller.SubmitIntent!.OutputArguments!.Value.Count);
@@ -170,7 +181,8 @@ namespace Opc.Ua.Robotics.Tests
                         controller.Retry,
                         controller.NodeId,
                         "missing").ConfigureAwait(false);
-                    return (result.ServiceResult, 4);
+                    Assert.That(result.NewIntentId, Is.Empty);
+                    return (result.ServiceResult, 5);
                 },
                 controller => controller.Retry!.OutputArguments!.Value.Count);
             yield return Call(
@@ -197,6 +209,7 @@ namespace Opc.Ua.Robotics.Tests
                         controller.NodeId,
                         "missing",
                         1,
+                        [],
                         []).ConfigureAwait(false);
                     return (result.ServiceResult, 2);
                 },

@@ -121,8 +121,14 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         /// <exception cref="ServiceResultException"></exception>
         public static void EnforceSessionSecurity(ISession session, WotCompiledForm form)
         {
-            ArgumentNullException.ThrowIfNull(session);
-            ArgumentNullException.ThrowIfNull(form);
+            if (session is null)
+            {
+                throw new ArgumentNullException(nameof(session));
+            }
+            if (form is null)
+            {
+                throw new ArgumentNullException(nameof(form));
+            }
             EnforceSecurityFloor(session, form, form.SecurityFloor);
             EnforceExactSecurity(session, form);
         }

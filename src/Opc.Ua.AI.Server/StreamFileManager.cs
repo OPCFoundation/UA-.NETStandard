@@ -56,6 +56,7 @@ namespace Opc.Ua.AI.Server
         /// statement: a client that could overwrite a model's answer could forge one.
         /// </param>
         /// <param name="authorize">Checks the transfer creator on every file operation.</param>
+        /// <param name="commit">Seals a request on writer close and notifies its owner outside the file lock.</param>
         /// <remarks>
         /// The manager takes ownership of <paramref name="content"/> from here on.
         /// Everything that touches it afterwards goes through
@@ -64,13 +65,18 @@ namespace Opc.Ua.AI.Server
         /// components holding the same MemoryStream under two different locks is a
         /// data race that shows up as a torn payload rather than an exception.
         /// </remarks>
-        public void Attach(FileState file, MemoryStream content, bool writable, Func<ISystemContext, bool> authorize)
+        public void Attach(
+            FileState file,
+            MemoryStream content,
+            bool writable,
+            Func<ISystemContext, bool> authorize,
+            Action? commit = null)
         {
             ArgumentNullException.ThrowIfNull(file);
             ArgumentNullException.ThrowIfNull(content);
             ArgumentNullException.ThrowIfNull(authorize);
 
-            var entry = new Entry(content, writable, authorize);
+            var entry = new Entry(content, writable, authorize) { Commit = commit };
 
             lock (m_lock)
             {
@@ -230,9 +236,27 @@ namespace Opc.Ua.AI.Server
             }
         }
 
+        /// <summary>
+        /// Stops further request writes, including writes through an already opened handle.
+        /// </summary>
+        public void Seal(FileState file)
+        {
+            ArgumentNullException.ThrowIfNull(file);
+            lock (m_lock)
+            {
+                if (m_files.TryGetValue(file.NodeId, out Entry? entry))
+                {
+                    entry.Writable = false;
+                    file.Writable?.Value = false;
+                    file.UserWritable?.Value = false;
+                }
+            }
+        }
+
         private ServiceResult Open(ISystemContext context, NodeId objectId, byte mode, ref uint fileHandle)
         {
             const byte read = 1;
+            const byte write = 2;
             const byte writeEraseExisting = 6;
 
             lock (m_lock)
@@ -247,16 +271,16 @@ namespace Opc.Ua.AI.Server
                     return StatusCodes.BadUserAccessDenied;
                 }
 
-                bool writing = mode == writeEraseExisting;
+                bool writing = mode is write or writeEraseExisting;
 
                 if (mode != read && !writing)
                 {
                     return ServiceResult.Create(
                         StatusCodes.BadNotSupported,
-                        "Only Read (1) and Write+EraseExisting (6) are supported.");
+                        "Only Read (1), Write (2) and Write+EraseExisting (6) are supported.");
                 }
 
-                if (writing && !entry.Writable)
+                if (writing && (!entry.Writable || entry.HasWriter))
                 {
                     return ServiceResult.Create(
                         StatusCodes.BadInvalidState,
@@ -265,8 +289,12 @@ namespace Opc.Ua.AI.Server
 
                 if (writing)
                 {
-                    entry.Content.SetLength(0);
-                    RefreshSize(entry);
+                    entry.HasWriter = true;
+                    if (mode == writeEraseExisting)
+                    {
+                        entry.Content.SetLength(0);
+                        RefreshSize(entry);
+                    }
                 }
 
                 fileHandle = ++m_nextHandle;
@@ -277,16 +305,28 @@ namespace Opc.Ua.AI.Server
 
         private ServiceResult Close(ISystemContext context, NodeId objectId, uint fileHandle)
         {
+            Action? commit = null;
             lock (m_lock)
             {
-                if (!TryGet(context, objectId, fileHandle, out Entry? entry, out _, out ServiceResult error))
+                if (!TryGet(
+                    context, objectId, fileHandle, out Entry? entry, out Handle? handle, out ServiceResult error))
                 {
                     return error;
                 }
 
                 entry.Handles.Remove(fileHandle);
-                return ServiceResult.Good;
+                if (handle.Writing)
+                {
+                    entry.HasWriter = false;
+                    if (entry.Writable && entry.Commit != null)
+                    {
+                        entry.Writable = false;
+                        commit = entry.Commit;
+                    }
+                }
             }
+            commit?.Invoke();
+            return ServiceResult.Good;
         }
 
         private ServiceResult Read(
@@ -351,11 +391,11 @@ namespace Opc.Ua.AI.Server
                     return error;
                 }
 
-                if (!handle.Writing)
+                if (!handle.Writing || !entry.Writable)
                 {
                     return ServiceResult.Create(
                         StatusCodes.BadInvalidState,
-                        "File handle is open for reading.");
+                        "File handle is not writable.");
                 }
 
                 if (data.IsNull || data.Span.Length == 0)
@@ -363,7 +403,7 @@ namespace Opc.Ua.AI.Server
                     return ServiceResult.Good;
                 }
 
-                if ((ulong)(entry.Content.Length + data.Span.Length) > m_maxSize)
+                if ((ulong)handle.Position + (ulong)data.Length > m_maxSize)
                 {
                     return ServiceResult.Create(
                         StatusCodes.BadOutOfMemory,
@@ -497,7 +537,11 @@ namespace Opc.Ua.AI.Server
 
             public MemoryStream Content { get; }
 
-            public bool Writable { get; }
+            public bool Writable { get; set; }
+
+            public bool HasWriter { get; set; }
+
+            public Action? Commit { get; init; }
 
             /// <summary>
             /// Checks the immutable creator boundary before opening or using any handle.
@@ -521,7 +565,9 @@ namespace Opc.Ua.AI.Server
 
             public bool Writing { get; }
 
-            /// <summary>The Session that opened this handle.</summary>
+            /// <summary>
+            /// The Session that opened this handle.
+            /// </summary>
             public NodeId SessionId { get; }
 
             public long Position { get; set; }

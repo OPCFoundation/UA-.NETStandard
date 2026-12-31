@@ -201,8 +201,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [TestCase("contentType")]
         public async Task CapturedInputDigestDistinguishesProjectionAdmissionMetadata(string changedField)
         {
+            WoTDocumentKindEnum changedKind = changedField == "kind"
+                ? WoTDocumentKindEnum.ThingModel : WoTDocumentKindEnum.ThingDescription;
             using var originalRegistry = new WotRegistryService();
             using var changedRegistry = new WotRegistryService();
+            await originalRegistry.InitializeAsync();
+            await changedRegistry.InitializeAsync();
             var content = ByteString.From(Encoding.UTF8.GetBytes(
                 """{"id":"urn:selected","title":"selected"}"""));
             WotRegistryMutationResult original = await originalRegistry.UpsertResourceAsync(
@@ -222,8 +226,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     GroupId = "things",
                     ResourceId = "selected",
                     VersionId = "v1",
-                    Kind = changedField == "kind"
-                        ? WoTDocumentKindEnum.ThingModel : WoTDocumentKindEnum.ThingDescription,
+                    Kind = changedKind,
                     Format = changedField == "format" ? "WoT-TD/1.0" : "WoT-TD/1.1",
                     ContentType = changedField == "contentType"
                         ? "application/td+json; charset=utf-8" : "application/td+json",
@@ -231,7 +234,8 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 });
             Assert.That(original.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), original.Message);
             Assert.That(changed.Outcome, Is.EqualTo(WoTOutcomeEnum.Success), changed.Message);
-            Assert.That(changed.Resource!.Xid, Is.EqualTo(original.Resource!.Xid));
+            Assert.That(changed.Resource!.Xid, changedField == "kind"
+                ? Is.Not.EqualTo(original.Resource!.Xid) : Is.EqualTo(original.Resource!.Xid));
             Assert.That(changed.Resource.DefaultVersion!.VersionId,
                 Is.EqualTo(original.Resource.DefaultVersion!.VersionId));
             Assert.That(changed.Resource.DefaultVersion.Digest, Is.EqualTo(original.Resource.DefaultVersion.Digest));

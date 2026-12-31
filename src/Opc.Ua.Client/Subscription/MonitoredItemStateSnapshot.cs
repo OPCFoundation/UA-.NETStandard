@@ -124,10 +124,42 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
 
         /// <summary>
         /// <see cref="MonitoredItemOptions.SamplingInterval"/> as whole
-        /// milliseconds.
+        /// milliseconds. Assigning this property replaces any captured fractional interval.
         /// </summary>
-        [DataTypeField(Order = 17)]
-        public partial int SamplingIntervalMs { get; init; }
+        public int SamplingIntervalMs
+        {
+            get => SerializedSamplingIntervalMs;
+            init => SerializedSamplingIntervalMs = value;
+        }
+
+        /// <summary>
+        /// Preserves the original wire field. Both decoding and explicit edits replace the old request.
+        /// </summary>
+        [DataTypeField(Order = 17, Name = nameof(SamplingIntervalMs))]
+        internal int SerializedSamplingIntervalMs
+        {
+            get;
+            set
+            {
+                field = value;
+                m_exactSamplingIntervalTicks = null;
+            }
+        }
+
+        /// <summary>
+        /// Exact requested interval carried by the versioned SDK persistence formats.
+        /// </summary>
+        internal long? ExactSamplingIntervalTicks
+        {
+            get => m_exactSamplingIntervalTicks;
+            init => m_exactSamplingIntervalTicks = value;
+        }
+
+        /// <summary>
+        /// The exact requested interval, or the whole milliseconds saved by older formats.
+        /// </summary>
+        internal long RequestedSamplingIntervalTicks =>
+            ExactSamplingIntervalTicks ?? ((long)SamplingIntervalMs * TimeSpan.TicksPerMillisecond);
 
         /// <summary>
         /// <see cref="MonitoredItemOptions.Filter"/> surrogate.
@@ -207,7 +239,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 IndexRange = string.IsNullOrEmpty(IndexRange) ? null : IndexRange,
                 Encoding = Encoding.IsNull ? null : Encoding,
                 MonitoringMode = (MonitoringMode)MonitoringMode,
-                SamplingInterval = TimeSpan.FromMilliseconds(SamplingIntervalMs),
+                SamplingInterval = TimeSpan.FromTicks(RequestedSamplingIntervalTicks),
                 Filter = Filter,
                 QueueSize = QueueSize,
                 DiscardOldest = DiscardOldest,
@@ -271,6 +303,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 SamplingIntervalMs = (int)Math.Min(
                     int.MaxValue,
                     Math.Max(-1, options.SamplingInterval.TotalMilliseconds)),
+                ExactSamplingIntervalTicks = options.SamplingInterval.Ticks,
                 Filter = options.Filter,
                 QueueSize = options.QueueSize,
                 DiscardOldest = options.DiscardOldest,
@@ -278,5 +311,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
                 Affinity = options.Affinity
             };
         }
+
+        private long? m_exactSamplingIntervalTicks;
     }
 }

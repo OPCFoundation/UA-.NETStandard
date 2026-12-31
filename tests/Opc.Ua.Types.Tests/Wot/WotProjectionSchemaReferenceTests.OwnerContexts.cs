@@ -148,7 +148,7 @@ namespace Opc.Ua.Types.Tests.Wot
             }
             if (hostRouting)
             {
-                plan["uav:projects"]![0]!["uav:routing"] = "projection";
+                plan["wot:projects"]![0]!["wot:routing"] = "projection";
                 plan["properties"]!["reading"]!["forms"] = forms;
             }
 
@@ -231,7 +231,6 @@ namespace Opc.Ua.Types.Tests.Wot
             plan["@context"] = new JsonArray("https://www.w3.org/2022/wot/td/v1.1",
                 new JsonObject { ["ex"] = "urn:host:" });
             plan["properties"]!["reading"]!["@type"] = "ex:Signal";
-            plan["properties"]!["reading"]!["uav:semanticId"] = "ex:Role";
             JsonObject source = Source();
             source["@context"] = new JsonArray("https://www.w3.org/2022/wot/td/v1.1",
                 new JsonObject { ["ex"] = "urn:source:" });
@@ -245,7 +244,6 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonElement property = view.Properties["reading"];
             Assert.That(property.GetProperty("@type").EnumerateArray().Select(value => value.GetString()),
                 Is.EquivalentTo(["ex:Signal", "urn:host:Signal"]));
-            Assert.That(property.GetProperty("uav:semanticId").GetString(), Is.EqualTo("urn:host:Role"));
             Assert.That(view.TryGetContextPrefix("ex", out string sourcePrefix, property), Is.True);
             Assert.That(sourcePrefix, Is.EqualTo("urn:source:"));
         }
@@ -423,8 +421,9 @@ namespace Opc.Ua.Types.Tests.Wot
                 contexts.Add(null);
             }
             contexts.Add(new JsonObject { ["@base"] = "child/" });
+            contexts.Add(PropertyVocabulary(null));
             plan["@context"] = contexts;
-            plan["properties"]!["reading"]!["uav:semanticId"] = "Reading";
+            plan["properties"]!["reading"]!["@type"] = "Reading";
             JsonObject source = Source();
             source["properties"]!["Value"]!["type"] = "number";
 
@@ -432,7 +431,7 @@ namespace Opc.Ua.Types.Tests.Wot
             using WotDocument view = result.Value.Required();
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            Assert.That(view.Properties["reading"].GetProperty("uav:semanticId").GetString(), Is.EqualTo(reset
+            Assert.That(view.Properties["reading"].GetProperty("@type").GetString(), Is.EqualTo(reset
                 ? "https://host.test/models/child/Reading"
                 : "https://host.test/models/identity/child/Reading"));
         }

@@ -290,6 +290,66 @@ namespace Opc.Ua.Server.Tests
         }
 
         /// <summary>
+        /// Successful select clauses alone do not require a filter result (Part 4 §5.13.2.2).
+        /// A mixed filter still reports one status per clause in request order.
+        /// </summary>
+        [TestCase(false, false)]
+        [TestCase(true, false)]
+        [TestCase(false, true)]
+        public async Task CreateEventItemReportsClauseResultsOnlyWhenNeededAsync(
+            bool invalidSecondClause,
+            bool missingNotifier)
+        {
+            uint subscriptionId = await CreateSubscriptionAsync(publishingEnabled: false).ConfigureAwait(false);
+            try
+            {
+                var filter = new EventFilter();
+                filter.AddSelectClause(ObjectTypeIds.BaseEventType, QualifiedName.From(BrowseNames.EventType));
+                filter.SelectClauses = filter.SelectClauses.AddItem(new SimpleAttributeOperand
+                {
+                    TypeDefinitionId = ObjectTypeIds.BaseEventType,
+                    BrowsePath = [QualifiedName.From(BrowseNames.Severity)],
+                    AttributeId = invalidSecondClause ? 999u : Attributes.Value
+                });
+                filter.WhereClause.Push(FilterOperator.OfType, Variant.From(ObjectTypeIds.BaseEventType));
+                NodeId notifier = missingNotifier
+                    ? new NodeId("MissingFilterResultNotifier", m_namespaceIndex)
+                    : ObjectIds.Server;
+
+                CreateMonitoredItemsResponse response = await CreateEventItemAsync(subscriptionId, notifier, filter)
+                    .ConfigureAwait(false);
+                Assert.That(response.ResponseHeader.ServiceResult, Is.EqualTo(StatusCodes.Good));
+                Assert.That(response.Results.Count, Is.EqualTo(1));
+                MonitoredItemCreateResult result = response.Results[0];
+                if (missingNotifier)
+                {
+                    Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.BadNodeIdUnknown));
+                    Assert.That(result.MonitoredItemId, Is.Zero);
+                    Assert.That(result.FilterResult.IsNull, Is.True);
+                    return;
+                }
+
+                Assert.That(result.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(result.MonitoredItemId, Is.Not.Zero);
+                if (!invalidSecondClause)
+                {
+                    Assert.That(result.FilterResult.IsNull, Is.True);
+                    return;
+                }
+                Assert.That(result.FilterResult.TryGetValue(out EventFilterResult? clauses), Is.True);
+                Assert.That(clauses!.SelectClauseResults.Count, Is.EqualTo(2));
+                Assert.That(clauses.SelectClauseResults[0], Is.EqualTo(StatusCodes.Good));
+                Assert.That(clauses.SelectClauseResults[1], Is.EqualTo(StatusCodes.BadAttributeIdInvalid));
+                Assert.That(clauses.SelectClauseDiagnosticInfos.Count, Is.Zero);
+                Assert.That(clauses.WhereClauseResult.ElementResults.Count, Is.Zero);
+            }
+            finally
+            {
+                await DeleteSubscriptionAsync(subscriptionId).ConfigureAwait(false);
+            }
+        }
+
+        /// <summary>
         /// M7-3/M7-4: an event filter with one invalid select clause creates the item, reports
         /// the clause in selectClauseResults without diagnostic infos when none were requested,
         /// and delivers a null value for that event field (Part 4 §7.22.3).
@@ -792,12 +852,12 @@ namespace Opc.Ua.Server.Tests
             }
         }
 
-        private async Task<uint> CreateSubscriptionAsync()
+        private async Task<uint> CreateSubscriptionAsync(bool publishingEnabled = true)
         {
             var requestHeader = (RequestHeader)m_requestHeader.Clone();
             requestHeader.Timestamp = DateTimeUtc.Now;
             CreateSubscriptionResponse response = await m_services.CreateSubscriptionAsync(
-                requestHeader, 100, 100, 10, 0, true, 0).ConfigureAwait(false);
+                requestHeader, 100, 100, 10, 0, publishingEnabled, 0).ConfigureAwait(false);
             return response.SubscriptionId;
         }
 

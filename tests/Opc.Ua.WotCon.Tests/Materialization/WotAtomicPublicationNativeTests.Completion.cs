@@ -102,9 +102,10 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(result.Summary.Succeeded, Is.EqualTo(2u));
             Assert.That(result.Summary.Failed, Is.Zero);
             Assert.That(result.Summary.Outcome, Is.EqualTo(WoTOutcomeEnum.Warning));
-            Assert.That(result.Results.Count(row => row.Message!.Contains("durability", StringComparison.Ordinal)),
+            Assert.That(result.Results.Count(row =>
+                row.Message.Text?.Contains("durability", StringComparison.Ordinal) == true),
                 Is.EqualTo(1));
-            Assert.That(result.Results.Single(row => row.Generation == 1).Message, Does.Contain("durability"));
+            Assert.That(result.Results.Single(row => row.Generation == 1).Message.Text, Does.Contain("durability"));
             Assert.That((await ReadNodeClassAsync(Root(first)).ConfigureAwait(false)).StatusCode,
                 Is.EqualTo(StatusCodes.Good));
             Assert.That((await ReadNodeClassAsync(Root(second)).ConfigureAwait(false)).StatusCode,
@@ -282,12 +283,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     {
                       "@context":["https://www.w3.org/2022/wot/td/v1.1",
                         {"uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
-                      "@type":["Thing","uav:projection"],
-                      "id":"urn:unit:view","title":"Invalid dependent View","uav:scenario":"urn:unit:scenario",
+                      "@type":["Thing","wot:projection"],
+                      "id":"urn:unit:view","title":"Invalid dependent View","wot:scenario":"urn:unit:scenario",
                       "uav:id":"nsu=urn:unit:unregistered-view;s=View",
                       "securityDefinitions":{"none":{"scheme":"nosec"}},"security":"none",
-                      "uav:projects":[{"uav:sourceName":"source","href":"urn:first","type":"application/td+json",
-                        "uav:routing":"source","uav:selectAll":true}]
+                      "wot:projects":[{"wot:sourceName":"source","href":"urn:first","type":"application/td+json",
+                        "wot:routing":"source","wot:selectAll":true}]
                     }
                     """))
             }).ConfigureAwait(false);
@@ -359,12 +360,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                     {
                       "@context":["https://www.w3.org/2022/wot/td/v1.1",
                         {"uav":"http://opcfoundation.org/UA/WoT-Binding/"}],
-                      "@type":["Thing","uav:projection"],
-                      "id":"urn:unit:prepared-view","title":"Prepared View","uav:scenario":"urn:unit:scenario",
+                      "@type":["Thing","wot:projection"],
+                      "id":"urn:unit:prepared-view","title":"Prepared View","wot:scenario":"urn:unit:scenario",
                       "uav:id":"nsu=urn:unit:prepared-view;s=View",
                       "securityDefinitions":{"none":{"scheme":"nosec"}},"security":"none",
-                      "uav:projects":[{"uav:sourceName":"source","href":"urn:first","type":"application/td+json",
-                        "uav:routing":"source","uav:selectAll":true}]
+                      "wot:projects":[{"wot:sourceName":"source","href":"urn:first","type":"application/td+json",
+                        "wot:routing":"source","wot:selectAll":true}]
                     }
                     """))
             }).ConfigureAwait(false);

@@ -37,6 +37,17 @@ namespace Opc.Ua.XRegistry.Server
         public string ResourceDocumentAttributeName { get; set; } = "resource";
 
         /// <summary>
+        /// The single effective-model collection pair and concrete types for staged local registration.
+        /// </summary>
+        public XRegistryRegistrationModel? RegistrationModel { get; set; }
+
+        /// <summary>
+        /// The facility-owned domain Registry to mount instead of standalone local registration.
+        /// Mounting binds existing collections; it does not enable mutation or assign identifiers.
+        /// </summary>
+        public XRegistryRegistrationMount? RegistrationMount { get; set; }
+
+        /// <summary>
         /// The registry companion namespace URI the node managers claim. Defaults to the abstract
         /// xRegistry base namespace; a concrete registry overrides it with its own namespace.
         /// </summary>
@@ -105,6 +116,30 @@ namespace Opc.Ua.XRegistry.Server
         public IXRegistryFederationProvider? FederationProvider { get; set; }
 
         /// <summary>
+        /// The Registry owner that durably admits and places the verified Proxy. Without an owner,
+        /// an enabled federation proxy is refused at startup; federation never places a Proxy itself.
+        /// </summary>
+        public IXRegistryFederationProxyOwner? FederationProxyOwner { get; set; }
+
+        /// <summary>
+        /// The Registry state authority in which the owner records federation bindings. Without a store,
+        /// the owner denies admission.
+        /// </summary>
+        public IXRegistryStateStore? StateStore { get; set; }
+
+        /// <summary>
+        /// The owner policy that authorizes Proxy admission and encodes its binding. Without a policy,
+        /// the owner denies admission.
+        /// </summary>
+        public IXRegistryFederationAdmissionPolicy? FederationAdmissionPolicy { get; set; }
+
+        /// <summary>
+        /// The owner policy that authorizes durable standalone Group admission and restoration and encodes the
+        /// Group record. Without a policy, the owner denies durable Group admission and restoration.
+        /// </summary>
+        public IXRegistryGroupAdmissionPolicy? GroupAdmissionPolicy { get; set; }
+
+        /// <summary>
         /// Optional remote document bytes retained for callers that compute a separate content lookup.
         /// Proxy publication and identity do not depend on these bytes or a content-id provider.
         /// </summary>
@@ -170,6 +205,12 @@ namespace Opc.Ua.XRegistry.Server
         /// address-space exhaustion; Close is rejected with <c>BadTooManyOperations</c> at the limit.
         /// </summary>
         public int MaxRegisteredResources { get; set; } = 4096;
+
+        /// <summary>
+        /// Allows anonymous callers to request native registry changes, for example on a test host.
+        /// The encrypted channel requirement, host policy and node permissions still apply.
+        /// </summary>
+        public bool AllowAnonymousWrite { get; set; }
 
         /// <summary>
         /// Whether reading a resource also requires a <c>SignAndEncrypt</c> secure channel.

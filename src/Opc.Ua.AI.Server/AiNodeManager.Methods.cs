@@ -21,40 +21,45 @@ namespace Opc.Ua.AI.Server
         /// on any deployment worth having, and blocking a Server thread on one would
         /// make throughput a function of model latency.
         /// </remarks>
-        private void WireDeploymentMethods(DeploymentState deployment)
+        private void WireDeploymentMethods(DeploymentState deployment, AIInferenceBinding binding)
         {
-            Child<InvokeMethodState>(deployment, BrowseNames.Invoke).OnCall =
-                (context, method, objectId, payload, payloadUri, contentType, parameters, timeout) =>
-                    InvokeAsync(
-                        context.SystemContext,
-                        method,
-                        objectId,
-                        payload,
-                        payloadUri,
-                        contentType,
-                        parameters,
-                        timeout,
-                        context.CancellationToken);
+            if (binding.Options.MaxInlinePayloadSize != 0)
+            {
+                InvokeMethodState invoke = Child<InvokeMethodState>(deployment, BrowseNames.Invoke);
+                invoke.OnCall =
+                    (context, method, objectId, payload, payloadUri, contentType, parameters, timeout) =>
+                        InvokeAsync(
+                            context.SystemContext,
+                            method,
+                            objectId,
+                            payload,
+                            payloadUri,
+                            contentType,
+                            parameters,
+                            timeout,
+                            context.CancellationToken);
 
-            Child<InvokeAsyncMethodState>(deployment, BrowseNames.InvokeAsync).OnCall =
-                (context, method, objectId, payload, payloadUri, contentType, parameters) =>
-                    StartJobAsync(
-                        context.SystemContext,
-                        objectId,
-                        payload,
-                        payloadUri,
-                        contentType,
-                        parameters,
-                        context.CancellationToken);
+                Child<InvokeAsyncMethodState>(deployment, BrowseNames.InvokeAsync).OnCall =
+                    (context, method, objectId, payload, payloadUri, contentType, parameters) =>
+                        StartJobAsync(
+                            context.SystemContext,
+                            method,
+                            objectId,
+                            payload,
+                            payloadUri,
+                            contentType,
+                            parameters,
+                            context.CancellationToken);
+            }
 
             Child<GetCapabilitiesMethodState>(deployment, BrowseNames.GetCapabilities)
                 .OnCall =
                 (context, method, objectId) => GetCapabilitiesAsync(objectId, context.CancellationToken);
 
             Child<BeginTransferMethodState>(deployment, BrowseNames.BeginTransfer).OnCall =
-                (context, method, objectId, contentType, requestSize) =>
+                (context, method, objectId, contentType, _) =>
                     BeginTransferAsync(
-                        context.SystemContext, method, objectId, contentType, requestSize, null, context.CancellationToken);
+                        context.SystemContext, method, objectId, contentType, context.CancellationToken);
         }
 
         /// <summary>
@@ -62,11 +67,8 @@ namespace Opc.Ua.AI.Server
         /// </summary>
         /// <remarks>
         /// <para>
-        /// The oversize check happens before the backend is touched. A payload the
-        /// Server has already said it will not take inline should be refused by the
-        /// Server, not discovered by a remote endpoint - and the refusal names the
-        /// transfer that will carry it, so a caller that reads the answer can act on
-        /// it without a second round trip to work out what to do.
+        /// An oversized request is an argument error. Only an explicit BeginTransfer
+        /// opens a writable exchange.
         /// </para>
         /// <para>
         /// When the primary fails and policy allows it, the fallback answers and
@@ -115,68 +117,35 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
-            if (!TryNormalizeParameters(parameters, out Dictionary<string, string>? normalized))
+            AIInferenceBinding binding = BindingFor(deployment);
+            if (binding.Provider is IInlineInferenceBackend provider)
             {
-                return new InvokeMethodStateResult
-                {
-                    ServiceResult = StatusCodes.BadInvalidArgument
-                };
+                return await InvokeWithAnsweringTargetAsync(
+                    context, method, deployment, binding, provider, payload, contentType, parameters, timeout, ct)
+                    .ConfigureAwait(false);
             }
 
-            ReadOnlyMemory<byte> body = payload.Memory;
-
-            if (body.Length > m_backendOptions.MaxInlinePayloadSize)
+            ServiceResult access = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
+                .ConfigureAwait(false);
+            if (!ServiceResult.IsGood(access))
             {
-                BeginTransferMethodStateResult transfer =
-                    await BeginTransferAsync(
-                        context,
-                        method,
-                        objectId,
-                        contentType,
-                        (ulong)body.Length,
-                        normalized,
-                        ct).ConfigureAwait(false);
+                return new InvokeMethodStateResult { ServiceResult = access };
+            }
 
-                if (!transfer.Accepted)
-                {
-                    // The refusal travels. Reporting Good with a null Transfer would
-                    // tell the caller "too large for inline, use transfer null",
-                    // which is indistinguishable from a real transfer it cannot
-                    // find - and once MaxConcurrentTransfers is reached that is the
-                    // ordinary outcome rather than an edge case.
-                    return new InvokeMethodStateResult
-                    {
-                        ServiceResult = transfer.ServiceResult,
-                        ResponsePayload = ByteString.Empty,
-                        ResponseContentType = string.Empty,
-                        ModelUsed = NodeId.Null,
-                        Usage = new UsageDataType(),
-                        SafetyAssessment = [],
-                        TransferRequired = true,
-                        Transfer = NodeId.Null
-                    };
-                }
-
-                return new InvokeMethodStateResult
-                {
-                    ServiceResult = ServiceResult.Good,
-                    ResponsePayload = ByteString.Empty,
-                    ResponseContentType = string.Empty,
-                    ModelUsed = NodeId.Null,
-                    Usage = new UsageDataType(),
-                    FinishReason = FinishReasonEnum.Length,
-                    SafetyAssessment = [],
-                    TransferRequired = true,
-                    Transfer = transfer.Transfer
-                };
+            StatusCode validation = ValidateRequest(context, binding, payload, parameters, out var normalized);
+            if (StatusCode.IsBad(validation))
+            {
+                return new InvokeMethodStateResult { ServiceResult = validation };
             }
 
             InferenceOutcome outcome;
             try
             {
                 outcome = await RunWithFallbackAsync(
+                    context,
+                    method.NodeId,
                     deployment,
-                    body,
+                    payload.Memory,
                     contentType,
                     normalized,
                     TimeoutOrDefault(timeout),
@@ -207,19 +176,30 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
-            return new InvokeMethodStateResult
+            ct.ThrowIfCancellationRequested();
+            RetainedInferenceModel? answeringModel = RetainConfiguredAnswer(outcome);
+            if (answeringModel is null)
+            {
+                return new InvokeMethodStateResult
+                {
+                    ServiceResult = ServiceResult.Create(
+                        StatusCodes.BadUnexpectedError, "The provider did not identify a registered answering model.")
+                };
+            }
+
+            return ProjectInlineResult(new InvokeMethodStateResult
             {
                 ServiceResult = ServiceResult.Good,
                 ResponsePayload = new ByteString(outcome.Result.Payload.ToArray()),
                 ResponseContentType = outcome.Result.ContentType,
-                ModelUsed = outcome.ModelUsed,
+                ResultTimestamp = DateTime.UtcNow,
                 Usage = ToUsage(outcome.Result),
                 FinishReason = ToFinishReason(outcome.Result.Finish),
                 SafetyAssessment = [],
                 RetryAfter = 0,
                 TransferRequired = false,
                 Transfer = NodeId.Null
-            };
+            }, answeringModel);
         }
 
         /// <summary>
@@ -245,31 +225,40 @@ namespace Opc.Ua.AI.Server
                 };
             }
 
-            IInferenceBackend backend = BackendFor(deployment);
-            BackendProbe probe = await backend.ProbeAsync(ct).ConfigureAwait(false);
+            AIInferenceBinding binding = BindingFor(deployment);
+            BackendProbe probe = await binding.Provider.ProbeAsync(ct).ConfigureAwait(false);
 
             IReadOnlyList<BackendModel> models = probe.Reachable
-                ? await backend.ListModelsAsync(null, 16, ct).ConfigureAwait(false)
+                ? await binding.Provider.ListModelsAsync(binding.Model.Name, 0, ct).ConfigureAwait(false)
                 : Array.Empty<BackendModel>();
 
             var capabilities = new List<CapabilityDataType>
             {
                 new() { Name = "reachable", Supported = probe.Reachable },
-                new() { Name = "inline-payload", Supported = true },
-                new() { Name = "chunked-transfer", Supported = true },
+                new() { Name = "inline-payload", Supported = deployment.Invoke?.OnCall is not null },
+                new() { Name = "chunked-transfer", Supported = deployment.BeginTransfer?.OnCall is not null },
                 new()
                 {
                     Name = "async-inference",
-                    Supported = true
+                    Supported = deployment.InvokeAsync?.OnCall is not null
                 }
             };
 
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var seen = new HashSet<string>(StringComparer.Ordinal)
+            {
+                "reachable", "inline-payload", "chunked-transfer", "async-inference"
+            };
             foreach (BackendModel model in models)
             {
+                if (model.Publisher != binding.Model.Publisher ||
+                    model.Name != binding.Model.Name ||
+                    model.Version != binding.Model.Version)
+                {
+                    continue;
+                }
                 foreach (string capability in model.Capabilities)
                 {
-                    if (seen.Add(capability))
+                    if (!string.IsNullOrWhiteSpace(capability) && seen.Add(capability))
                     {
                         capabilities.Add(new CapabilityDataType
                         {
@@ -289,30 +278,82 @@ namespace Opc.Ua.AI.Server
             };
         }
 
+        /// <inheritdoc/>
+        protected override async ValueTask<ServiceResult> CallAsync(
+            ISystemContext context,
+            CallMethodRequest methodToCall,
+            MethodState method,
+            CallMethodResult result,
+            CancellationToken cancellationToken = default)
+        {
+            ServiceResult operation = await base.CallAsync(context, methodToCall, method, result, cancellationToken)
+                .ConfigureAwait(false);
+            // Both methods use the same input position. Replacing MethodState.OnCall
+            // would unbind the generated typed handler, including for direct callers.
+            const int parametersIndex = 3;
+            if (operation.StatusCode == StatusCodes.BadInvalidArgument &&
+                method is InvokeMethodState or InvokeAsyncMethodState &&
+                result.InputArgumentResults.Count > parametersIndex)
+            {
+                if (StatusCode.IsGood(result.InputArgumentResults[0]) &&
+                    methodToCall.InputArguments[0].TryGetValue(out ByteString payload) &&
+                    !payload.IsNull &&
+                    FindDeployment(methodToCall.ObjectId) is { } deployment &&
+                    ExceedsInlineLimit(BindingFor(deployment), payload))
+                {
+                    result.InputArgumentResults = result.InputArgumentResults.ReplaceItem(StatusCodes.BadOutOfRange, 0);
+                }
+                if (StatusCode.IsGood(result.InputArgumentResults[parametersIndex]) &&
+                    methodToCall.InputArguments[parametersIndex].TryGetStructure(
+                        context.AsMessageContext(), out ArrayOf<KeyValuePair> parameters) &&
+                    !HasUniqueParameterKeys(context.NamespaceUris, parameters))
+                {
+                    result.InputArgumentResults = result.InputArgumentResults.ReplaceItem(
+                        StatusCodes.BadInvalidArgument, parametersIndex);
+                }
+            }
+            return operation;
+        }
+
         private static double TimeoutOrDefault(double timeoutMilliseconds)
         {
             return timeoutMilliseconds > 0 ? timeoutMilliseconds : 30000;
         }
 
-        private static bool TryNormalizeParameters(
+        private static bool ExceedsInlineLimit(AIInferenceBinding binding, ByteString payload)
+        {
+            uint limit = binding.Options.MaxInlinePayloadSize;
+            return limit == 0 || payload.Length > limit;
+        }
+
+        private static StatusCode ValidateRequest(
+            ISystemContext context,
+            AIInferenceBinding binding,
+            ByteString payload,
             ArrayOf<KeyValuePair> parameters,
             out Dictionary<string, string> normalized)
         {
-            normalized = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            normalized = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (ExceedsInlineLimit(binding, payload) || !HasUniqueParameterKeys(context.NamespaceUris, parameters))
+            {
+                return StatusCodes.BadInvalidArgument;
+            }
 
             for (int ii = 0; ii < parameters.Count; ii++)
             {
                 KeyValuePair parameter = parameters[ii];
-                if (parameter.Key.NamespaceIndex != 0 ||
-                    string.IsNullOrWhiteSpace(parameter.Key.Name) ||
-                    !TryFormatParameterValue(parameter.Value, out string value) ||
-                    !normalized.TryAdd(parameter.Key.Name, value))
+                // The string-keyed backend contract can only represent namespace-zero options.
+                if (parameter.Key.NamespaceIndex != 0)
                 {
-                    return false;
+                    return StatusCodes.BadNotSupported;
                 }
+                if (!TryFormatParameterValue(parameter.Value, out string value))
+                {
+                    return StatusCodes.BadInvalidArgument;
+                }
+                normalized.Add(parameter.Key.Name!, value);
             }
-
-            return true;
+            return StatusCodes.Good;
         }
 
         private static bool TryFormatParameterValue(Variant value, out string formatted)

@@ -29,7 +29,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// <summary>
         /// Initializes a new projection-document View plan.
         /// </summary>
-        /// <param name="scenario">The <c>uav:scenario</c> the view serves.</param>
+        /// <param name="scenario">The <c>wot:scenario</c> the view serves.</param>
         /// <param name="documentKind">
         /// Whether the projection document resolves to a Thing Description
         /// (instance) or a Thing Model (type) view.
@@ -69,7 +69,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         }
 
         /// <summary>
-        /// Gets the <c>uav:scenario</c> IRI naming the purpose the view serves.
+        /// Gets the <c>wot:scenario</c> IRI naming the purpose the view serves.
         /// </summary>
         public string Scenario { get; }
 
@@ -138,7 +138,7 @@ namespace Opc.Ua.WotCon.Server.Materialization
         /// <summary>
         /// Creates a canonical plan whose publication token is assigned by graph preparation, not by refresh counters.
         /// </summary>
-        /// <param name="scenario">The <c>uav:scenario</c> IRI naming the purpose the view serves.</param>
+        /// <param name="scenario">The <c>wot:scenario</c> IRI naming the purpose the view serves.</param>
         /// <param name="documentKind">The document kind.</param>
         /// <param name="organizedNodeIds">The organized node IDs.</param>
         /// <param name="organizingLinks">The organizing links.</param>

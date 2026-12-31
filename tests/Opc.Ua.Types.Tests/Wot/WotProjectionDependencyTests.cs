@@ -50,7 +50,7 @@ namespace Opc.Ua.Types.Tests.Wot
             Assert.That(view.Properties[name].GetProperty("const").GetString(), Is.EqualTo("rpm"));
             Assert.That(view.Properties[name].GetProperty("forms")[0].GetProperty("href").GetString(),
                 Is.EqualTo("https://device.test/Unit"));
-            Assert.That(view.Properties[name].GetProperty("uav:resolvedFrom").GetString(),
+            Assert.That(view.Properties[name].GetProperty("wot:resolvedFrom").GetString(),
                 Is.EqualTo(SourceHref + "#/properties/Unit"));
             Assert.That(source.ToJsonString(), Is.EqualTo(original));
         }
@@ -119,18 +119,18 @@ namespace Opc.Ua.Types.Tests.Wot
             inner["properties"] = new JsonObject { ["speed"] = Select("/properties/Value") };
             JsonObject outer = Plan();
             outer["id"] = "urn:projection:outer";
-            var entry = (JsonObject)outer["uav:projects"]![0]!;
+            var entry = (JsonObject)outer["wot:projects"]![0]!;
             entry["href"] = innerHref;
             entry["type"] = "application/td+json";
             if (selectAll)
             {
-                entry["uav:selectAll"] = true;
+                entry["wot:selectAll"] = true;
             }
             else
             {
                 outer["properties"] = new JsonObject
                 {
-                    ["rate"] = new JsonObject { ["tm:ref"] = innerHref + "#/properties/speed" }
+                    ["rate"] = new JsonObject { ["wot:ref"] = innerHref + "#/properties/speed" }
                 };
             }
             var sources = new Dictionary<string, JsonObject>
@@ -215,9 +215,9 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject second = Source("F");
             second["id"] = secondHref;
             JsonObject plan = Plan();
-            ((JsonArray)plan["uav:projects"]!).Add(new JsonObject
+            ((JsonArray)plan["wot:projects"]!).Add(new JsonObject
             {
-                ["uav:sourceName"] = "q",
+                ["wot:sourceName"] = "q",
                 ["href"] = secondHref,
                 ["type"] = "application/td+json"
             });
@@ -226,7 +226,7 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 selected[name] = new JsonObject
                 {
-                    ["tm:ref"] = (name == "left" ? SourceHref : secondHref) + "#/properties/Value"
+                    ["wot:ref"] = (name == "left" ? SourceHref : secondHref) + "#/properties/Value"
                 };
             }
             plan["properties"] = selected;
@@ -255,15 +255,15 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject first = Source("C");
             JsonObject second = Source(changed ? "F" : "C");
             JsonObject plan = Plan();
-            plan["uav:projects"]![0]!["uav:selectAll"] = true;
-            plan["uav:projects"]![0]!["uav:namePrefix"] = "left";
-            ((JsonArray)plan["uav:projects"]!).Add(new JsonObject
+            plan["wot:projects"]![0]!["wot:selectAll"] = true;
+            plan["wot:projects"]![0]!["wot:namePrefix"] = "left";
+            ((JsonArray)plan["wot:projects"]!).Add(new JsonObject
             {
-                ["uav:sourceName"] = "q",
+                ["wot:sourceName"] = "q",
                 ["href"] = SourceHref,
                 ["type"] = "application/td+json",
-                ["uav:selectAll"] = true,
-                ["uav:namePrefix"] = "right"
+                ["wot:selectAll"] = true,
+                ["wot:namePrefix"] = "right"
             });
             var sources = new Mock<IWotThingResolver>(MockBehavior.Strict);
             sources.SetupSequence(resolver => resolver.ResolveThingAsync(
@@ -296,16 +296,16 @@ namespace Opc.Ua.Types.Tests.Wot
         }
 
         /// <summary>
-        /// Verifies that selected and supporting dependencies name the immediate selection
-        /// rather than the origin a projection source already recorded for them.
+        /// Verifies that selected and supporting dependencies retain the original URI and pointer.
         /// </summary>
         /// <param name="selected">The selected flag for this test case.</param>
         [TestCase(false)]
         [TestCase(true)]
-        public async Task SelectedAndSupportingDependenciesNameTheImmediateSelection(bool selected)
+        public async Task SelectedAndSupportingDependenciesRetainTheOriginalProvenance(bool selected)
         {
             JsonObject source = Source("rpm");
-            source["properties"]!["Unit"]!["uav:resolvedFrom"] = "./original.td.json#/properties/unit";
+            source["properties"]!["Unit"]!["wot:resolvedFrom"] =
+                "./original.td.json?edition=2#/properties/line~1unit~0%25";
             JsonObject plan = Plan();
             plan["properties"] = new JsonObject { ["speed"] = Select("/properties/Value") };
             if (selected)
@@ -318,35 +318,67 @@ namespace Opc.Ua.Types.Tests.Wot
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
             string name = selected ? "selectedUnit" : "Unit";
-            Assert.That(view.Required().Properties[name].GetProperty("uav:resolvedFrom").GetString(),
-                Is.EqualTo("https://origin.test/source.td.json#/properties/Unit"));
+            Assert.That(view.Required().Properties[name].GetProperty("wot:resolvedFrom").GetString(),
+                Is.EqualTo("https://origin.test/original.td.json?edition=2#/properties/line~1unit~0%25"));
+            Assert.That(view.Properties["speed"].GetProperty("uav:unitProperty").GetString(),
+                Is.EqualTo("/properties/" + name));
         }
 
         /// <summary>
-        /// Verifies that a projection selecting from another projection names the intermediate
-        /// document while the intermediate's own provenance stays reachable for chain resolution.
+        /// Verifies that a nested projection preserves original provenance and keeps local definitions distinct.
         /// </summary>
-        [Test]
-        public async Task ProjectionOfProjectionNamesTheIntermediateSelection()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task OriginalProvenanceSurvivesNestedSupportingImports(bool bulk)
         {
-            JsonObject intermediate = Source("rpm");
-            intermediate["properties"]!["Value"]!["uav:resolvedFrom"] = "./original.td.json#/properties/Value";
-            intermediate["properties"]!["Unit"]!["uav:resolvedFrom"] = "./original.td.json#/properties/Unit";
+            const string innerHref = "https://plans.test/nested/inner.json";
+            const string unitOrigin = "https://archive.test/edition.td.json#/properties/line~1unit";
+            JsonObject source = Source("rpm");
+            source["properties"]!["Unit"]!["wot:resolvedFrom"] = unitOrigin;
+            source["properties"]!["Value"]!["tm:ref"] = "./models/measure.tm.json#/properties/baseValue";
+            JsonObject inner = Plan();
+            inner["properties"] = new JsonObject { ["innerSpeed"] = Select("/properties/Value") };
             JsonObject plan = Plan();
-            plan["properties"] = new JsonObject { ["speed"] = Select("/properties/Value") };
-            string original = intermediate.ToJsonString();
+            plan["base"] = "https://publish.test/views/";
+            JsonNode entry = plan["wot:projects"]![0]!;
+            entry["href"] = innerHref;
+            plan["properties"] = new JsonObject
+            {
+                ["Unit"] = Property("string", "local", "https://owner.test/unit")
+            };
+            if (bulk)
+            {
+                entry["wot:selectAll"] = true;
+                entry["wot:namePrefix"] = "outer";
+            }
+            else
+            {
+                plan["properties"]!["speed"] = new JsonObject
+                {
+                    ["wot:ref"] = innerHref + "#/properties/innerSpeed"
+                };
+            }
+            string original = source.ToJsonString();
 
-            WotConversionResult<WotDocument> result = await ResolveAsync(plan, intermediate).ConfigureAwait(false);
+            WotConversionResult<WotDocument> result = await ResolveAsync(
+                plan, new Dictionary<string, JsonObject> { [SourceHref] = source, [innerHref] = inner })
+                .ConfigureAwait(false);
             using WotDocument? view = result.Value;
 
             Assert.That(result.Success, Is.True, string.Join("; ", result.Diagnostics));
-            Assert.That(view.Required().Properties["speed"].GetProperty("uav:resolvedFrom").GetString(),
-                Is.EqualTo("https://origin.test/source.td.json#/properties/Value"));
-            Assert.That(view.Properties["Unit"].GetProperty("uav:resolvedFrom").GetString(),
-                Is.EqualTo("https://origin.test/source.td.json#/properties/Unit"));
-            Assert.That(intermediate.ToJsonString(), Is.EqualTo(original));
-            Assert.That(intermediate["properties"]!["Value"]!["uav:resolvedFrom"]!.GetValue<string>(),
-                Is.EqualTo("./original.td.json#/properties/Value"));
+            JsonElement speed = view.Required().Properties[bulk ? "outerInnerSpeed" : "speed"];
+            string supportPointer = speed.GetProperty("uav:unitProperty").GetString()!;
+            Assert.That(supportPointer, Does.StartWith("/properties/").And.Not.EqualTo("/properties/Unit"));
+            string supportName = supportPointer["/properties/".Length..];
+            Assert.That(speed.GetProperty("wot:resolvedFrom").GetString(),
+                Is.EqualTo(SourceHref + "#/properties/Value"));
+            Assert.That(speed.GetProperty("tm:ref").GetString(),
+                Is.EqualTo("https://origin.test/models/measure.tm.json#/properties/baseValue"));
+            Assert.That(view.Properties[supportName].GetProperty("wot:resolvedFrom").GetString(),
+                Is.EqualTo(unitOrigin));
+            Assert.That(view.IsSupportOnly(WotAffordanceKind.Property, supportName), Is.EqualTo(!bulk));
+            Assert.That(view.Properties["Unit"].TryGetProperty("wot:resolvedFrom", out _), Is.False);
+            Assert.That(source.ToJsonString(), Is.EqualTo(original));
         }
 
         /// <summary>
@@ -356,10 +388,14 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("42")]
         [TestCase("\"\"")]
         [TestCase("[]")]
+        [TestCase("\"https://archive.test/edition.td.json\"")]
+        [TestCase("\"https://archive.test/edition.td.json#not-a-pointer\"")]
+        [TestCase("\"https://archive.test/edition.td.json#/properties/bad%0X\"")]
+        [TestCase("\"https://archive.test/edition.td.json#/properties/bad~2\"")]
         public async Task MalformedOriginalProvenanceCannotBeReplacedByAFalseOrigin(string provenance)
         {
             JsonObject source = Source("rpm");
-            source["properties"]!["Unit"]!["uav:resolvedFrom"] = JsonNode.Parse(provenance);
+            source["properties"]!["Unit"]!["wot:resolvedFrom"] = JsonNode.Parse(provenance);
             JsonObject plan = Plan();
             plan["properties"] = new JsonObject { ["speed"] = Select("/properties/Value") };
 
@@ -652,15 +688,15 @@ namespace Opc.Ua.Types.Tests.Wot
             return new JsonObject
             {
                 ["@context"] = "https://www.w3.org/2022/wot/td/v1.1",
-                ["@type"] = new JsonArray("Thing", "uav:projection"),
+                ["@type"] = new JsonArray("Thing", "wot:projection"),
                 ["id"] = "urn:projection:dependencies",
                 ["title"] = "Projection",
-                ["uav:scenario"] = "urn:scenario:dependencies",
+                ["wot:scenario"] = "urn:scenario:dependencies",
                 ["securityDefinitions"] = SecurityDefinitions(),
                 ["security"] = "none",
-                ["uav:projects"] = new JsonArray(new JsonObject
+                ["wot:projects"] = new JsonArray(new JsonObject
                 {
-                    ["uav:sourceName"] = "p",
+                    ["wot:sourceName"] = "p",
                     ["href"] = SourceHref,
                     ["type"] = "application/td+json"
                 })
@@ -693,7 +729,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static JsonObject Select(string pointer)
         {
-            return new JsonObject { ["tm:ref"] = SourceHref + "#" + pointer };
+            return new JsonObject { ["wot:ref"] = SourceHref + "#" + pointer };
         }
 
         private static JsonObject Property(string type, string value, string href)

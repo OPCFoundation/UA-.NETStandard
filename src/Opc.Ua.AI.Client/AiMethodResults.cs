@@ -11,6 +11,21 @@ namespace Opc.Ua.AI.Client
 
         public NodeId ModelUsed { get; init; } = NodeId.Null;
 
+        /// <summary>
+        /// Invocation-time model identity supplied by the server.
+        /// </summary>
+        public ModelIdentitySnapshotDataType? ModelUsedIdentity { get; init; }
+
+        /// <summary>
+        /// Whether the result was held from an earlier invocation.
+        /// </summary>
+        public bool ResultIsHeld { get; init; }
+
+        /// <summary>
+        /// Time the server finalized the original result.
+        /// </summary>
+        public DateTimeUtc ResultTimestamp { get; init; }
+
         public UsageDataType? Usage { get; init; }
 
         public FinishReasonEnum FinishReason { get; init; }

@@ -130,7 +130,7 @@ namespace Opc.Ua.WotCon.Server
         /// </summary>
         private void AttachRegistryBehaviour(ISystemContext context, BaseObjectState predefinedNode)
         {
-            var registryNodeId = ExpandedNodeId.ToNodeId(
+            NodeId registryNodeId = ExpandedNodeId.ToNodeId(
                 ObjectIds.WoTRegistry,
                 Server.NamespaceUris);
             if (predefinedNode is { } registry &&
@@ -494,8 +494,8 @@ namespace Opc.Ua.WotCon.Server
                 var binding = new WoTBindingState(folder);
                 binding.Create(SystemContext, new NodeId(key, ns),
                     new QualifiedName(version is null ? uri : uri + "@" + version, ns),
-                    new LocalizedText(capability.Title ?? uri), assignNodeIds: true);
-                if (capability.Title is not null)
+                    capability.Title.IsNull ? new LocalizedText(uri) : capability.Title, assignNodeIds: true);
+                if (!capability.Title.IsNull)
                 {
                     binding.AddTitle(SystemContext);
                     binding.Title!.Value = capability.Title;
@@ -644,8 +644,8 @@ namespace Opc.Ua.WotCon.Server
                         Generation = e.Current.RefreshGeneration,
                         Phase = formatFailed ? WoTPhaseEnum.FormatValidation : WoTPhaseEnum.CompatibilityValidation,
                         Outcome = WoTOutcomeEnum.Failed,
-                        Reason = formatFailed ? outcome.FormatReason ?? string.Empty :
-                            outcome.CompatibilityReason ?? string.Empty
+                        Reason = (formatFailed ? outcome.FormatReason : outcome.CompatibilityReason).Text ??
+                            string.Empty
                     };
                     m_reconcileQueue.Enqueue(() => ReportCoordinatorEventAsync(failure, outcome, null));
                 }

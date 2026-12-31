@@ -279,26 +279,25 @@ namespace Opc.Ua.Wot
         InvalidContainment = 6009,
 
         /// <summary>
-        /// A projection document does not declare <c>uav:scenario</c>, or
+        /// A projection document does not declare <c>wot:scenario</c>, or
         /// declares one that is not an absolute IRI.
         /// </summary>
         ProjectionScenarioMissing = 6010,
 
         /// <summary>
-        /// A projection document's <c>uav:projects</c> manifest is absent,
+        /// A projection document's <c>wot:projects</c> manifest is absent,
         /// empty or structurally invalid.
         /// </summary>
         ProjectionManifestInvalid = 6011,
 
         /// <summary>
-        /// A <c>uav:select</c> filter is malformed or carries a key outside the
-        /// closed predicate set.
+        /// A direct <c>wot:ref</c> selector is malformed or a <c>wot:select</c>
+        /// filter violates the closed predicate grammar.
         /// </summary>
         ProjectionSelectorInvalid = 6012,
 
         /// <summary>
-        /// A projection document defines an affordance instead of declaring one
-        /// through <c>tm:ref</c>.
+        /// Reserved. A projection may include complete local affordances.
         /// </summary>
         ProjectionDefinesAffordance = 6013,
 
@@ -313,7 +312,7 @@ namespace Opc.Ua.Wot
         ProjectionCycle = 6015,
 
         /// <summary>
-        /// A projection source's <c>uav:sourceDigest</c> does not match the
+        /// A projection source's <c>wot:sourceDigest</c> does not match the
         /// retrieved bytes.
         /// </summary>
         ProjectionDigestMismatch = 6016,
@@ -410,16 +409,8 @@ namespace Opc.Ua.Wot
 
         /// <summary>
         /// A projection document annotates a declared affordance with a member
-        /// outside the closed set OPC 10101-2 admits. A projection
-        /// <em>declares</em> affordances and does not define them, so an
-        /// annotation may restate presentation and semantics - <c>title</c>,
-        /// <c>titles</c>, <c>description</c>, <c>descriptions</c>, additional
-        /// <c>@type</c> values, <c>uav:semanticId</c> and <c>uav:metadata</c>,
-        /// plus <c>forms</c> and <c>security</c> where the source is routed
-        /// through the projection - but never the source's schema. Merging a
-        /// restated <c>type</c>, <c>unit</c>, <c>minimum</c>, <c>maximum</c> or
-        /// <c>enum</c> would silently override what the source says about the
-        /// Node, which is the one thing the clause forbids.
+        /// outside the set OPC 10101-2 admits beside <c>wot:ref</c>. An
+        /// enumerated selector cannot override the source's data schema.
         /// </summary>
         ProjectionAnnotationNotPermitted = 6028,
 
@@ -782,7 +773,12 @@ namespace Opc.Ua.Wot
         /// <summary>
         /// A projected type member has no supported local modelling rule from which to infer optionality.
         /// </summary>
-        UnruledTypeAffordance = 6066
+        UnruledTypeAffordance = 6066,
+
+        /// <summary>
+        /// An ordinary Thing Description declares a version object without its instance version.
+        /// </summary>
+        MissingThingDescriptionInstanceVersion = 6067
     }
 
     /// <summary>

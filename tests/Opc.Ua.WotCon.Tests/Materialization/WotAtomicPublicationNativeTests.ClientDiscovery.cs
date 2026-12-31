@@ -50,34 +50,38 @@ namespace Opc.Ua.WotCon.Tests.Materialization
         [TestCase(1)]
         [TestCase(2)]
         [TestCase(3)]
+        [TestCase(4)]
+        [TestCase(5)]
         public async Task NativeRegistryExposesItsDeclaredHierarchy(int level)
         {
             WotResource resource = await AddClientDiscoveryResourceAsync().ConfigureAwait(false);
             WotRegistryClient client = await WotRegistryClient.ForServerAsync(
                 m_session, NUnitTelemetryContext.Create()).ConfigureAwait(false);
             ushort ns = client.RegistryNodeId.NamespaceIndex;
+            ushort xreg = m_session.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri);
             var group = new NodeId($"WoTRegistry/groups/{resource.GroupId}", ns);
             NodeId logical = ResourceId(resource);
+            NodeId groups = await FindChildAsync(
+                client.RegistryNodeId, Ua.ReferenceTypeIds.Organizes, new QualifiedName("ThingDescriptionGroups", ns))
+                .ConfigureAwait(false);
+            NodeId resources = level < 2 ? NodeId.Null : await FindChildAsync(
+                group, Ua.ReferenceTypeIds.Organizes, new QualifiedName("ThingDescriptions", ns)).ConfigureAwait(false);
             NodeId versions = NodeId.Null;
-            if (level >= 2)
+            if (level >= 4)
             {
-                (_, _, ArrayOf<ReferenceDescription> components) = await m_session.BrowseAsync(
-                    null, null, logical, 0, BrowseDirection.Forward, Ua.ReferenceTypeIds.HasComponent, false,
-                    (uint)NodeClass.Object, CancellationToken.None).ConfigureAwait(false);
-                var folders = components.ToList().Where(reference => reference.BrowseName == new QualifiedName(
-                    "Versions", m_session.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri)))
-                    .ToArray();
-                Assert.That(folders, Has.Length.EqualTo(1),
-                    "The typed Versions container uses the inherited xRegistry-qualified BrowseName.");
-                versions = ExpandedNodeId.ToNodeId(folders[0].NodeId, m_session.NamespaceUris);
+                versions = await FindChildAsync(
+                    logical, Ua.ReferenceTypeIds.HasComponent, new QualifiedName("Versions", xreg))
+                    .ConfigureAwait(false);
             }
             var version = new NodeId(
                 $"WoTRegistry/groups/{resource.GroupId}/resources/{resource.ResourceId}/versions/v1", ns);
             (NodeId parent, NodeId child, NodeId referenceType) = level switch
             {
-                0 => (client.RegistryNodeId, group, Ua.ReferenceTypeIds.Organizes),
-                1 => (group, logical, Ua.ReferenceTypeIds.Organizes),
-                2 => (logical, versions, Ua.ReferenceTypeIds.HasComponent),
+                0 => (client.RegistryNodeId, groups, Ua.ReferenceTypeIds.Organizes),
+                1 => (groups, group, Ua.ReferenceTypeIds.Organizes),
+                2 => (group, resources, Ua.ReferenceTypeIds.Organizes),
+                3 => (resources, logical, Ua.ReferenceTypeIds.Organizes),
+                4 => (logical, versions, Ua.ReferenceTypeIds.HasComponent),
                 _ => (versions, version, Ua.ReferenceTypeIds.Organizes)
             };
             (_, _, ArrayOf<ReferenceDescription> forward) = await m_session.BrowseAsync(
@@ -92,6 +96,29 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(inverse.ToList().Count(reference =>
                 ExpandedNodeId.ToNodeId(reference.NodeId, m_session.NamespaceUris) == parent), Is.EqualTo(1),
                 "The child must identify its actual containing parent through the same reference type.");
+            QualifiedName qualifiedEntry = level switch
+            {
+                1 => new QualifiedName(resource.GroupId, xreg),
+                3 => new QualifiedName(resource.ResourceId, xreg),
+                5 => new QualifiedName("v1", xreg),
+                _ => default
+            };
+            if (!qualifiedEntry.IsNull)
+            {
+                Assert.That(await FindChildAsync(parent, referenceType, qualifiedEntry).ConfigureAwait(false),
+                    Is.EqualTo(child));
+            }
+
+            async Task<NodeId> FindChildAsync(NodeId owner, NodeId referenceType, QualifiedName name)
+            {
+                (_, _, ArrayOf<ReferenceDescription> entries) = await m_session.BrowseAsync(
+                    null, null, owner, 0, BrowseDirection.Forward, referenceType, false,
+                    (uint)NodeClass.Object, CancellationToken.None).ConfigureAwait(false);
+                ReferenceDescription[] matches = entries.ToList().Where(reference => reference.BrowseName == name)
+                    .ToArray();
+                Assert.That(matches, Has.Length.EqualTo(1), $"{name} must have exactly one qualified owner edge.");
+                return ExpandedNodeId.ToNodeId(matches[0].NodeId, m_session.NamespaceUris);
+            }
         }
 
         private async Task<WotResource> AddClientDiscoveryResourceAsync()

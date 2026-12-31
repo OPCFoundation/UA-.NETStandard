@@ -27,7 +27,7 @@ namespace Opc.Ua.XRegistry.Tests
     [NonParallelizable]
     [SetCulture("en-us")]
     [SetUICulture("en-us")]
-    public sealed class XRegistryClientFederationLiveTests
+    public sealed partial class XRegistryClientFederationLiveTests
     {
         /// <summary>
         /// Verifies that the trusted application/registry-root target verifies against the real Resource.
@@ -43,6 +43,52 @@ namespace Opc.Ua.XRegistry.Tests
                     target, context.EndpointUrl, context.Token).ConfigureAwait(false);
 
                 Assert.That(context.Session.Connected, Is.True, "Verification must not close the owner session.");
+            }).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// A matching Resource and Xid do not authorize a contradictory collection declaration.
+        /// </summary>
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task VerifyLogicalResourceRejectsAContradictoryCollectionNameAsync(bool groupCollection)
+        {
+            await WithRegistryAsync(async context =>
+            {
+                var resources = (ResourceCollectionState)context.Resource.Parent!;
+                var group = (GroupState)resources.Parent!;
+                var groups = (GroupCollectionState)group.Parent!;
+                if (groupCollection)
+                {
+                    groups.CollectionName!.Value = "differentgroups";
+                }
+                else
+                {
+                    resources.CollectionName!.Value = "differentresources";
+                }
+
+                await AssertStatusAsync(context.Client.VerifyLogicalResourceAsync(
+                        context.CreateTarget(), context.EndpointUrl, context.Token).AsTask(),
+                    StatusCodes.BadSecurityChecksFailed, "collection ownership").ConfigureAwait(false);
+            }).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Collection BrowseNames are discovery labels, not the pinned model keys.
+        /// </summary>
+        [Test]
+        public async Task VerifyLogicalResourceAcceptsDistinctCollectionBrowseNamesAsync()
+        {
+            await WithRegistryAsync(async context =>
+            {
+                var resources = (ResourceCollectionState)context.Resource.Parent!;
+                var group = (GroupState)resources.Parent!;
+                var groups = (GroupCollectionState)group.Parent!;
+                resources.BrowseName = new QualifiedName("Published Documents", resources.BrowseName.NamespaceIndex);
+                groups.BrowseName = new QualifiedName("Published Groups", groups.BrowseName.NamespaceIndex);
+
+                await context.Client.VerifyLogicalResourceAsync(context.CreateTarget(), context.EndpointUrl,
+                    context.Token).ConfigureAwait(false);
             }).ConfigureAwait(false);
         }
 
@@ -150,8 +196,7 @@ namespace Opc.Ua.XRegistry.Tests
         }
 
         /// <summary>
-        /// Verifies that a real federation proxy, whose startup admission used a real secured Session to the
-        /// registry, is followed to the verified logical Resource.
+        /// Verifies that an admitted native Proxy is followed to the logical Resource over a secured Session.
         /// </summary>
         [Test]
         public async Task FollowExternalReferenceReturnsTheVerifiedLogicalResourceAsync()
@@ -166,6 +211,7 @@ namespace Opc.Ua.XRegistry.Tests
                         proxySession, proxyNodeId, target, context.Token).ConfigureAwait(false);
 
                     Assert.That(followed, Is.Not.Null);
+                    Assert.That(followed.ObjectId, Is.EqualTo(context.Resource.NodeId));
                     Assert.That(context.Session.Connected, Is.True);
                     Assert.That(proxySession.Connected, Is.True);
                 }).ConfigureAwait(false);
@@ -290,7 +336,8 @@ namespace Opc.Ua.XRegistry.Tests
                 await AssertStatusAsync(
                     context.Client.VerifyLogicalResourceAsync(
                         target, context.EndpointUrl, context.Token).AsTask(),
-                    StatusCodes.BadNotSupported).ConfigureAwait(false);
+                    StatusCodes.BadNotSupported,
+                    "does not support the required FileType reads").ConfigureAwait(false);
             }).ConfigureAwait(false);
         }
 
@@ -341,9 +388,8 @@ namespace Opc.Ua.XRegistry.Tests
                     SecurityPolicies.Basic256Sha256).ConfigureAwait(false);
                 try
                 {
-                    ushort ns = (ushort)session.NamespaceUris.GetIndex(XRegistryWellKnown.XRegistryNamespaceUri);
-                    await action(session, new NodeId(XRegistryWellKnown.FederationProxyObject, ns))
-                        .ConfigureAwait(false);
+                    Assert.That(factory.ProxyId.IsNull, Is.False);
+                    await action(session, factory.ProxyId).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -357,11 +403,15 @@ namespace Opc.Ua.XRegistry.Tests
             }
         }
 
-        private static async Task AssertStatusAsync(Task action, StatusCode expected)
+        private static async Task AssertStatusAsync(Task action, StatusCode expected, string? detail = null)
         {
             ServiceResultException? ex = await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await action.ConfigureAwait(false));
             Assert.That(ex!.StatusCode, Is.EqualTo(expected.Code));
+            if (detail is not null)
+            {
+                Assert.That(ex.Message, Does.Contain(detail));
+            }
             await Task.CompletedTask.ConfigureAwait(false);
         }
 
@@ -392,6 +442,8 @@ namespace Opc.Ua.XRegistry.Tests
                 try
                 {
                     var client = new GenericXRegistryClient(session, telemetry);
+                    await AssertRemoteCollectionsAsync(session, client.RegistryNodeId, resourceNodeId, timeout.Token)
+                        .ConfigureAwait(false);
                     await action(new RegistryContext(
                         client, session, resourceNodeId, resourceXid, resource, root, telemetry, timeout.Token))
                         .ConfigureAwait(false);
@@ -409,6 +461,30 @@ namespace Opc.Ua.XRegistry.Tests
                 {
                     Directory.Delete(root, recursive: true);
                 }
+            }
+        }
+
+        private static async Task AssertRemoteCollectionsAsync(
+            ISession session, NodeId registryId, NodeId resourceId, CancellationToken ct)
+        {
+            ushort ns = (ushort)session.NamespaceUris.GetIndex(XRegistryWellKnown.XRegistryNamespaceUri);
+            var browser = new Opc.Ua.Client.Browser(session, new Opc.Ua.Client.BrowserOptions
+            {
+                ReferenceTypeId = ReferenceTypeIds.Organizes,
+                IncludeSubtypes = false,
+                NodeClassMask = (int)NodeClass.Object
+            });
+            NodeId groups = await RequireNamedChildAsync(registryId, "groups").ConfigureAwait(false);
+            NodeId group = await RequireNamedChildAsync(groups, "schemas").ConfigureAwait(false);
+            NodeId resources = await RequireNamedChildAsync(group, "resources").ConfigureAwait(false);
+            Assert.That(await RequireNamedChildAsync(resources, "doc").ConfigureAwait(false), Is.EqualTo(resourceId));
+
+            async Task<NodeId> RequireNamedChildAsync(NodeId parent, string name)
+            {
+                ArrayOf<ReferenceDescription> children = await browser.BrowseAsync(parent, ct).ConfigureAwait(false);
+                Assert.That(children.Count, Is.EqualTo(1));
+                Assert.That(children[0].BrowseName, Is.EqualTo(new QualifiedName(name, ns)));
+                return ExpandedNodeId.ToNodeId(children[0].NodeId, session.NamespaceUris);
             }
         }
 
@@ -457,19 +533,18 @@ namespace Opc.Ua.XRegistry.Tests
                 ushort registryNamespace = (ushort)Session.NamespaceUris.GetIndex(
                     XRegistryWellKnown.XRegistryNamespaceUri);
                 string applicationUri = serverUri ?? Session.Endpoint.Server.ApplicationUri!;
-                var origin = new RegistryOriginDataType
-                {
-                    OriginUri = string.Empty,
-                    ServerUri = applicationUri,
-                    RegistryNodeId = NodeId.ToExpandedNodeId(
-                        new NodeId(registryIdentifier ?? XRegistryWellKnown.RegistryObject, registryNamespace),
-                        Session.NamespaceUris)
-                };
                 NodeId resourceNode = resourceIdentifier is null
                     ? m_resourceNodeId
                     : new NodeId(resourceIdentifier, m_resourceNodeId.NamespaceIndex);
                 return new XRegistryFederationTarget(
-                    origin,
+                    new()
+                    {
+                        OriginUri = string.Empty,
+                        ServerUri = applicationUri,
+                        RegistryNodeId = NodeId.ToExpandedNodeId(
+                            new NodeId(registryIdentifier ?? XRegistryWellKnown.RegistryObject, registryNamespace),
+                            Session.NamespaceUris)
+                    },
                     applicationUri,
                     NodeId.ToExpandedNodeId(resourceNode, Session.NamespaceUris),
                     xid ?? m_resourceXid);
@@ -506,6 +581,8 @@ namespace Opc.Ua.XRegistry.Tests
 
             public ArrayOf<string> NamespacesUris => [XRegistryWellKnown.XRegistryNamespaceUri];
 
+            public NodeId ProxyId { get; private set; }
+
             public ValueTask<IAsyncNodeManager> CreateAsync(
                 INodeProviderContext server,
                 ApplicationConfiguration configuration,
@@ -513,7 +590,25 @@ namespace Opc.Ua.XRegistry.Tests
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 return new ValueTask<IAsyncNodeManager>(
-                    new XRegistryFederationNodeManager(server, configuration, m_options));
+                    new FederationAdmissionTestRegistry(server, configuration, "federated", AdmitAsync));
+            }
+
+            private async ValueTask AdmitAsync(FederationAdmissionTestRegistry owner, CancellationToken ct)
+            {
+                // The fixture supplies the pinned binding from its connected Session. Follow is
+                // responsible for verifying it; a startup verification would mask its negative tests.
+                XRegistryFederationTarget target = m_options.FederationTarget!;
+                owner.Context.ServerUris.GetIndexOrAppend(target.ServerUri);
+                XRegistryProxyAdmissionResult admission = await owner.AdmitFederationProxyAsync(
+                    new XRegistryProxyAdmissionRequest(target, m_options.RemoteEndpointUrl, "federated",
+                        "federated-resource", m_options.FederatedFormat), ct).ConfigureAwait(false);
+                Assert.That(admission.Status, Is.EqualTo(XRegistryProxyAdmissionStatus.Admitted));
+                ResourceState proxy = owner.FindProxy("federated-resource")!;
+                Assert.That(proxy, Is.Not.Null);
+                Assert.That(proxy.Versions, Is.Null);
+                Assert.That(proxy.VersionId, Is.Null);
+                Assert.That(proxy.Xid!.Value, Is.EqualTo("/groups/federated/resources/federated-resource"));
+                ProxyId = proxy.NodeId;
             }
 
             private readonly XRegistryServerOptions m_options;
@@ -538,7 +633,7 @@ namespace Opc.Ua.XRegistry.Tests
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Manager = new XRegistryLogicalProjectionNodeManager(
-                    server.GetServer(), configuration, m_groupId, m_resourceId);
+                    server, configuration, m_groupId, m_resourceId);
                 return new ValueTask<IAsyncNodeManager>(Manager);
             }
 

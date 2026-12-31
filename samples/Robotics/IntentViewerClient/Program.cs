@@ -829,7 +829,7 @@ namespace IntentViewerClient
                 .ConfigureAwait(false);
             Pose3DDataType second = await ReadLocationPoseAsync(session, targets[1].LocationNodeId, cancellationToken)
                 .ConfigureAwait(false);
-            MissionDataType mission = RobotIntentBuilder.Mission("viewer-mission")
+            MissionDataType mission = RobotIntentBuilder.Mission()
                 .ReleasedStep("base", RobotIntentBuilder.LinearMove(first, 0.25).Build())
                 .HorizonStep("horizon", RobotIntentBuilder.LinearMove(second, 0.25).Build())
                 .Build();

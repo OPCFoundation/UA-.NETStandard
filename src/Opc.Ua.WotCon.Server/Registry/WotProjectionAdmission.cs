@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using Opc.Ua.Wot;
 
 namespace Opc.Ua.WotCon.Server.Registry
@@ -28,7 +29,12 @@ namespace Opc.Ua.WotCon.Server.Registry
             string contentType)
         {
             bool projection = WotProjection.IsProjection(document);
-            bool hasProjectionManifest = document.TryGetUav("projects", out _);
+            if (document.TryGetUav("projectionKind", out _) || document.TryGetUav("projects", out _))
+            {
+                return "Retired projection controls are not accepted.";
+            }
+            bool hasProjectionManifest = document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("wot:projects", out _);
             if (!projection && !hasProjectionManifest)
             {
                 return null;
@@ -36,7 +42,7 @@ namespace Opc.Ua.WotCon.Server.Registry
 
             if (!projection)
             {
-                return "A projection manifest requires the uav:projection role in @type.";
+                return "A projection manifest requires the wot:projection role in @type.";
             }
 
             string expectedFormat = kind switch

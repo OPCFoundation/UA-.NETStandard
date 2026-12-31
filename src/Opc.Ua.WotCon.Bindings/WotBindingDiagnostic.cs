@@ -147,7 +147,12 @@ namespace Opc.Ua.WotCon.Bindings
         /// against a Server's namespace table (WoT Binding Sections 5.1.2 and
         /// 6.1).
         /// </summary>
-        UnboundNamespacePrefix = 7022
+        UnboundNamespacePrefix = 7022,
+
+        /// <summary>
+        /// The document declares a well-formed vocabulary revision the Consumer does not recognize.
+        /// </summary>
+        UnsupportedBindingRevision = 7023
     }
 
     /// <summary>

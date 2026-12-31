@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System.Collections.Generic;
+using System.Text;
 using NUnit.Framework;
 using Opc.Ua;
 using Opc.Ua.OpenUsd.Scene;
@@ -12,6 +13,54 @@ namespace Opc.Ua.OpenUsd.Tests
     [TestFixture]
     public class UsdaValueParsingTests
     {
+        [Test]
+        public void NestedArraysPreserveTupleBoundariesAndTrailingCommas()
+        {
+            const int depth = 96;
+            UsdValue value = UsdaReader.ParseValue(new string('[', depth) + "(7, [],)" + new string(']', depth));
+            for (int i = 0; i < depth; i++)
+            {
+                Assert.That(value.TryGetArray(out ArrayOf<UsdValue> array), Is.True);
+                Assert.That(array.Count, Is.EqualTo(1));
+                value = array[0];
+            }
+            Assert.That(value.TryGetTuple(out ArrayOf<UsdValue> tuple), Is.True);
+            Assert.That(tuple.Count, Is.EqualTo(2));
+            UsdTestHelpers.AssertInteger(tuple[0], 7);
+            Assert.That(tuple[1].TryGetArray(out ArrayOf<UsdValue> empty), Is.True);
+            Assert.That(empty.Count, Is.Zero);
+            UsdTestHelpers.AssertToken(UsdaReader.ParseValue("[(7)] [9]"), "[(7)] [9]");
+        }
+
+        [Test]
+        public void NestedVariantBranchesKeepTheirOwnerAndSiblingOrder()
+        {
+            const int depth = 32;
+            var text = new StringBuilder("def Xform \"Root\" {\n");
+            for (int i = 0; i < depth; i++)
+            {
+                text.Append("variantSet \"mode\" = {\n\"first\" {\n");
+            }
+            text.Append("int count = 17\n");
+            for (int i = 0; i < depth; i++)
+            {
+                text.Append("}\n\"second\" {}\n}\n");
+            }
+            UsdStage stage = UsdaReader.Parse(text.Append("}\n").ToString(), "Variants");
+            UsdPrim prim = stage.RootPrims[0];
+            for (int i = 0; i < depth; i++)
+            {
+                Assert.That(prim.VariantSets, Has.Count.EqualTo(1));
+                UsdVariantSet set = prim.VariantSets[0];
+                Assert.That(set.Variants, Has.Count.EqualTo(2));
+                Assert.That(set.Variants[0].Name, Is.EqualTo("first"));
+                Assert.That(set.Variants[1].Name, Is.EqualTo("second"));
+                Assert.That(set.Variants[1].VariantSets, Is.Empty);
+                prim = set.Variants[0];
+            }
+            UsdTestHelpers.AssertInteger(UsdTestHelpers.RequireAttribute(prim, "count").Value, 17);
+        }
+
         [TestCase("42", 42L)]
         [TestCase("-5", -5L)]
         [TestCase("+7", 7L)]

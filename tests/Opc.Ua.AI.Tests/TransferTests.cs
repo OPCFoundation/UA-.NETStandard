@@ -30,7 +30,7 @@ namespace Opc.Ua.AI.Tests
     public sealed class TransferTests
     {
         [Test]
-        public async Task AnOversizePayloadIsRefusedInlineAndNamesTheTransferAsync()
+        public async Task AnOversizePayloadIsRefusedWithoutOpeningATransferAsync()
         {
             using AINodeManager nm = await CreateAsync().ConfigureAwait(false);
 
@@ -49,20 +49,14 @@ namespace Opc.Ua.AI.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(result.TransferRequired, Is.True);
-                Assert.That(result.Transfer, Is.Not.EqualTo(NodeId.Null));
-
-                // The refusal names the transfer that will carry it, so a caller
-                // that reads the answer can act on it without a second round trip
-                // to work out what to do next.
-                Assert.That(
-                    nm.FindPredefinedNode<InferenceTransferState>(result.Transfer),
-                    Is.Not.Null);
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+                Assert.That(result.TransferRequired, Is.False);
+                Assert.That(result.Transfer.IsNull, Is.True);
             });
         }
 
         [Test]
-        public async Task AnOversizeInvokePreservesParametersForTransferExecutionAsync()
+        public async Task AnExplicitTransferDoesNotInheritRejectedInvokeParametersAsync()
         {
             var backend = new FakeInferenceBackend("primary");
             using AINodeManager nm = await AIServerTestHarness
@@ -90,7 +84,14 @@ namespace Opc.Ua.AI.Tests
                 "application/json",
                 parameters,
                 5000).ConfigureAwait(false);
-            InferenceTransferState transfer = nm.FindPredefinedNode<InferenceTransferState>(invoked.Transfer);
+            Assert.That(invoked.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
+            Assert.That(invoked.Transfer.IsNull, Is.True);
+            Assert.That(backend.Requests, Is.Empty);
+            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
+                deployment.BeginTransfer, deployment.NodeId, "application/json", 0).ConfigureAwait(false);
+            Assert.That(begun.Accepted, Is.True);
+            InferenceTransferState transfer = nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
 
             WriteRequest(nm, transfer, "{}");
             await transfer.Execute!.OnCall!(
@@ -100,9 +101,9 @@ namespace Opc.Ua.AI.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(invoked.TransferRequired, Is.True);
+                Assert.That(invoked.TransferRequired, Is.False);
                 Assert.That(backend.Requests, Has.Count.EqualTo(1));
-                Assert.That(backend.Requests[0].Parameters["max_tokens"], Is.EqualTo("64"));
+                Assert.That(backend.Requests[0].Parameters, Is.Empty);
             });
         }
 
@@ -133,10 +134,22 @@ namespace Opc.Ua.AI.Tests
 
             Assert.Multiple(() =>
             {
-                Assert.That(executed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadInvalidArgument));
-                Assert.That(executed.Accepted, Is.False);
+                Assert.That(executed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(executed.Accepted, Is.True);
                 Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Failed));
-                Assert.That(transfer.LastError!.Value.Text, Does.Contain("invalid"));
+                Assert.That(transfer.FailureStatusCode!.Value, Is.EqualTo(StatusCodes.BadUnexpectedError));
+                Assert.That(transfer.FailureCategory!.Value, Is.EqualTo(FailureCategoryEnum.ExecutionFailed));
+                Assert.That(transfer.LastError!.Value.Text, Is.Not.Null.And.Not.Empty);
+                Assert.That(transfer.FinishReason!.Value, Is.EqualTo(FinishReasonEnum.Error));
+                Assert.That(transfer.ResultTimestamp!.Value.IsNull, Is.False);
+                Assert.That(transfer.ResultIsHeld!.Value, Is.False);
+                Assert.That(transfer.ModelUsed!.Value.IsNull, Is.True);
+                Assert.That(transfer.ModelUsedIdentity!.Value!.DigestProvenance,
+                    Is.EqualTo(DigestProvenanceEnum.NotAvailable));
+                Assert.That(transfer.ResponseContentType!.Value, Is.Empty);
+                Assert.That(transfer.Response!.Size!.Value, Is.Zero);
+                Assert.That(transfer.Usage!.Value!.TotalUnits, Is.Zero);
+                Assert.That(transfer.SafetyAssessment!.Value.IsEmpty, Is.True);
             });
         }
 
@@ -165,23 +178,30 @@ namespace Opc.Ua.AI.Tests
                 transfer.Execute,
                 transfer.NodeId).ConfigureAwait(false);
 
+            AbortMethodStateResult aborted = await transfer.Abort!.OnCall!(
+                new NodeCallbackContext(nm.SystemContext), transfer.Abort, transfer.NodeId).ConfigureAwait(false);
             Assert.Multiple(() =>
             {
                 Assert.That(executed.Accepted, Is.True);
+                Assert.That(aborted.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(aborted.Accepted, Is.False);
+                Assert.That(nm.IndexedNode(transfer.NodeId), Is.SameAs(transfer));
                 Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Completed));
 
                 // The same output an inline call would have produced.
                 Assert.That(transfer.ModelUsed!.Value, Is.Not.EqualTo(NodeId.Null));
+                Assert.That(transfer.ModelUsedIdentity!.Value!.ModelId, Is.Not.Null.And.Not.Empty);
+                Assert.That(transfer.ResultTimestamp!.Value.IsNull, Is.False);
                 Assert.That(transfer.ResponseContentType!.Value, Is.EqualTo("application/json"));
                 Assert.That(ReadResponse(nm, transfer), Does.Contain("primary"));
             });
         }
 
         [Test]
-        public async Task ATransferLargerThanTheServerAcceptsIsRefusedBeforeAnyBytesArriveAsync()
+        public async Task TransferSizeIsAnEstimateAndOnlyWrittenBytesCountAsync()
         {
             using AINodeManager nm = await CreateAsync(
-                new AIOptions { MaxTransferSize = 4096 })
+                new AIOptions { MaxTransferSize = 4096, MaxConcurrentTransfers = 1 })
                 .ConfigureAwait(false);
 
             DeploymentState deployment = nm.FindPredefinedNode<DeploymentState>(nm.PrimaryDeploymentId);
@@ -193,14 +213,37 @@ namespace Opc.Ua.AI.Tests
                 "application/json",
                 4097).ConfigureAwait(false);
 
-            Assert.Multiple(() =>
-            {
-                Assert.That(begun.Accepted, Is.False);
-                Assert.That(begun.Transfer, Is.EqualTo(NodeId.Null));
-                Assert.That(
-                    (StatusCode)begun.ServiceResult.StatusCode,
-                    Is.EqualTo((StatusCode)StatusCodes.BadRequestTooLarge));
-            });
+            Assert.That(begun.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(begun.Accepted, Is.True);
+            var transfer = nm.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
+            FileState request = transfer.Request!;
+            uint handle = 0;
+            Assert.That(FileMethodCalls.Invoke(request.Open!, nm.SystemContext, request.Open!,
+                request.NodeId, 2, ref handle).StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(FileMethodCalls.Invoke(request.Write!, nm.SystemContext, request.Write!,
+                request.NodeId, handle, ByteString.From(new byte[4095])).StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(request.Size!.Value, Is.EqualTo(4095));
+            Assert.That(FileMethodCalls.Invoke(request.Write!, nm.SystemContext, request.Write!,
+                request.NodeId, handle, ByteString.From(1)).StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(request.Size.Value, Is.EqualTo(4096));
+            Assert.That(FileMethodCalls.Invoke(request.Write!, nm.SystemContext, request.Write!,
+                request.NodeId, handle, ByteString.From(2)).StatusCode, Is.EqualTo(StatusCodes.BadOutOfMemory));
+            Assert.That(request.Size.Value, Is.EqualTo(4096));
+            Assert.That(FileMethodCalls.Invoke(request.SetPosition!, nm.SystemContext, request.SetPosition!,
+                request.NodeId, handle, 0).StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(FileMethodCalls.Invoke(request.Write!, nm.SystemContext, request.Write!,
+                request.NodeId, handle, ByteString.From(3)).StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(request.Size.Value, Is.EqualTo(4096));
+            Assert.That(FileMethodCalls.Invoke(request.Close!, nm.SystemContext, request.Close!,
+                request.NodeId, handle).StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Ready));
+            BeginTransferMethodStateResult full = await deployment.BeginTransfer.OnCall!(
+                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
+                deployment.BeginTransfer, deployment.NodeId, "application/json", 1).ConfigureAwait(false);
+            Assert.That(full.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(full.Accepted, Is.False);
+            Assert.That(full.Transfer.IsNull, Is.True);
+            Assert.That(nm.IndexedNode(begun.Transfer), Is.SameAs(transfer));
         }
 
         [Test]
@@ -234,7 +277,7 @@ namespace Opc.Ua.AI.Tests
         }
 
         [Test]
-        public async Task ATransferAbortedMidInferenceDoesNotWriteIntoDisposedBuffersAsync()
+        public async Task NonCancellableTransferFinishesAfterAbortIsRefusedAsync()
         {
             var backend = new BlockingFakeBackend();
 
@@ -265,28 +308,75 @@ namespace Opc.Ua.AI.Tests
 
             await backend.Entered.ConfigureAwait(false);
 
-            // Abort while it is in flight. This removes the entry and disposes the
-            // buffers the completing call is about to write into.
-            transfer.Abort!.OnCall!(
-                new NodeCallbackContext(nm.SystemContext, CancellationToken.None),
-                new MethodCall(transfer.Abort, transfer.NodeId, ArrayOf<Variant>.Empty, []))
-                .AsTask().Wait(TimeSpan.FromSeconds(5));
-
-            backend.Release();
+            AbortMethodState abort = transfer.Abort!;
+            try
+            {
+                AbortMethodStateResult refused = await abort.OnCall!(
+                    new NodeCallbackContext(nm.SystemContext), abort, transfer.NodeId)
+                    .AsTask().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                Assert.That(refused.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.BadNotSupported));
+                Assert.That(refused.Accepted, Is.False);
+                Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Executing));
+            }
+            finally
+            {
+                backend.Release();
+            }
 
             ExecuteMethodStateResult result = await executing.ConfigureAwait(false);
 
-            // The answer is dropped rather than written into a disposed buffer,
-            // which is what the caller that aborted was asking for. Before the
-            // liveness re-check this threw ObjectDisposedException out of a Method
-            // call, which no client can do anything sensible with.
             Assert.Multiple(() =>
             {
-                Assert.That(result.Accepted, Is.False);
-                Assert.That(
-                    (StatusCode)result.ServiceResult.StatusCode,
-                    Is.EqualTo((StatusCode)StatusCodes.BadInvalidState));
+                Assert.That(result.Accepted, Is.True);
+                Assert.That(result.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Completed));
+                Assert.That(backend.Calls, Is.EqualTo(1));
             });
+        }
+
+        /// <summary>
+        /// Concurrent and completed retries leave the original execution and its result intact.
+        /// </summary>
+        [Test]
+        public async Task TransferDispatchesOnlyOnceAsync()
+        {
+            var backend = new BlockingFakeBackend();
+            using AINodeManager manager = await AIServerTestHarness.CreateAsync(
+                new InferenceBackends(backend), new AIOptions { EnableFallback = false })
+                .ConfigureAwait(false);
+            var deployment = manager.FindPredefinedNode<DeploymentState>(manager.PrimaryDeploymentId);
+            var context = new NodeCallbackContext(manager.SystemContext, CancellationToken.None);
+            BeginTransferMethodStateResult begun = await deployment.BeginTransfer!.OnCall!(
+                context, deployment.BeginTransfer, deployment.NodeId, "application/json", 2).ConfigureAwait(false);
+            var transfer = manager.FindPredefinedNode<InferenceTransferState>(begun.Transfer);
+            WriteRequest(manager, transfer, "{}");
+            Task<ExecuteMethodStateResult> original = ExecuteAsync();
+            try
+            {
+                await backend.Entered.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+                Task<ExecuteMethodStateResult> retry = ExecuteAsync();
+                Assert.That(backend.Calls, Is.EqualTo(1));
+                ExecuteMethodStateResult duplicate = await retry.WaitAsync(TimeSpan.FromSeconds(10))
+                    .ConfigureAwait(false);
+                Assert.That(duplicate.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+                Assert.That(duplicate.Accepted, Is.False);
+                Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Executing));
+            }
+            finally
+            {
+                backend.Release();
+            }
+            Assert.That((await original.ConfigureAwait(false)).Accepted, Is.True);
+            ExecuteMethodStateResult completed = await ExecuteAsync().ConfigureAwait(false);
+            Assert.That(completed.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
+            Assert.That(completed.Accepted, Is.False);
+            Assert.That(transfer.State!.Value, Is.EqualTo(TransferStateEnum.Completed));
+            Assert.That(backend.Calls, Is.EqualTo(1));
+
+            Task<ExecuteMethodStateResult> ExecuteAsync()
+            {
+                return transfer.Execute!.OnCall!(context, transfer.Execute, transfer.NodeId).AsTask();
+            }
         }
 
         /// <summary>
@@ -294,6 +384,10 @@ namespace Opc.Ua.AI.Tests
         /// </summary>
         private sealed class BlockingFakeBackend : IInferenceBackend
         {
+            private int m_calls;
+
+            public int Calls => Volatile.Read(ref m_calls);
+
             private readonly TaskCompletionSource m_entered =
                 new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -318,12 +412,14 @@ namespace Opc.Ua.AI.Tests
             public async ValueTask<InferenceResult> InvokeAsync(
                 InferenceRequest request, CancellationToken ct)
             {
+                Interlocked.Increment(ref m_calls);
                 m_entered.TrySetResult();
                 await m_release.Task.ConfigureAwait(false);
 
                 return new InferenceResult
                 {
                     Ok = true,
+                    ModelUsed = request.Model,
                     Payload = Encoding.UTF8.GetBytes("{\"ok\":true}"),
                     ContentType = "application/json"
                 };

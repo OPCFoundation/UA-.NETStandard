@@ -1,3 +1,5 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL -->
+<!-- SPDX-License-Identifier: MIT -->
 <Project>
   <!--
     Packaging shared by the source generator `*.Pack` projects.
@@ -62,17 +64,22 @@
     <None Include="NugetREADME.md" Pack="true" PackagePath="\" />
   </ItemGroup>
   <Target Name="IncludeSourceGeneratorAnalyzerAssets">
-    <PropertyGroup>
-      <_SourceGeneratorVariantTargetFramework>netstandard2.0</_SourceGeneratorVariantTargetFramework>
-      <_SourceGeneratorVariantBin>bin\$(Configuration)\$(_SourceGeneratorVariantTargetFramework)</_SourceGeneratorVariantBin>
-    </PropertyGroup>
+    <MSBuild Projects="@(SourceGeneratorVariant)"
+             Targets="GetTargetPath"
+             Properties="Configuration=$(Configuration);TargetFramework=netstandard2.0">
+      <Output TaskParameter="TargetOutputs" ItemName="_SourceGeneratorVariantTarget" />
+    </MSBuild>
+    <Error Condition="'%(_SourceGeneratorVariantTarget.RoslynAnalyzerFolder)' == ''"
+           Text="The analyzer output '%(_SourceGeneratorVariantTarget.Identity)' has no Roslyn package folder." />
+    <Error Condition="!Exists('%(_SourceGeneratorVariantTarget.Identity)')"
+           Text="Build analyzer variant '%(_SourceGeneratorVariantTarget.Identity)' before packing $(PackageId)." />
     <ItemGroup>
       <_SourceGeneratorVariantAssembly
-          Include="%(SourceGeneratorVariant.RootDir)%(SourceGeneratorVariant.Directory)$(_SourceGeneratorVariantBin)\*.dll"
-          Exclude="%(SourceGeneratorVariant.RootDir)%(SourceGeneratorVariant.Directory)$(_SourceGeneratorVariantBin)\Microsoft.CodeAnalysis*.dll;
-                   %(SourceGeneratorVariant.RootDir)%(SourceGeneratorVariant.Directory)$(_SourceGeneratorVariantBin)\System.Collections.Immutable.dll;
-                   %(SourceGeneratorVariant.RootDir)%(SourceGeneratorVariant.Directory)$(_SourceGeneratorVariantBin)\System.Reflection.Metadata.dll">
-        <RoslynAnalyzerFolder>%(SourceGeneratorVariant.RoslynAnalyzerFolder)</RoslynAnalyzerFolder>
+          Include="%(_SourceGeneratorVariantTarget.RootDir)%(_SourceGeneratorVariantTarget.Directory)*.dll"
+          Exclude="%(_SourceGeneratorVariantTarget.RootDir)%(_SourceGeneratorVariantTarget.Directory)Microsoft.CodeAnalysis*.dll;
+                   %(_SourceGeneratorVariantTarget.RootDir)%(_SourceGeneratorVariantTarget.Directory)System.Collections.Immutable.dll;
+                   %(_SourceGeneratorVariantTarget.RootDir)%(_SourceGeneratorVariantTarget.Directory)System.Reflection.Metadata.dll">
+        <RoslynAnalyzerFolder>%(_SourceGeneratorVariantTarget.RoslynAnalyzerFolder)</RoslynAnalyzerFolder>
       </_SourceGeneratorVariantAssembly>
       <TfmSpecificPackageFile Include="@(_SourceGeneratorVariantAssembly)">
         <PackagePath>analyzers/dotnet/%(_SourceGeneratorVariantAssembly.RoslynAnalyzerFolder)/cs/%(_SourceGeneratorVariantAssembly.Filename)%(_SourceGeneratorVariantAssembly.Extension)</PackagePath>
@@ -89,6 +96,6 @@
           Condition="!$(_SourceGeneratorProducedFolders.Contains('%(SourceGeneratorVariant.RoslynAnalyzerFolder)'))" />
     </ItemGroup>
     <Error Condition="'@(_SourceGeneratorVariantWithoutAssets)' != ''"
-           Text="No analyzer assemblies found under '$(_SourceGeneratorVariantBin)' for @(_SourceGeneratorVariantWithoutAssets->'%(Filename)', ', ') while packing $(PackageId). Build every variant project for configuration '$(Configuration)' first." />
+           Text="No analyzer assemblies found in the target output directories for @(_SourceGeneratorVariantWithoutAssets->'%(Filename)', ', ') while packing $(PackageId). Build every variant project for configuration '$(Configuration)' first." />
   </Target>
 </Project>

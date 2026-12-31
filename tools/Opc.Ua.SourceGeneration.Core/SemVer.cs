@@ -44,13 +44,19 @@ namespace Opc.Ua.SourceGeneration
             Prerelease = prerelease;
         }
 
-        /// <summary>Major component (X in X.Y.Z).</summary>
+        /// <summary>
+        /// Major component (X in X.Y.Z).
+        /// </summary>
         public int Major { get; }
 
-        /// <summary>Minor component (Y in X.Y.Z).</summary>
+        /// <summary>
+        /// Minor component (Y in X.Y.Z).
+        /// </summary>
         public int Minor { get; }
 
-        /// <summary>Patch component (Z in X.Y.Z); zero when the source omits it.</summary>
+        /// <summary>
+        /// Patch component (Z in X.Y.Z); zero when the source omits it.
+        /// </summary>
         public int Patch { get; }
 
         /// <summary>
@@ -59,10 +65,14 @@ namespace Opc.Ua.SourceGeneration
         /// </summary>
         public int Revision { get; }
 
-        /// <summary>True when the version was present and parseable.</summary>
+        /// <summary>
+        /// True when the version was present and parseable.
+        /// </summary>
         public bool HasValue { get; }
 
-        /// <summary>True when the original string carried a pre-release tag (e.g. <c>-rc1</c>).</summary>
+        /// <summary>
+        /// True when the original string carried a pre-release tag (e.g. <c>-rc1</c>).
+        /// </summary>
         public bool IsPrerelease => Prerelease != null;
 
         /// <summary>
@@ -286,7 +296,9 @@ namespace Opc.Ua.SourceGeneration
                     out _);
         }
 
-        /// <summary>Parses or throws.</summary>
+        /// <summary>
+        /// Parses or throws.
+        /// </summary>
         /// <exception cref="FormatException"></exception>
         public static SemVer Parse(string text)
         {
@@ -297,7 +309,9 @@ namespace Opc.Ua.SourceGeneration
             return v;
         }
 
-        /// <summary>True when the two values share a major component. Unspecified values never match.</summary>
+        /// <summary>
+        /// True when the two values share a major component. Unspecified values never match.
+        /// </summary>
         public bool SameMajor(SemVer other)
         {
             return HasValue && other.HasValue && Major == other.Major;
@@ -356,55 +370,7 @@ namespace Opc.Ua.SourceGeneration
         /// </summary>
         internal static int ComparePrerelease(string left, string right)
         {
-            string[] leftIds = left.Split('.');
-            string[] rightIds = right.Split('.');
-            int count = Math.Min(leftIds.Length, rightIds.Length);
-            for (int i = 0; i < count; i++)
-            {
-                int c = ComparePrereleaseIdentifier(leftIds[i], rightIds[i]);
-                if (c != 0)
-                {
-                    return c;
-                }
-            }
-            return leftIds.Length.CompareTo(rightIds.Length);
-        }
-
-        private static int ComparePrereleaseIdentifier(string left, string right)
-        {
-            bool leftNumeric = IsAsciiDigits(left);
-            bool rightNumeric = IsAsciiDigits(right);
-            if (leftNumeric && rightNumeric)
-            {
-                // Numerically and without overflow: drop leading zeros (SemVer
-                // forbids them, the lenient parser tolerates them); then the
-                // longer digit string is the larger number.
-                string l = left.TrimStart('0');
-                string r = right.TrimStart('0');
-                int c = l.Length.CompareTo(r.Length);
-                return c != 0 ? c : Math.Sign(string.CompareOrdinal(l, r));
-            }
-            if (leftNumeric != rightNumeric)
-            {
-                return leftNumeric ? -1 : 1;
-            }
-            return Math.Sign(string.CompareOrdinal(left, right));
-        }
-
-        private static bool IsAsciiDigits(string s)
-        {
-            if (s.Length == 0)
-            {
-                return false;
-            }
-            for (int i = 0; i < s.Length; i++)
-            {
-                if (s[i] is < '0' or > '9')
-                {
-                    return false;
-                }
-            }
-            return true;
+            return SemVerPrecedence.ComparePrerelease(left, right);
         }
 
         /// <inheritdoc/>

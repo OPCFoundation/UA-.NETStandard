@@ -29,7 +29,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("null")]
         [TestCase("42")]
         [TestCase("true")]
-        [TestCase("\"uav:projection\"")]
+        [TestCase("\"wot:projection\"")]
         public async Task NonObjectJsonIsNotAPlanAndNeverResolvesSources(string json)
         {
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
@@ -74,7 +74,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 .Select(value => value.GetString()), Does.Contain(expectedType));
             Assert.That(resolved.Kind, Is.EqualTo(kind == "ThingModel"
                 ? WotDocumentKind.ThingModel : WotDocumentKind.ThingDescription));
-            Assert.That(resolved.RootElement.TryGetProperty("uav:projects", out _), Is.False);
+            Assert.That(resolved.RootElement.TryGetProperty("wot:projects", out _), Is.False);
             Assert.That(resolved.RootElement.GetProperty("vendor:metadata").GetString(), Is.EqualTo("retained"));
             Assert.That(WotProjection.IsProjection(resolved), Is.False);
             Assert.That(resolved.Properties["value"].GetProperty("forms").GetArrayLength(), Is.EqualTo(1));
@@ -85,10 +85,10 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that a plan requires exactly one ordinary TD/TM root role.
         /// </summary>
-        [TestCase("[\"uav:projection\"]")]
-        [TestCase("[\"uav:projection\",\"Thing\",\"tm:ThingModel\"]")]
-        [TestCase("[\"uav:projection\",null]")]
-        [TestCase("[\"uav:projection\",\"Thing\",42]")]
+        [TestCase("[\"wot:projection\"]")]
+        [TestCase("[\"wot:projection\",\"Thing\",\"tm:ThingModel\"]")]
+        [TestCase("[\"wot:projection\",null]")]
+        [TestCase("[\"wot:projection\",\"Thing\",42]")]
         public void APlanRequiresExactlyOneOrdinaryRootRole(string json)
         {
             JsonObject root = Plan("ThingDescription");
@@ -100,6 +100,23 @@ namespace Opc.Ua.Types.Tests.Wot
 
             Assert.That(diagnostics.Any(value => value.Severity == WotDiagnosticSeverity.Error &&
                 value.Message.Contains("@type", StringComparison.Ordinal)), Is.True);
+        }
+
+        /// <summary>
+        /// A draft result-kind control is forbidden even when the ordinary root role is unambiguous.
+        /// </summary>
+        [Test]
+        public void CurrentPlanRejectsRetiredProjectionKind()
+        {
+            JsonObject root = Plan("ThingDescription");
+            root["uav:projectionKind"] = "ThingDescription";
+            using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
+            var diagnostics = new List<WotDiagnostic>();
+
+            WotProjection.Parse(document, diagnostics);
+
+            Assert.That(diagnostics.Any(d => d.Code == WotDiagnosticCode.ProjectionManifestInvalid &&
+                d.Severity == WotDiagnosticSeverity.Error), Is.True);
         }
 
         /// <summary>
@@ -127,7 +144,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public void OrdinaryRootRoleDeterminesTheResultKind(string role, WotDocumentKind expected)
         {
             JsonObject root = Plan(expected == WotDocumentKind.ThingModel ? "ThingModel" : "ThingDescription");
-            root["@type"] = new JsonArray(role, "uav:projection");
+            root["@type"] = new JsonArray(role, "wot:projection");
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
             var diagnostics = new List<WotDiagnostic>();
 
@@ -144,7 +161,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task ResolverRejectsMissingRootRoleBeforeResolvingSources()
         {
             JsonObject root = Plan("ThingDescription");
-            root["@type"] = new JsonArray("uav:projection");
+            root["@type"] = new JsonArray("wot:projection");
             var source = new Mock<IWotThingResolver>(MockBehavior.Strict);
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
             var resolver = new WotProjectionResolver(source.Object);
@@ -172,7 +189,7 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject root = Plan("ThingDescription");
             JsonObject nested = Plan("ThingDescription");
             nested["id"] = "urn:plan:source";
-            nested["uav:projects"]![0]!["href"] = "urn:plan:leaf";
+            nested["wot:projects"]![0]!["href"] = "urn:plan:leaf";
             var source = new Mock<IWotThingResolver>();
             source.Setup(resolver => resolver.ResolveThingAsync(
                     "urn:plan:source", It.IsAny<WotResolutionContext>(), It.IsAny<CancellationToken>()))
@@ -201,7 +218,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task ResolverRejectsUnsupportedSourceMediaTypeBeforeResolvingAsync()
         {
             JsonObject root = Plan("ThingDescription");
-            root["uav:projects"]![0]!["type"] =
+            root["wot:projects"]![0]!["type"] =
                 "application/x-unsupported";
             var source = new Mock<IWotThingResolver>(MockBehavior.Strict);
             using var document = WotDocument.Parse(Encoding.UTF8.GetBytes(root.ToJsonString()));
@@ -230,7 +247,7 @@ namespace Opc.Ua.Types.Tests.Wot
         public async Task SourceMediaTypeMustDescribeTheFetchedDocumentRole(string mediaType, string role)
         {
             JsonObject root = Plan("ThingModel");
-            root["uav:projects"]![0]!["type"] = mediaType;
+            root["wot:projects"]![0]!["type"] = mediaType;
             var fetched = (JsonObject)JsonNode.Parse(SourceJson)!;
             fetched["@type"] = new JsonArray(role);
             fetched["id"] = "urn:plan:source";
@@ -257,13 +274,13 @@ namespace Opc.Ua.Types.Tests.Wot
         /// <summary>
         /// Verifies that malformed root roles cannot be hidden by a projection marker.
         /// </summary>
-        [TestCase("[\"uav:projection\",null]")]
-        [TestCase("[\"uav:projection\",42]")]
-        [TestCase("[\"uav:projection\",[]]")]
-        [TestCase("[\"uav:projection\",\"\"]")]
-        [TestCase("[\"uav:projection\",\"Thing\",null]")]
-        [TestCase("[\"uav:projection\",\"Thing\",\"uav:object\"]")]
-        [TestCase("[\"uav:projection\",\"tm:ThingModel\",\"uav:objectType\"]")]
+        [TestCase("[\"wot:projection\",null]")]
+        [TestCase("[\"wot:projection\",42]")]
+        [TestCase("[\"wot:projection\",[]]")]
+        [TestCase("[\"wot:projection\",\"\"]")]
+        [TestCase("[\"wot:projection\",\"Thing\",null]")]
+        [TestCase("[\"wot:projection\",\"Thing\",\"uav:object\"]")]
+        [TestCase("[\"wot:projection\",\"tm:ThingModel\",\"uav:objectType\"]")]
         public void MalformedRootRolesCannotBeHiddenByAProjectionMarker(string types)
         {
             JsonObject root = Plan("ThingDescription");
@@ -283,21 +300,21 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 ["@context"] = "https://www.w3.org/2022/wot/td/v1.1",
                 ["@type"] = new JsonArray(
-                    kind == "ThingModel" ? "tm:ThingModel" : "Thing", "uav:projection"),
+                    kind == "ThingModel" ? "tm:ThingModel" : "Thing", "wot:projection"),
                 ["id"] = "urn:plan:root",
                 ["title"] = "Projection plan",
-                ["uav:scenario"] = "urn:scenario:plan",
+                ["wot:scenario"] = "urn:scenario:plan",
                 ["security"] = "none",
                 ["securityDefinitions"] = new JsonObject
                 {
                     ["none"] = new JsonObject { ["scheme"] = "nosec" }
                 },
-                ["uav:projects"] = new JsonArray(new JsonObject
+                ["wot:projects"] = new JsonArray(new JsonObject
                 {
-                    ["uav:sourceName"] = "source",
+                    ["wot:sourceName"] = "source",
                     ["href"] = "urn:plan:source",
                     ["type"] = "application/td+json",
-                    ["uav:selectAll"] = true
+                    ["wot:selectAll"] = true
                 })
             };
         }
@@ -316,8 +333,8 @@ namespace Opc.Ua.Types.Tests.Wot
             }
             """;
 
-        [TestCase("[\"uav:projection\",\"Thing\",\"tm:ThingModel\"]")]
-        [TestCase("[\"uav:projection\",\"Thing\",\"uav:object\"]")]
+        [TestCase("[\"wot:projection\",\"Thing\",\"tm:ThingModel\"]")]
+        [TestCase("[\"wot:projection\",\"Thing\",\"uav:object\"]")]
         public async Task ResolverRejectsConflictingRootRolesBeforeResolvingSourcesAsync(string roles)
         {
             JsonObject root = Plan("ThingDescription");
@@ -352,7 +369,7 @@ namespace Opc.Ua.Types.Tests.Wot
             root["uav:name"] = "Projection";
             if (markerCase == "marker-only-root-role")
             {
-                root["@type"] = new JsonArray("uav:projection");
+                root["@type"] = new JsonArray("wot:projection");
             }
             else
             {

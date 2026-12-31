@@ -75,6 +75,30 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             Assert.That(options.PkiPath, Is.EqualTo(@"D:\pki"));
         }
 
+        /// <summary>
+        /// Both explicit and implicit downloads fail before creating the cache or opening a session.
+        /// </summary>
+        [TestCase("--fetch-assets")]
+        [TestCase("--view")]
+        [NonParallelizable]
+        public async Task InsecureAssetDownloadsExplainSignedChannelRequirementAsync(string option)
+        {
+            using var error = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+            TextWriter previous = Console.Error;
+            try
+            {
+                Console.SetError(error);
+                string[] args = option == "--view" ? ["--insecure", option] : ["--insecure", option, "\0"];
+                Assert.That(await OpenUsdConnectorRunner.RunAsync(args), Is.EqualTo(3));
+                Assert.That(error.ToString(), Does.Contain(option).And.Contain("signed channel")
+                    .And.Contain("Remove --insecure"));
+            }
+            finally
+            {
+                Console.SetError(previous);
+            }
+        }
+
         [Test]
         public void PkiRootIsStableAcrossRunsAndHonoursTheOption()
         {

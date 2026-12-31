@@ -235,6 +235,7 @@ namespace Opc.Ua.WotCon.Bindings
         {
             Status = status;
             Value = value;
+            RawValue = value;
             Error = error;
         }
 
@@ -244,9 +245,24 @@ namespace Opc.Ua.WotCon.Bindings
         public StatusCode Status { get; }
 
         /// <summary>
-        /// Gets the read value with status and timestamps.
+        /// Gets the read value with status and timestamps, withholding any native Bad item payload.
         /// </summary>
         public DataValue Value { get; }
+
+        /// <summary>
+        /// Gets the original read value for diagnostics, including any native Bad item payload.
+        /// </summary>
+        public DataValue RawValue { get; private init; }
+
+        /// <summary>
+        /// Gets the native item result, including diagnostics resolved from its own response.
+        /// </summary>
+        public ServiceResult? OperationResult { get; private init; }
+
+        /// <summary>
+        /// Gets the native request failure when no item result was returned.
+        /// </summary>
+        public ServiceResult? RequestFailure { get; private init; }
 
         /// <summary>
         /// Gets the source namespace and encoding context of the read value.
@@ -272,7 +288,37 @@ namespace Opc.Ua.WotCon.Bindings
         {
             return new WotReadResult(Status, Value, Error)
             {
-                Context = context ?? throw new ArgumentNullException(nameof(context))
+                Context = context ?? throw new ArgumentNullException(nameof(context)),
+                RawValue = RawValue,
+                OperationResult = OperationResult,
+                RequestFailure = RequestFailure
+            };
+        }
+
+        /// <summary>
+        /// Creates a native Read item result, withholding any Bad payload from the usable value.
+        /// </summary>
+        internal static WotReadResult FromOperation(
+            in DataValue value, ServiceResult result, IServiceMessageContext context)
+        {
+            bool bad = StatusCode.IsBad(result.StatusCode);
+            return new WotReadResult(
+                result.StatusCode, bad ? value.WithWrappedValue(Variant.Null) : value, bad ? result.ToString() : null)
+            {
+                Context = context,
+                RawValue = value,
+                OperationResult = result
+            };
+        }
+
+        /// <summary>
+        /// Creates a native request failure without manufacturing an item result or a DataValue.
+        /// </summary>
+        internal static WotReadResult FromRequestFailure(ServiceResult failure)
+        {
+            return new WotReadResult(failure.StatusCode, DataValue.Null, failure.ToString())
+            {
+                RequestFailure = failure
             };
         }
     }
