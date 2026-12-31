@@ -282,34 +282,44 @@ namespace Opc.Ua.Server
         /// </summary>
         private async Task DisposeNodeManagersAsync()
         {
-            await StopDeferredReferenceDrainAsync().ConfigureAwait(false);
-            await PrepareNodeManagersForShutdownAsync().ConfigureAwait(false);
-            await m_startupShutdownSemaphoreSlim.WaitAsync().ConfigureAwait(false);
             var errors = new List<Exception>();
+            await StopDeferredReferenceDrainAsync().ConfigureAwait(false);
+            await PrepareNodeManagersForShutdownAsync(errors).ConfigureAwait(false);
+            await m_startupShutdownSemaphoreSlim.WaitAsync().ConfigureAwait(false);
             try
             {
-                List<IAsyncNodeManager> nodeManagers = [.. m_nodeManagers];
-                m_nodeManagers.Clear();
+                (ArrayOf<IAsyncNodeManager> nodeManagers, int released) = m_nodeManagers.ClearForDisposal(errors);
+                if (released != 0)
+                {
+                    m_logger.DroppedRetainedNodeDependencies(released);
+                }
                 m_dynamicExternalReferences = new(RefEqualityComparer.Default);
 
-                foreach (IAsyncNodeManager nodeManager in nodeManagers)
+                for (int i = 0; i < nodeManagers.Count; i++)
                 {
+                    IAsyncNodeManager nodeManager = nodeManagers[i];
+                    try
+                    {
+                        // Detaching can retry a failed historian withdrawal. Still dispose the manager if it fails.
+                        ChangePreparer.Detach(nodeManager);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        errors.Add(ex);
+                    }
                     try
                     {
                         if (nodeManager is IAsyncDisposable asyncDisposable)
                         {
-                            ChangePreparer.Detach(nodeManager);
                             await asyncDisposable.DisposeAsync().ConfigureAwait(false);
                         }
                         else
                         {
-                            ChangePreparer.Detach(nodeManager);
                             (nodeManager as IDisposable)?.Dispose();
                         }
                     }
                     catch (Exception ex)
                     {
-                        m_logger.NodeManagerDeferredCleanupFailed(ex);
                         errors.Add(ex);
                     }
                 }
@@ -326,6 +336,10 @@ namespace Opc.Ua.Server
             }
             if (errors.Count > 0)
             {
+                foreach (Exception error in errors)
+                {
+                    m_logger.NodeManagerDeferredCleanupFailed(error);
+                }
                 throw new AggregateException("Node-manager disposal failed.", errors);
             }
         }
@@ -815,14 +829,21 @@ namespace Opc.Ua.Server
         /// <summary>
         /// Lets participating node managers drain accepted work before serialized address-space teardown.
         /// </summary>
-        private async ValueTask PrepareNodeManagersForShutdownAsync()
+        private async ValueTask PrepareNodeManagersForShutdownAsync(List<Exception>? disposalErrors = null)
         {
             foreach (IAsyncNodeManager nodeManager in m_nodeManagers)
             {
                 if (nodeManager is INodeManagerShutdown)
                 {
-                    await Generations.GetRegistered(nodeManager).PrepareForShutdownAsync()
-                        .ConfigureAwait(false);
+                    try
+                    {
+                        await Generations.GetRegistered(nodeManager).PrepareForShutdownAsync()
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (disposalErrors is not null && ex is not OutOfMemoryException)
+                    {
+                        disposalErrors.Add(ex);
+                    }
                 }
             }
         }
@@ -2014,13 +2035,19 @@ namespace Opc.Ua.Server
         /// </summary>
         private enum DeferredReferenceDrainOutcome
         {
-            /// <summary>Every queued removal completed or was skipped.</summary>
+            /// <summary>
+            /// Every queued removal completed or was skipped.
+            /// </summary>
             Completed,
 
-            /// <summary>A reserved source node rejected at least one removal.</summary>
+            /// <summary>
+            /// A reserved source node rejected at least one removal.
+            /// </summary>
             Reserved,
 
-            /// <summary>At least one removal failed for another reason.</summary>
+            /// <summary>
+            /// At least one removal failed for another reason.
+            /// </summary>
             Faulted
         }
 
@@ -2834,37 +2861,59 @@ namespace Opc.Ua.Server
         private readonly ILogger m_logger;
         private readonly SemaphoreSlim m_dynamicMutationSemaphore = new(1, 1);
 
-        /// <summary>The first delay before retrying a removal rejected by a reserved source node.</summary>
+        /// <summary>
+        /// The first delay before retrying a removal rejected by a reserved source node.
+        /// </summary>
         private const double kDeferredReferenceRetryDelayMs = 10;
 
-        /// <summary>The longest delay between retries of a removal rejected by a reserved source node.</summary>
+        /// <summary>
+        /// The longest delay between retries of a removal rejected by a reserved source node.
+        /// </summary>
         private const double kDeferredReferenceMaxRetryDelayMs = 1000;
 
-        /// <summary>Contribution pruning deferred by deletions that could not enter mutation admission.</summary>
+        /// <summary>
+        /// Contribution pruning deferred by deletions that could not enter mutation admission.
+        /// </summary>
         private readonly ConcurrentQueue<DeferredReferencePrune> m_deferredReferencePrunes = new();
 
-        /// <summary>Serving removals that a reserved source node or a failed retry left unfinished.</summary>
+        /// <summary>
+        /// Serving removals that a reserved source node or a failed retry left unfinished.
+        /// </summary>
         private readonly ConcurrentQueue<DeferredServingRemoval> m_deferredServingRemovals = new();
 
-        /// <summary>Type removals waiting for a lifecycle publication decision.</summary>
+        /// <summary>
+        /// Type removals waiting for a lifecycle publication decision.
+        /// </summary>
         private readonly ConcurrentQueue<DeferredTypeRemoval> m_deferredTypeRemovals = new();
 
-        /// <summary>Guards scheduling and stopping of the deferred deletion drain.</summary>
+        /// <summary>
+        /// Guards scheduling and stopping of the deferred deletion drain.
+        /// </summary>
         private readonly Lock m_deferredReferenceDrainLock = new();
 
-        /// <summary>Cancels the deferred deletion drain when the node managers are disposed.</summary>
+        /// <summary>
+        /// Cancels the deferred deletion drain when the node managers are disposed.
+        /// </summary>
         private readonly CancellationTokenSource m_deferredReferenceDrainCancellation = new();
 
-        /// <summary>The most recently started deferred deletion drain.</summary>
+        /// <summary>
+        /// The most recently started deferred deletion drain.
+        /// </summary>
         private Task m_deferredReferenceDrain = Task.CompletedTask;
 
-        /// <summary>True while a deferred deletion drain is running or about to run.</summary>
+        /// <summary>
+        /// True while a deferred deletion drain is running or about to run.
+        /// </summary>
         private bool m_deferredReferenceDrainScheduled;
 
-        /// <summary>True when a drain was requested while one was running, after its current pass began.</summary>
+        /// <summary>
+        /// True when a drain was requested while one was running, after its current pass began.
+        /// </summary>
         private bool m_deferredReferenceDrainRequested;
 
-        /// <summary>True once disposal stopped the deferred deletion drain.</summary>
+        /// <summary>
+        /// True once disposal stopped the deferred deletion drain.
+        /// </summary>
         private bool m_deferredReferenceDrainStopped;
 
         private readonly SemaphoreSlim m_startupShutdownSemaphoreSlim = new(1, 1);
@@ -2886,13 +2935,19 @@ namespace Opc.Ua.Server
 
         private readonly NodeManagerRoutingTable m_nodeManagers;
 
-        /// <summary>Namespace-manager registration and the publication reservation it waits for.</summary>
+        /// <summary>
+        /// Namespace-manager registration and the publication reservation it waits for.
+        /// </summary>
         private readonly NodeManagerNamespaceRegistrar m_namespaces;
 
-        /// <summary>Removes the external references of destroyed node managers.</summary>
+        /// <summary>
+        /// Removes the external references of destroyed node managers.
+        /// </summary>
         private readonly NodeManagerReferenceCleanup m_referenceCleanup;
 
-        /// <summary>The boundary supplied before the host is bound to the server.</summary>
+        /// <summary>
+        /// The boundary supplied before the host is bound to the server.
+        /// </summary>
         private readonly INodeManagerHostBoundary? m_hostBoundary;
         private readonly Guid m_nodeManagementHostId = Guid.NewGuid();
         private LifecycleDecisionWindow? m_lifecycleDecisionWindow;
@@ -2920,7 +2975,9 @@ namespace Opc.Ua.Server
         /// </summary>
         private readonly NodeManagerSlot m_serverSlot;
 
-        /// <summary>The canonical hosted lifetime; null only for standalone compatibility construction.</summary>
+        /// <summary>
+        /// The canonical hosted lifetime; null only for standalone compatibility construction.
+        /// </summary>
         private HostedLifetimeOwner? m_lifetimeOwner;
 
         private readonly HashSet<object> m_shutdownCompletedNodeManagers =
@@ -3316,6 +3373,13 @@ namespace Opc.Ua.Server
         [LoggerMessage(EventId = ServerEventIds.MasterNodeManager + 26, Level = LogLevel.Error,
             Message = "Removing references deferred by a node deletion failed.")]
         public static partial void DeferredReferenceRemovalFailed(this ILogger logger, Exception ex);
+
+        /// <summary>
+        /// Logs outstanding node dependencies dropped when all managers are disposed.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.MasterNodeManager + 27, Level = LogLevel.Warning,
+            Message = "Server shutdown released {Count} outstanding node dependencies.")]
+        public static partial void DroppedRetainedNodeDependencies(this ILogger logger, int count);
 
         /// <summary>
         /// Logs an authorization check in which the current user has no granted role.

@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -14,6 +15,26 @@ namespace Opc.Ua.Server
     /// </summary>
     internal interface IManagedNodeHost
     {
+        /// <summary>
+        /// Gets the server's reservation table for direct writes to a hosted predefined node index.
+        /// </summary>
+        NodeIdReservations NodeIds { get; }
+
+        /// <summary>
+        /// Retains the exact indexed node and serving generation if they still own the route.
+        /// </summary>
+        IDisposable? TryAcquireRetainedNodeDependency(AsyncCustomNodeManager owner, NodeState node);
+
+        /// <summary>
+        /// Closes new acquisitions for a registered owner, allowing existing holds to drain only on shutdown.
+        /// </summary>
+        bool CloseRetainedNodeDependencyAdmission(IAsyncNodeManager owner, bool allowExistingHolds = false);
+
+        /// <summary>
+        /// Reserves an owner's node set against dependency acquisition during asynchronous mutation.
+        /// </summary>
+        IDisposable? BeginManagedNodeMutation(IAsyncNodeManager owner, ArrayOf<NodeId> nodeIds);
+
         /// <summary>
         /// Reserves a materialized instance's identifiers before its owner initializes external state.
         /// </summary>
@@ -43,6 +64,17 @@ namespace Opc.Ua.Server
             PredefinedNodeDictionary dictionary,
             NodeState node,
             NodeId serviceReservation = default);
+
+        /// <summary>
+        /// Replaces the indexed node unless an accepted dependent retains its exact identity.
+        /// </summary>
+        NodeState? ReplaceManagedNode(
+            IAsyncNodeManager owner, PredefinedNodeDictionary dictionary, NodeId nodeId, NodeState node);
+
+        /// <summary>
+        /// Removes the exact indexed instance unless a dependent retains its identifier.
+        /// </summary>
+        bool TryRemoveManagedNode(IAsyncNodeManager owner, PredefinedNodeDictionary dictionary, NodeState node);
 
         /// <summary>
         /// Releases claims for the exact instances explicitly removed from a live address space.

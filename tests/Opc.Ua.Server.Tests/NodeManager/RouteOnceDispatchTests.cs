@@ -7,8 +7,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Moq;
 using NUnit.Framework;
+using Opc.Ua.Tests;
 
 namespace Opc.Ua.Server.Tests.NodeManager
 {
@@ -111,6 +113,92 @@ namespace Opc.Ua.Server.Tests.NodeManager
                 Assert.That(harness.C.Calls("Call"), Is.Empty);
                 harness.AssertOwnOperationsOnly();
             });
+        }
+
+        [Test]
+        public async Task LaterMethodCancellingTheRequestAbortsStagedResultsAsync([Values] bool timedOut)
+        {
+            StatusCode status = timedOut ? StatusCodes.BadTimeout : StatusCodes.BadRequestCancelledByClient;
+            using var harness = new Harness();
+            using var lifetime = new RequestLifetime();
+            using var context = new OperationContext(new RequestHeader(), null, RequestType.Call, lifetime);
+            var outcomes = new List<bool>();
+            harness.A.AfterCall = operation =>
+            {
+                if (operation.Index == 0)
+                {
+                    operation.DeferCompletion(outcomes.Add);
+                }
+                else
+                {
+                    Assert.That(outcomes, Is.Empty);
+                    Assert.That(lifetime.TryCancel(status), Is.True);
+                }
+            };
+
+            ServiceResultException failure = await Assert.ThrowsAsync<ServiceResultException>(async () =>
+                await harness.Master.CallAsync(context,
+                    [harness.Call(harness.A, "staged"), harness.Call(harness.A, "cancel")],
+                    lifetime.CancellationToken).ConfigureAwait(false));
+
+            Assert.That(failure.StatusCode, Is.EqualTo(status));
+            Assert.That(outcomes, Is.EqualTo(new[] { false }));
+        }
+
+        [TestCase("success")]
+        [TestCase("overflow")]
+        [TestCase("cancel")]
+        public async Task ThrowingCompletionsPreserveCallOutcomeAndNotifyEveryOwnerAsync(string outcome)
+        {
+            using var logs = new RecordingLoggerProvider();
+            using ILoggerFactory loggerFactory = LoggerFactory.Create(builder => builder.AddProvider(logs));
+            using var harness = new Harness(loggerFactory);
+            using var lifetime = new RequestLifetime();
+            using var context = new OperationContext(new RequestHeader(), null, RequestType.Call, lifetime);
+            context.Execution.StartResponseBudget(512);
+            var notifications = new List<(int Index, bool Accepted)>();
+            harness.A.AfterCall = operation =>
+            {
+                int index = operation.Index;
+                operation.DeferCompletion(accepted =>
+                {
+                    notifications.Add((index, accepted));
+                    if (index != 1)
+                    {
+                        throw new InvalidOperationException("Dependent callback failed.");
+                    }
+                });
+                if (index == 2 && outcome == "cancel")
+                {
+                    Assert.That(lifetime.TryCancel(StatusCodes.BadRequestCancelledByClient), Is.True);
+                }
+            };
+            ArrayOf<CallMethodRequest> calls =
+            [
+                harness.Call(harness.A, "first"),
+                harness.Call(harness.A, "second"),
+                harness.Call(harness.A, outcome == "overflow" ? new string('x', 1024) : "third")
+            ];
+            bool success = outcome == "success";
+            if (success)
+            {
+                (ArrayOf<CallMethodResult> results, _) = await harness.Master.CallAsync(context, calls)
+                    .ConfigureAwait(false);
+                Assert.That(Items(results).Select(r => Text(r.OutputArguments[0])),
+                    Is.EqualTo(new[] { "A/first", "A/second", "A/third" }));
+            }
+            else
+            {
+                ServiceResultException failure = await Assert.ThrowsAsync<ServiceResultException>(
+                    async () => await harness.Master.CallAsync(context, calls).ConfigureAwait(false));
+                Assert.That(failure.StatusCode, Is.EqualTo(outcome == "overflow"
+                    ? StatusCodes.BadResponseTooLarge : StatusCodes.BadRequestCancelledByClient));
+            }
+            Assert.That(notifications, Is.EqualTo(new[] { (0, success), (1, success), (2, success) }));
+            RecordedLogRecord[] failures = logs.Records
+                .Where(record => record.EventId.Name == "CallResultCompletionFailed").ToArray();
+            Assert.That(failures.Select(record => record.Properties["Index"]), Is.EqualTo(new[] { 0, 2 }));
+            Assert.That(failures.Select(record => record.Properties["Accepted"]), Is.All.EqualTo(success));
         }
 
         [Test]
@@ -680,9 +768,13 @@ namespace Opc.Ua.Server.Tests.NodeManager
             public const string LeftAlone = "left-alone";
             public const string Denied = "denied";
 
-            public Harness()
+            public Harness(ILoggerFactory? loggerFactory = null)
             {
                 m_server = DeterministicServerMock.Create(out m_queues);
+                if (loggerFactory is not null)
+                {
+                    Mock.Get(m_server.Object.Telemetry).SetupGet(value => value.LoggerFactory).Returns(loggerFactory);
+                }
                 A = new FakeOwner("A", "urn:route-once:a", StatusCodes.Good);
                 B = new FakeOwner("B", "urn:route-once:b", StatusCodes.GoodClamped);
                 C = new FakeOwner("C", "urn:route-once:c", StatusCodes.GoodLocalOverride);
@@ -925,6 +1017,8 @@ namespace Opc.Ua.Server.Tests.NodeManager
 
             public Func<Task>? BeforeService { get; set; }
 
+            public Action<CallOperation>? AfterCall { get; set; }
+
             public Exception? Failure { get; set; }
 
             public int ForeignOperations => Volatile.Read(ref m_foreignOperations);
@@ -1041,6 +1135,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
                         StatusCode = StatusCodes.Good,
                         OutputArguments = [new Variant(Tag + "/" + Name(operation.Request.ObjectId))]
                     });
+                    AfterCall?.Invoke(operation);
                 }
                 m_completed.Enqueue("Call");
             }

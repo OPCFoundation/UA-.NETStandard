@@ -630,6 +630,31 @@ namespace Opc.Ua.Server
             return new EditScope(this);
         }
 
+        /// <summary>
+        /// Admits an addition for its whole lifetime, including any work outside the edit gate.
+        /// Direct writes to the predefined-node index also enter here.
+        /// </summary>
+        internal AddressSpaceAddition BeginAddressSpaceAddition()
+        {
+            if (!m_addressSpaceAdditions.TryEnter())
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
+            return new AddressSpaceAddition(this);
+        }
+
+        /// <summary>
+        /// Keeps teardown from capturing a partially registered subtree.
+        /// </summary>
+        internal readonly struct AddressSpaceAddition(AsyncCustomNodeManager manager) : IDisposable
+        {
+            /// <inheritdoc/>
+            public void Dispose()
+            {
+                manager.m_addressSpaceAdditions.Exit();
+            }
+        }
+
         private void ThrowIfReentrantEdit()
         {
             // also for another manager: the callback runs inside an edit of its own manager,
@@ -830,6 +855,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(node));
             }
 
+            using AddressSpaceAddition admission = BeginAddressSpaceAddition();
             using var lease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
             return await EditorAddNodeCoreAsync(node, options, lease, cancellationToken).ConfigureAwait(false);
         }
@@ -933,6 +959,7 @@ namespace Opc.Ua.Server
             SubtreeAddition addition,
             Exception addError)
         {
+            using AddressSpaceAddition admission = BeginAddressSpaceAddition();
             // removing a node takes it out of its parent and drops its children.
             var links = new List<(NodeState Parent, BaseInstanceState Child)>();
             foreach ((NodeState node, NodeState? _) in addition.Indexed)
@@ -1128,6 +1155,7 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(node));
             }
 
+            using AddressSpaceAddition admission = BeginAddressSpaceAddition();
             using var lease = new EditLease(EnterEdit());
             ServerSystemContext context = SystemContext;
             if (node is not BaseInstanceState)
@@ -1212,6 +1240,7 @@ namespace Opc.Ua.Server
             AddNodeOptions options,
             SubtreeAddition addition)
         {
+            ThrowIfDeleting(node);
             var instance = node as BaseInstanceState;
             NodeId referenceTypeId = !options.ReferenceTypeId.IsNull
                 ? options.ReferenceTypeId
@@ -1221,6 +1250,7 @@ namespace Opc.Ua.Server
 
             if (options.ParentId.IsNull)
             {
+                ThrowIfDeleting(instance?.Parent);
                 // a child linked without a reference type is not browsable from its
                 // parent: default it, as the parent references of the 2.0 path did. A
                 // child the parent already references explicitly (for example with
@@ -1245,6 +1275,7 @@ namespace Opc.Ua.Server
             }
 
             NodeState? parent = Find(options.ParentId);
+            ThrowIfDeleting(parent);
             if (instance != null)
             {
                 instance.ReferenceTypeId = referenceTypeId;
@@ -1381,7 +1412,9 @@ namespace Opc.Ua.Server
 
             // the gate is taken before the parent changes: a rejected or cancelled call
             // links nothing, and no other edit sees the unregistered child.
+            using AddressSpaceAddition admission = BeginAddressSpaceAddition();
             using var lease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
+            ThrowIfDeleting(instance);
             NodeState? parent = null;
             if (!parentId.IsNull)
             {
@@ -1390,6 +1423,7 @@ namespace Opc.Ua.Server
                         StatusCodes.BadNodeIdUnknown,
                         "Cannot find parent with id: {0}",
                         parentId);
+                ThrowIfDeleting(parent);
             }
 
             instance.ReferenceTypeId = referenceTypeId;
@@ -1424,9 +1458,8 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken,
             NodeState? expected = null)
         {
-            // the edit gate is not held: removal awaits Deleted callbacks and other
-            // managers, which may add a replacement node to this manager. The indexed
-            // instance is captured synchronously and only that instance is removed.
+            // The edit gate protects the initial reservation only. Removal callbacks
+            // may add a replacement, so remove only the captured instance.
             ThrowIfReentrantEdit();
             return DeleteSubtreeAsync(
                 SystemContext,
@@ -1768,6 +1801,7 @@ namespace Opc.Ua.Server
         }
 
         private static readonly AsyncLocal<EditCallback?> s_editCallback = new();
+        private NodeAdditionGate m_addressSpaceAdditions;
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage(
             "Usage",
@@ -1775,7 +1809,7 @@ namespace Opc.Ua.Server
             Justification = "No wait handle is created; an edit may still be leaving the gate on dispose.")]
         private readonly SemaphoreSlim m_editGate = new(1, 1);
 
-        private readonly object m_definitionLock = new();
+        private readonly Lock m_definitionLock = new();
         private AddressSpaceDefinition? m_definition;
         private bool m_definingAddressSpace;
         private CompiledInstanceHook[]? m_compiledInstanceHooks;

@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Opc.Ua.AI.Inference;
@@ -31,7 +32,10 @@ namespace Opc.Ua.AI.Server
     /// not be able to tell where it ran.
     /// </para>
     /// </remarks>
-    public sealed partial class AINodeManager : AsyncCustomNodeManager, IRetainedInferenceModelSource
+    public sealed partial class AINodeManager :
+        AsyncCustomNodeManager,
+        IRetainedInferenceModelSource,
+        INodeManagerShutdown
     {
         private readonly AIOptions m_options;
         private readonly AIServiceDefinition m_definition;
@@ -42,6 +46,7 @@ namespace Opc.Ua.AI.Server
         private readonly HashSet<string> m_learningSampleIds = new(StringComparer.Ordinal);
         private readonly Queue<string> m_learningSampleOrder = new();
         private readonly StreamFileManager m_files;
+        private readonly GenerationGate? m_modelAdoptions;
 
         private AiRootState? m_root;
         private ModelState? m_primaryModel;
@@ -96,6 +101,11 @@ namespace Opc.Ua.AI.Server
                 Namespaces.xRegistry)
         {
             m_definition = definition ?? throw new ArgumentNullException(nameof(definition));
+            if (definition.RetainedModelConsumer is not null)
+            {
+                m_modelAdoptions = new GenerationGate(NodeManagerGenerationState.Live);
+                DeferCallCompletion = true;
+            }
             m_options = m_definition.Settings;
             m_logger = logger ?? (ILogger)NullLogger<AINodeManager>.Instance;
             m_files = new StreamFileManager(m_options.MaxTransferSize);
@@ -113,6 +123,8 @@ namespace Opc.Ua.AI.Server
         {
             if (disposing)
             {
+                Server.TryGetManagedNodeHost()?.CloseRetainedNodeDependencyAdmission(this);
+
                 EndLocalDatasetBinding();
                 lock (m_sync)
                 {
@@ -149,6 +161,21 @@ namespace Opc.Ua.AI.Server
         /// NodeId of the learning job that accounts for submitted ground-truth samples.
         /// </summary>
         public NodeId LearningJobId => m_learningJob?.NodeId ?? NodeId.Null;
+
+        /// <inheritdoc/>
+        public async ValueTask PrepareForShutdownAsync()
+        {
+            if (m_modelAdoptions is null ||
+                m_definition.RetainedModelConsumer is not { } consumer ||
+                Server.TryGetManagedNodeHost()?.CloseRetainedNodeDependencyAdmission(
+                    this, allowExistingHolds: true) != true)
+            {
+                return;
+            }
+            m_modelAdoptions.Retire();
+            await m_modelAdoptions.WaitForDrainAsync().ConfigureAwait(false);
+            await consumer.RetireRetainedInferenceModelsAsync().ConfigureAwait(false);
+        }
 
         /// <inheritdoc/>
         protected override void DefineAddressSpace(AddressSpaceDefinitionBuilder definition)

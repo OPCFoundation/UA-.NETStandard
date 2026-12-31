@@ -110,7 +110,14 @@ namespace Opc.Ua.AI.Server
             }
         }
 
-        private ModelState CreateModel(BackendModel source, string browseName, InferenceModelIdentity? identity = null)
+        private ModelState CreateModel(BackendModel source, string browseName)
+        {
+            ModelState model = CreateDetachedModel(source, browseName, null);
+            Child<FolderState>(m_root!, BrowseNames.Models).AddChild(model);
+            return model;
+        }
+
+        private ModelState CreateDetachedModel(BackendModel source, string browseName, InferenceModelIdentity? identity)
         {
             // Constructed without a parent on purpose. AddChild assigns the parent
             // AND the reference type that makes the child browsable, but it only
@@ -156,7 +163,6 @@ namespace Opc.Ua.AI.Server
             Child<PropertyState<DigestProvenanceEnum>>(model, BrowseNames.DigestProvenance).Value =
                 identity?.DigestProvenance ?? ConfiguredDigestProvenance(source);
 
-            Child<FolderState>(m_root!, BrowseNames.Models).AddChild(model);
             return model;
         }
 

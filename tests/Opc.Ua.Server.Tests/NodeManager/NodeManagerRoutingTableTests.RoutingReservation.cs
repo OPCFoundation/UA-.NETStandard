@@ -291,7 +291,7 @@ namespace Opc.Ua.Server.Tests.NodeManager
             Assert.That(node.ReferenceExists(ReferenceTypeIds.Organizes, false, target), Is.True);
             using NodeManagerRoutingTable.PreparedRoutes routes = PrepareRoutingCandidate(table, CreateManager());
             routes.Reserve();
-            Assert.Throws<InvalidOperationException>(table.Clear);
+            Assert.That(() => table.Clear(), Throws.TypeOf<InvalidOperationException>());
             Assert.That(table.Revision, Is.SameAs(previous));
             Assert.That(node.ReferenceExists(ReferenceTypeIds.Organizes, false, target), Is.True);
             if (publish)

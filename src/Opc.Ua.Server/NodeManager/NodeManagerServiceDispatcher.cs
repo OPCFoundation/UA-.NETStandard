@@ -92,7 +92,7 @@ namespace Opc.Ua.Server
         /// Gets the custom handle lookup installed with <see cref="SetHandleLookup"/>, or <c>null</c>
         /// when handles resolve through the routing table only.
         /// </summary>
-        internal INodeManagerHandleLookup? HandleLookup => Volatile.Read(ref m_handleLookup);
+        internal INodeManagerHandleLookup? HandleLookup => m_nodeManagers.NodeIds.HandleLookup;
 
         /// <summary>
         /// Installs or removes the custom handle lookup that service dispatch consults before the
@@ -101,7 +101,7 @@ namespace Opc.Ua.Server
         /// <param name="lookup">The lookup, or <c>null</c> to resolve through the routing table only.</param>
         internal void SetHandleLookup(INodeManagerHandleLookup? lookup)
         {
-            Volatile.Write(ref m_handleLookup, lookup);
+            m_nodeManagers.NodeIds.HandleLookup = lookup;
         }
 
         /// <summary>
@@ -1571,7 +1571,8 @@ namespace Opc.Ua.Server
         internal static DataValue TranslateValue(IServerInternal server, OperationContext context, in DataValue value)
         {
             ArrayOf<string> preferredLocales = context.PreferredLocales;
-            if (preferredLocales.Count == 0 || !ResourceManager.CanTranslateValue(value.WrappedValue) ||
+            if (preferredLocales.Count == 0 ||
+                !ResourceManager.CanTranslateValue(value.WrappedValue) ||
                 server.ResourceManager is not { } resourceManager)
             {
                 return value;
@@ -2006,11 +2007,13 @@ namespace Opc.Ua.Server
                             for (int i = 0; i < count; i++)
                             {
                                 if ((inlineCosts == null || inlineCosts[i] == 0) &&
-                                    partition.IsRouted(i) && nodesToRead[i].AttributeId == Attributes.Value &&
+                                    partition.IsRouted(i) &&
+                                    nodesToRead[i].AttributeId == Attributes.Value &&
                                     (nodes[i] ?? handles[i]?.Node) is BaseVariableState
                                     { OmitValueOnResponseOverflow: true } &&
                                     ServiceResult.IsGoodOrUncertain(errors[i]) &&
-                                    StatusCode.IsNotBad(values[i].StatusCode) && !values[i].WrappedValue.IsNull)
+                                    StatusCode.IsNotBad(values[i].StatusCode) &&
+                                    !values[i].WrappedValue.IsNull)
                                 {
                                     // Measure after applying any status code supplied by the owner.
                                     (inlineCosts ??= new long[count])[i] = long.MaxValue;
@@ -3055,6 +3058,7 @@ namespace Opc.Ua.Server
             var partition = OwnerPartition.Create(count);
             CallOperation[]? operations = null;
             OperationBatch<CallMethodRequest, CallMethodResult>? batch = null;
+            bool acceptResults = false;
             try
             {
                 for (int ii = 0; ii < count; ii++)
@@ -3159,7 +3163,7 @@ namespace Opc.Ua.Server
                         "The results of the Call exceed the response size limit.");
                 }
 
-                bool requiresSizing = false;
+                bool requiresSizing = batch?.CallCompletions != null;
                 for (int ii = 0; ii < count; ii++)
                 {
                     // set an error code for calls that were not handled by their owner.
@@ -3183,7 +3187,8 @@ namespace Opc.Ua.Server
                     }
                     if (responseLimit >= 0 &&
                         ((partition.IsRouted(ii) && methods[ii]?.OnResponseBudgetFallback != null) ||
-                        !results[ii].InputArgumentResults.IsEmpty || !results[ii].InputArgumentDiagnosticInfos.IsEmpty))
+                            !results[ii].InputArgumentResults.IsEmpty ||
+                            !results[ii].InputArgumentDiagnosticInfos.IsEmpty))
                     {
                         requiresSizing = true;
                     }
@@ -3198,11 +3203,28 @@ namespace Opc.Ua.Server
                         context, Server.MessageContext, responseLimit, results, methods, batch?.InlineCosts,
                         diagnostics, m_logger);
                 }
+                if (batch?.CallCompletions != null)
+                {
+                    // A later method can outlive the request even if it returns normally.
+                    StatusCode status = context.OperationStatus;
+                    if (StatusCode.IsBad(status))
+                    {
+                        throw new ServiceResultException(status);
+                    }
+                    if (DateTime.UtcNow >= context.OperationDeadline)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadTimeout);
+                    }
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    acceptResults = true;
+                }
                 return (results, diagnostics);
             }
             finally
             {
                 // every node manager call has completed: none of them uses the batch any more.
+                Action<bool>?[]? completions = batch?.CallCompletions;
                 batch?.Return();
                 OwnerPartition.ReturnOperations(operations);
                 partition.Return();
@@ -3210,6 +3232,31 @@ namespace Opc.Ua.Server
                 ArrayPool<NodeState?>.Shared.Return(nodes, clearArray: true);
                 ArrayPool<MethodState?>.Shared.Return(methods, clearArray: true);
                 ArrayPool<ServiceResult>.Shared.Return(errors, clearArray: true);
+                if (completions is not null)
+                {
+                    CompleteCallResults(completions, results, acceptResults);
+                }
+            }
+        }
+
+        private void CompleteCallResults(
+            Action<bool>?[] completions, CallMethodResult[] results, bool acceptResults)
+        {
+            for (int i = 0; i < completions.Length; i++)
+            {
+                if (completions[i] is not { } complete)
+                {
+                    continue;
+                }
+                bool accepted = acceptResults && StatusCode.IsGood(results[i].StatusCode);
+                try
+                {
+                    complete(accepted);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    m_logger.CallResultCompletionFailed(ex, i, accepted);
+                }
             }
         }
 
@@ -6189,11 +6236,6 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// The custom handle lookup installed through the master's explicit opt-in, or <c>null</c>.
-        /// </summary>
-        private INodeManagerHandleLookup? m_handleLookup;
-
-        /// <summary>
         /// The event-generation state dispatch may use; never the master node manager itself.
         /// </summary>
         private readonly IEventGenerationSource m_eventSources;
@@ -6236,5 +6278,13 @@ namespace Opc.Ua.Server
         [LoggerMessage(EventId = ServerEventIds.NodeManagerServiceDispatcher + 2, Level = LogLevel.Warning,
             Message = "A method's response budget fallback failed; retaining its original outputs.")]
         public static partial void ResponseBudgetFallbackFailed(this ILogger logger, Exception exception);
+
+        /// <summary>
+        /// Reports a failed notification without changing a decided Call outcome.
+        /// </summary>
+        [LoggerMessage(EventId = ServerEventIds.NodeManagerServiceDispatcher + 3, Level = LogLevel.Warning,
+            Message = "Call result completion failed at index {Index} (accepted: {Accepted}).")]
+        public static partial void CallResultCompletionFailed(
+            this ILogger logger, Exception exception, int index, bool accepted);
     }
 }

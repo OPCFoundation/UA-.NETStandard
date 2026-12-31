@@ -1045,18 +1045,11 @@ namespace Opc.Ua.SourceGeneration
             /// <summary>
             /// {{Tokens.ChildName}} property
             /// </summary>
+            /// <exception cref="global::System.InvalidOperationException">The parent is being removed.</exception>
             {{Tokens.AccessorSymbol}} {{Tokens.ClassName}}? {{Tokens.ChildName}}
             {
                 get => {{Tokens.FieldName}};
-                set
-                {
-                    if (!object.ReferenceEquals({{Tokens.FieldName}}, value))
-                    {
-                        ChangeMasks |= global::Opc.Ua.NodeStateChangeMasks.Children;
-                    }
-
-                    {{Tokens.FieldName}} = value;
-                }
+                set => base.SetTypedChild(ref {{Tokens.FieldName}}, value);
             }
 
             """);

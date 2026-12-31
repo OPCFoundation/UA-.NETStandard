@@ -13,10 +13,10 @@ namespace Opc.Ua.AI.Server
     public sealed partial class AINodeManager
     {
         /// <inheritdoc/>
-        public override ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
+        public override async ValueTask DeleteAddressSpaceAsync(CancellationToken cancellationToken = default)
         {
+            await base.DeleteAddressSpaceAsync(cancellationToken).ConfigureAwait(false);
             EndLocalDatasetBinding();
-            return base.DeleteAddressSpaceAsync(cancellationToken);
         }
 
         private DatasetState? BuildLocalDataset()

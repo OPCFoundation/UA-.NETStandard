@@ -1,29 +1,5 @@
-/* ========================================================================
- * Copyright (c) 2005-2026 The OPC Foundation, Inc. All rights reserved.
- *
- * OPC Foundation MIT License 1.00
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in all
- * copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
- * SOFTWARE.
- *
- * The complete license agreement can be found here:
- * http://opcfoundation.org/License/MIT/1.00/
- * ======================================================================*/
+// SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
+// SPDX-License-Identifier: MIT
 
 using System;
 using System.Collections;
@@ -39,12 +15,28 @@ namespace Opc.Ua.Server
     /// <remarks>
     /// Every write creates a distinct entry, so removing or updating a captured node cannot
     /// remove a different node that has since been stored under the same NodeId, even when
-    /// the two nodes compare equal.
+    /// the two nodes compare equal. When the index belongs to a hosted node manager, writes
+    /// cannot displace or shadow a retained node. Value factories run outside the write guard.
     /// </remarks>
     public sealed class PredefinedNodeDictionary :
         IDictionary<NodeId, NodeState>,
         IReadOnlyDictionary<NodeId, NodeState>
     {
+        /// <summary>
+        /// Creates an independent node index.
+        /// </summary>
+        public PredefinedNodeDictionary()
+        {
+        }
+
+        /// <summary>
+        /// Creates a manager's predefined index. The host may bind after the manager is constructed.
+        /// </summary>
+        internal PredefinedNodeDictionary(AsyncCustomNodeManager owner)
+        {
+            m_owner = owner;
+        }
+
         /// <summary>
         /// Gets or replaces the node indexed by the specified NodeId.
         /// </summary>
@@ -55,7 +47,7 @@ namespace Opc.Ua.Server
         public NodeState this[NodeId key]
         {
             get => m_entries[key].Node;
-            set => m_entries[key] = new Entry(value);
+            set => AddOrReplace(key, value);
         }
 
         /// <summary>
@@ -116,7 +108,7 @@ namespace Opc.Ua.Server
         /// </summary>
         public bool TryAdd(NodeId key, NodeState value)
         {
-            return m_entries.TryAdd(key, new Entry(value));
+            return Mutate(key, value, static (index, id, node) => index.TryAdd(id, node));
         }
 
         /// <summary>
@@ -132,10 +124,25 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(updateValueFactory));
             }
-            return m_entries.AddOrUpdate(
-                key,
-                new Entry(addValue),
-                (id, current) => new Entry(updateValueFactory(id, current.Node))).Node;
+            if (addValue == null)
+            {
+                throw new ArgumentNullException(nameof(addValue));
+            }
+            while (true)
+            {
+                if (m_entries.TryGetValue(key, out Entry? current))
+                {
+                    var replacement = new Entry(updateValueFactory(key, current.Node));
+                    if (TryUpdateEntry(key, replacement, current))
+                    {
+                        return replacement.Node;
+                    }
+                }
+                else if (TryAdd(key, addValue))
+                {
+                    return addValue;
+                }
+            }
         }
 
         /// <summary>
@@ -143,7 +150,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public NodeState GetOrAdd(NodeId key, NodeState value)
         {
-            return m_entries.GetOrAdd(key, new Entry(value)).Node;
+            var addition = new Entry(value);
+            return TryGetValue(key, out NodeState? current) ? current : GetOrAddEntry(key, addition);
         }
 
         /// <summary>
@@ -156,7 +164,9 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(valueFactory));
             }
-            return m_entries.GetOrAdd(key, id => new Entry(valueFactory(id))).Node;
+            return TryGetValue(key, out NodeState? current)
+                ? current
+                : GetOrAddEntry(key, new Entry(valueFactory(key)));
         }
 
         /// <summary>
@@ -169,21 +179,7 @@ namespace Opc.Ua.Server
         /// </returns>
         internal NodeState? AddOrReplace(NodeId key, NodeState value)
         {
-            var replacement = new Entry(value);
-            while (true)
-            {
-                if (m_entries.TryGetValue(key, out Entry? current))
-                {
-                    if (m_entries.TryUpdate(key, replacement, current))
-                    {
-                        return ReferenceEquals(current.Node, value) ? null : current.Node;
-                    }
-                }
-                else if (m_entries.TryAdd(key, replacement))
-                {
-                    return null;
-                }
-            }
+            return Mutate(key, value, static (index, id, node) => index.AddOrReplace(id, node));
         }
 
         /// <summary>
@@ -203,7 +199,7 @@ namespace Opc.Ua.Server
                 {
                     return false;
                 }
-                if (m_entries.TryUpdate(key, replacement, current))
+                if (TryUpdateEntry(key, replacement, current))
                 {
                     return true;
                 }
@@ -238,13 +234,8 @@ namespace Opc.Ua.Server
         /// </summary>
         public bool TryRemove(NodeId key, [NotNullWhen(true)] out NodeState? value)
         {
-            if (m_entries.TryRemove(key, out Entry? entry))
-            {
-                value = entry.Node;
-                return true;
-            }
-            value = null;
-            return false;
+            value = Mutate(key, (NodeState?)null, static (index, id, _) => index.Remove(id));
+            return value is not null;
         }
 
         /// <summary>
@@ -257,19 +248,7 @@ namespace Opc.Ua.Server
             {
                 throw new ArgumentNullException(nameof(value));
             }
-            while (m_entries.TryGetValue(key, out Entry? entry))
-            {
-                if (!ReferenceEquals(entry.Node, value))
-                {
-                    return false;
-                }
-                if (((ICollection<KeyValuePair<NodeId, Entry>>)m_entries).Remove(
-                    new KeyValuePair<NodeId, Entry>(key, entry)))
-                {
-                    return true;
-                }
-            }
-            return false;
+            return Mutate(key, value, static (index, id, node) => index.TryRemove(id, node));
         }
 
         /// <summary>
@@ -277,7 +256,7 @@ namespace Opc.Ua.Server
         /// </summary>
         public bool Remove(NodeId key)
         {
-            return m_entries.TryRemove(key, out _);
+            return TryRemove(key, out _);
         }
 
         /// <summary>
@@ -285,7 +264,14 @@ namespace Opc.Ua.Server
         /// </summary>
         public void Clear()
         {
-            m_entries.Clear();
+            if (m_owner?.Server.TryGetManagedNodeHost() is { } host)
+            {
+                host.NodeIds.Clear(m_owner, new GuardedWriter(this));
+            }
+            else
+            {
+                m_entries.Clear();
+            }
         }
 
         /// <inheritdoc/>
@@ -332,6 +318,27 @@ namespace Opc.Ua.Server
             return GetEnumerator();
         }
 
+        private NodeState GetOrAddEntry(NodeId key, Entry value)
+        {
+            return Mutate(key, value, static (index, id, entry) => index.GetOrAdd(id, entry));
+        }
+
+        private bool TryUpdateEntry(NodeId key, Entry replacement, Entry current)
+        {
+            return Mutate(key, (replacement, current), static (index, id, pair) =>
+                index.TryUpdate(id, pair.replacement, pair.current));
+        }
+
+        private TResult Mutate<TState, TResult>(
+            NodeId key,
+            TState state,
+            Func<GuardedWriter, NodeId, TState, TResult> mutate)
+        {
+            return m_owner?.Server.TryGetManagedNodeHost() is { } host
+                ? host.NodeIds.Mutate(m_owner, this, key, state, mutate)
+                : mutate(new GuardedWriter(this), key, state);
+        }
+
         private KeyValuePair<NodeId, NodeState>[] CreateSnapshot()
         {
             KeyValuePair<NodeId, Entry>[] entries = m_entries.ToArray();
@@ -343,12 +350,155 @@ namespace Opc.Ua.Server
             return result;
         }
 
+        private readonly AsyncCustomNodeManager? m_owner;
         private readonly ConcurrentDictionary<NodeId, Entry> m_entries = new(new NodeIdComparer());
+
+        /// <summary>
+        /// Performs only the index operation. Managed writes already hold the reservation gate.
+        /// For a protected key, check the operation's condition before rejecting an actual change.
+        /// Never resolve the host or call an application factory under the gate.
+        /// </summary>
+        internal readonly struct GuardedWriter(PredefinedNodeDictionary dictionary, bool retained = false)
+        {
+            /// <summary>
+            /// Adds the entry unless another writer indexed the key first.
+            /// </summary>
+            internal bool TryAdd(NodeId key, NodeState value)
+            {
+                var addition = new Entry(value);
+                if (retained)
+                {
+                    if (dictionary.ContainsKey(key))
+                    {
+                        return false;
+                    }
+                    throw RetainedNodeError();
+                }
+                using AsyncCustomNodeManager.AddressSpaceAddition? admission =
+                    dictionary.m_owner?.BeginAddressSpaceAddition();
+                return dictionary.m_entries.TryAdd(key, addition);
+            }
+
+            /// <summary>
+            /// Gets the current node or publishes the prepared entry.
+            /// </summary>
+            internal NodeState GetOrAdd(NodeId key, Entry entry)
+            {
+                if (retained)
+                {
+                    return dictionary.TryGetValue(key, out NodeState? current) ? current : throw RetainedNodeError();
+                }
+                using AsyncCustomNodeManager.AddressSpaceAddition? admission =
+                    dictionary.m_owner?.BeginAddressSpaceAddition();
+                return dictionary.m_entries.GetOrAdd(key, entry).Node;
+            }
+
+            /// <summary>
+            /// Commits a replacement only if its source entry is still current.
+            /// </summary>
+            internal bool TryUpdate(NodeId key, Entry replacement, Entry current)
+            {
+                if (retained)
+                {
+                    if (!dictionary.m_entries.TryGetValue(key, out Entry? indexed) ||
+                        !ReferenceEquals(indexed, current))
+                    {
+                        return false;
+                    }
+                    if (!ReferenceEquals(current.Node, replacement.Node))
+                    {
+                        throw RetainedNodeError();
+                    }
+                }
+                using AsyncCustomNodeManager.AddressSpaceAddition? admission =
+                    dictionary.m_owner?.BeginAddressSpaceAddition();
+                return dictionary.m_entries.TryUpdate(key, replacement, current);
+            }
+
+            /// <summary>
+            /// Publishes a node and returns the exact instance displaced, if any.
+            /// </summary>
+            internal NodeState? AddOrReplace(NodeId key, NodeState value)
+            {
+                if (retained &&
+                    (!dictionary.TryGetValue(key, out NodeState? existing) ||
+                        !ReferenceEquals(existing, value)))
+                {
+                    throw RetainedNodeError();
+                }
+                using AsyncCustomNodeManager.AddressSpaceAddition? admission =
+                    dictionary.m_owner?.BeginAddressSpaceAddition();
+                var replacement = new Entry(value);
+                while (true)
+                {
+                    if (dictionary.m_entries.TryGetValue(key, out Entry? current))
+                    {
+                        if (dictionary.m_entries.TryUpdate(key, replacement, current))
+                        {
+                            return ReferenceEquals(current.Node, value) ? null : current.Node;
+                        }
+                    }
+                    else if (dictionary.m_entries.TryAdd(key, replacement))
+                    {
+                        return null;
+                    }
+                }
+            }
+
+            /// <summary>
+            /// Removes and returns the current node, if any.
+            /// </summary>
+            internal NodeState? Remove(NodeId key)
+            {
+                if (retained)
+                {
+                    return dictionary.ContainsKey(key) ? throw RetainedNodeError() : null;
+                }
+                return dictionary.m_entries.TryRemove(key, out Entry? removed) ? removed.Node : null;
+            }
+
+            /// <summary>
+            /// Removes the exact node only if it is still indexed.
+            /// </summary>
+            internal bool TryRemove(NodeId key, NodeState value)
+            {
+                while (dictionary.m_entries.TryGetValue(key, out Entry? entry))
+                {
+                    if (!ReferenceEquals(entry.Node, value))
+                    {
+                        return false;
+                    }
+                    if (retained)
+                    {
+                        throw RetainedNodeError();
+                    }
+                    if (((ICollection<KeyValuePair<NodeId, Entry>>)dictionary.m_entries).Remove(
+                        new KeyValuePair<NodeId, Entry>(key, entry)))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            /// <summary>
+            /// Removes all entries.
+            /// </summary>
+            internal void Clear()
+            {
+                dictionary.m_entries.Clear();
+            }
+
+            private static ServiceResultException RetainedNodeError()
+            {
+                return new ServiceResultException(StatusCodes.BadInvalidState, NodeIdReservations.RetainedNodeMessage);
+            }
+        }
 
         /// <summary>
         /// Gives each published value its own identity independent of NodeState equality.
         /// </summary>
-        private sealed class Entry
+        internal sealed class Entry
         {
             /// <summary>
             /// Creates an entry for a non-null node.

@@ -352,6 +352,11 @@ producer. Pass the accepted result's `ModelUsed` to `TryGetRetainedInferenceMode
 handle with the consuming result, and use `CopyIdentity()` for the five captured facts. An
 unknown NodeId is not evidence; do not fall back to looking up the current `UsesModel`.
 
+If an unheld answering node was deleted or replaced, the producer discards the stale cache
+entry. Without a consumer it publishes the answer under a fresh NodeId on the same call. With
+a registered consumer it rejects that first stale call with `BadInvalidState` rather than offer
+the replacement for adoption. The next call can publish a fresh instance.
+
 The handle is a metadata snapshot, not evidence that a specific caller owns a result. The producer
 can return the same handle for multiple calls that used the same target. Keeping the handle does
 not keep its `ModelType` published: the host must retire dependent results before removing or
@@ -359,6 +364,82 @@ replacing that node or withdrawing the producer's route. There is no lifetime gu
 restart. The exact generated `Invoke` returns `ModelUsedIdentity` from that same handle and
 preserves the provider's finalization `ResultTimestamp`. This path does not activate a target,
 change `UsesModel`, or apply to legacy, fallback, transfer, or job inference.
+
+#### Hold a retained model for a dependent result
+
+An in-process consumer that must outlive one accepted synchronous call registers one
+`IRetainedInferenceModelConsumer` with the hosted AI services. The local inline, exact
+`FallBackTo` and `HoldLast` producers invoke it only after the exact operation is authorized
+and its immutable answering target has been published. Stage the dependent inside that callback.
+When `TryAcquireHold` succeeds, its completion callback runs once. Publish the dependent only
+on acceptance. For a dispatched Call, the server checks the request lifetime after fitting the
+entire response to the byte budget. Cancellation, expiry or an oversized response aborts all
+provisional adoptions, even if an earlier method succeeded. On abort, retire the staged dependent
+before the producer releases its hold. Disposing the invocation inside the consumer declines
+adoption without rejecting the inference result.
+
+Completion callbacks must finish synchronously and must not throw. If a callback throws, the
+server logs the failure and continues notifying the other consumers. The exception does not
+change the Call result or replace the original service error.
+
+```csharp
+public ValueTask OnRetainedInferenceModelAsync(
+    RetainedInferenceModelInvocation invocation,
+    CancellationToken cancellationToken)
+{
+    var pending = CreatePendingResult(invocation.Model);
+    if (!invocation.TryAcquireHold(accepted =>
+    {
+        if (accepted)
+        {
+            pending.Publish();
+        }
+        else
+        {
+            pending.Retire();
+        }
+    }, out IRetainedInferenceModelHold? hold))
+    {
+        pending.Retire();
+        throw new InvalidOperationException("The exact model route is no longer available.");
+    }
+
+    pending.ModelHold = hold;
+    return ValueTask.CompletedTask;
+}
+
+public ValueTask RetireRetainedInferenceModelsAsync()
+{
+    RetireAllDependentResults();
+    return ValueTask.CompletedTask;
+}
+```
+
+The producer seals the one-shot capability when the callback returns. It then rechecks the
+session, Call permissions, method executability and host policy. The Invoke timeout includes
+time spent in the consumer. For `FallBackTo`, both the original and answering methods must still
+be authorized. A held answer is discarded if the deployment no longer permits `HoldLast`.
+Raw `ModelUsed` NodeIds, copied metadata, stale callbacks and the public source
+interface cannot create holds. The server checks that requests resolve to the original producer
+and the exact published `ModelType` instance. Reusing its NodeId does not transfer that identity.
+
+While a hold is live, the server rejects node replacement or deletion, manager removal or
+handoff, and namespace withdrawal before changing the route. A rejected teardown leaves the
+local dataset bound to its current owner. If a consumer throws during abort notification,
+the server logs the failure and preserves the original Call outcome. Disposing the last hold permits
+withdrawal. During ordered server shutdown the serving producer closes admission, drains pending
+adoptions and calls `RetireRetainedInferenceModelsAsync` before withdrawal so the consumer can
+retire its dependent results and release their holds. A staged replacement candidate never
+invokes that method. If retirement fails or a hold remains, normal route publication still
+refuses withdrawal. At final disposal, the master releases outstanding holds, logs their count
+and disposes all managers before reporting accumulated preparation and disposal errors.
+Disposing a hold afterwards has no effect.
+
+A held `HoldLast` answer offers a hold only while its original `ModelType` node still resolves.
+Ordinary authorized inline calls from the system context or a Sign-only session remain
+metadata-only. So do hosts without
+a registered consumer or the server's managed-node capability. Stock providers and async job
+inference do not offer holds.
 
 ### Opt into local FallBackTo for synchronous Invoke
 

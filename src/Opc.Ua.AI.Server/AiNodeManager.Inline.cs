@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Logging;
 using Opc.Ua.AI.Inference;
 using Opc.Ua.Server;
 
@@ -19,7 +20,12 @@ namespace Opc.Ua.AI.Server
         {
             lock (m_sync)
             {
-                return m_retainedModels.TryGetValue(modelUsed, out model);
+                if (m_retainedModels.TryGetValue(modelUsed, out model) && ResolvePublishedModel(model) is not null)
+                {
+                    return true;
+                }
+                model = null;
+                return false;
             }
         }
 
@@ -46,7 +52,8 @@ namespace Opc.Ua.AI.Server
             {
                 return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadNotSupported };
             }
-            long started = exactPair || holdLast is not null ? InlineHoldLastClock.GetTimestamp() : 0;
+            long started = exactPair || holdLast is not null || m_modelAdoptions is not null
+                ? InlineHoldLastClock.GetTimestamp() : 0;
 
             ServiceResult authorization = await AuthorizeDeploymentAsync(context, deployment, method.NodeId, ct)
                 .ConfigureAwait(false);
@@ -130,9 +137,100 @@ namespace Opc.Ua.AI.Server
                     ? RetainAnsweringModel(deployment.NodeId, target)
                     : null;
             }
+            using RetainedModelAdoption? retainedInvocation = model is null
+                ? null
+                : await OfferRetainedInferenceModelAsync(context, method, deployment, model, ct)
+                    .ConfigureAwait(false);
+            if (retainedInvocation is not null &&
+                InlineHoldLastClock.GetElapsedTime(started).TotalMilliseconds >= TimeoutOrDefault(timeout))
+            {
+                return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadTimeout };
+            }
             RecordAttempt(
                 deployment, result.FinishReason is not (FinishReasonEnum.Error or FinishReasonEnum.Cancelled));
-            return ProjectInlineResult(result, model);
+            InvokeMethodStateResult response = ProjectInlineResult(result, model);
+            retainedInvocation?.Commit(context);
+            return response;
+        }
+
+        /// <summary>
+        /// Grants the registered consumer a single acquisition capability for this accepted invocation.
+        /// </summary>
+        private async ValueTask<RetainedModelAdoption?> OfferRetainedInferenceModelAsync(
+            ISystemContext context,
+            MethodState method,
+            DeploymentState deployment,
+            RetainedInferenceModel model,
+            CancellationToken ct)
+        {
+            if (m_modelAdoptions is null ||
+                m_definition.RetainedModelConsumer is not { } consumer ||
+                context is not ServerSystemContext { OperationContext: { } operation } ||
+                !HasCurrentInlineIdentity(operation) ||
+                Server.TryGetManagedNodeHost() is not { } host ||
+                CaptureOwner(context, sessionBound: true) is not { } owner)
+            {
+                return null;
+            }
+            ModelState node = ResolvePublishedModel(model) ??
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            var adoption = new RetainedModelAdoption(
+                m_modelAdoptions,
+                m_logger,
+                model,
+                () =>
+                {
+                    IDisposable? hold = host.TryAcquireRetainedNodeDependency(this, node);
+                    return hold is null ? null : hold.Dispose;
+                });
+            try
+            {
+                CheckInlineOperation(operation, ct);
+                ServiceResult initial = await AuthorizeDeploymentAsync(
+                    context, deployment, method.NodeId, ct).ConfigureAwait(false);
+                if (!ServiceResult.IsGood(initial))
+                {
+                    throw new ServiceResultException(initial);
+                }
+                await consumer.OnRetainedInferenceModelAsync(adoption.Invocation, ct).ConfigureAwait(false);
+                adoption.Invocation.Seal();
+                CheckInlineOperation(operation, ct);
+                ServiceResult authorization = await AuthorizeDeploymentAsync(
+                    context, deployment, method.NodeId, ct).ConfigureAwait(false);
+                CheckInlineOperation(operation, ct);
+                if (!ServiceResult.IsGood(authorization) ||
+                    !IsCurrentInlineSession(operation) ||
+                    !IsOwner(context, owner) ||
+                    !ReferenceEquals(deployment.Invoke, method) ||
+                    !ReferenceEquals(FindPredefinedNode<MethodState>(method.NodeId), method) ||
+                    !ReferenceEquals(FindPredefinedNode<DeploymentState>(deployment.NodeId), deployment))
+                {
+                    throw new ServiceResultException(StatusCodes.BadUserAccessDenied);
+                }
+                if (ResolvePublishedModel(model) is null)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+                return adoption;
+            }
+            catch
+            {
+                adoption.Dispose();
+                throw;
+            }
+        }
+
+        private bool IsCurrentInlineSession(OperationContext operation)
+        {
+            return HasCurrentInlineIdentity(operation) &&
+                operation.Session is { HasExpired: false, IsClosing: false } session &&
+                SessionManager.ContainsRegisteredSession(Context.Services.SessionManager, session);
+        }
+
+        private ModelState? ResolvePublishedModel(RetainedInferenceModel model)
+        {
+            return model.PublishedNode.TryGetTarget(out ModelState? node) &&
+                ReferenceEquals(FindPredefinedNode<ModelState>(model.ModelNodeId), node) ? node : null;
         }
 
         private static ModelIdentitySnapshotDataType SnapshotIdentity(RetainedInferenceModel? model)
@@ -194,7 +292,7 @@ namespace Opc.Ua.AI.Server
                     var identity = new InferenceModelIdentity(ConfiguredModelId(model), model.Version,
                         new ByteString(model.Digest), model.DigestAlgorithm, ConfiguredDigestProvenance(model));
                     retained = new RetainedInferenceModel(
-                        deployment.NodeId, binding.DeploymentId, node.NodeId, identity);
+                        deployment.NodeId, binding.DeploymentId, node, identity);
                     m_retainedModels.Add(node.NodeId, retained);
                 }
                 return retained;
@@ -208,15 +306,31 @@ namespace Opc.Ua.AI.Server
                 var key = (deploymentNodeId, target);
                 if (m_answeringModels.TryGetValue(key, out RetainedInferenceModel? model))
                 {
-                    return model;
+                    if (ResolvePublishedModel(model) is not null)
+                    {
+                        return model;
+                    }
+
+                    m_answeringModels.Remove(key);
+                    m_retainedModels.Remove(model.ModelNodeId);
+                    // A consumer must not adopt a different instance on this stale invocation.
+                    if (m_definition.RetainedModelConsumer is not null)
+                    {
+                        throw new ServiceResultException(StatusCodes.BadInvalidState);
+                    }
                 }
 
+                if (m_root?.Models is not { } models ||
+                    !ReferenceEquals(FindPredefinedNode<FolderState>(models.NodeId), models))
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
                 InferenceModelIdentity identity = target.CopyIdentity();
-                string browseName = FormattableString.Invariant($"AnsweringModel_{m_answeringModels.Count + 1}");
-                ModelState node = CreateModel(target.Model, browseName, identity);
-                AddressSpace.AddNode(node, new AddNodeOptions { EmitModelChange = false });
+                string browseName = FormattableString.Invariant($"AnsweringModel_{++m_answeringModelSequence}");
+                ModelState node = CreateDetachedModel(target.Model, browseName, identity);
+                AddressSpace.AddNode(node, new AddNodeOptions { ParentId = models.NodeId, EmitModelChange = false });
 
-                model = new RetainedInferenceModel(deploymentNodeId, target.DeploymentId, node.NodeId, identity);
+                model = new RetainedInferenceModel(deploymentNodeId, target.DeploymentId, node, identity);
                 m_answeringModels.Add(key, model);
                 m_retainedModels.Add(node.NodeId, model);
                 return model;
@@ -275,7 +389,90 @@ namespace Opc.Ua.AI.Server
             };
         }
 
+        /// <summary>
+        /// Keeps the producer admitted until it delivers the adoption outcome, including late aborts.
+        /// </summary>
+        private sealed class RetainedModelAdoption : IDisposable
+        {
+            public RetainedModelAdoption(
+                GenerationGate gate, ILogger logger, RetainedInferenceModel model, Func<Action?> acquire)
+            {
+                if (!gate.TryEnter(out GenerationGate.Lease? lease) || lease is null)
+                {
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+                m_lease = lease;
+                m_logger = logger;
+                Invocation = new RetainedInferenceModelInvocation(model, acquire);
+            }
+
+            public RetainedInferenceModelInvocation Invocation { get; }
+
+            public void Commit(ISystemContext context, HeldInlineReceipt? receipt = null)
+            {
+                if (context is CallResultContext call)
+                {
+                    m_receipt = receipt;
+                    call.Completion = CompleteResponse;
+                    m_deferred = true;
+                    return;
+                }
+                Invocation.Complete(accepted: true);
+                receipt?.Commit();
+            }
+
+            public void Dispose()
+            {
+                if (!m_deferred)
+                {
+                    try
+                    {
+                        CompleteResponse(accepted: false);
+                    }
+                    catch (Exception ex) when (ex is not OutOfMemoryException)
+                    {
+                        m_logger.RetainedModelAbortFailed(ex);
+                    }
+                }
+            }
+
+            private void CompleteResponse(bool accepted)
+            {
+                try
+                {
+                    Invocation.Complete(accepted);
+                    if (accepted)
+                    {
+                        m_receipt?.Commit();
+                    }
+                }
+                finally
+                {
+                    m_lease.Dispose();
+                }
+            }
+
+            private readonly GenerationGate.Lease m_lease;
+            private readonly ILogger m_logger;
+            private HeldInlineReceipt? m_receipt;
+            private bool m_deferred;
+        }
+
         private readonly Dictionary<(NodeId, InferenceAnsweringTarget), RetainedInferenceModel> m_answeringModels = [];
         private readonly Dictionary<NodeId, RetainedInferenceModel> m_retainedModels = [];
+        private long m_answeringModelSequence;
+    }
+
+    /// <summary>
+    /// Reports retained-model consumer notification failures.
+    /// </summary>
+    internal static partial class AINodeManagerLog
+    {
+        /// <summary>
+        /// A failed abort notification must not replace the original Invoke outcome.
+        /// </summary>
+        [LoggerMessage(EventId = AIServerEventIds.AINodeManager, Level = LogLevel.Warning,
+            Message = "The retained model consumer failed to process an aborted adoption.")]
+        public static partial void RetainedModelAbortFailed(this ILogger logger, Exception exception);
     }
 }

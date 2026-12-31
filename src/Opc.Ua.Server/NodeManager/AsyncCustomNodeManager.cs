@@ -173,7 +173,7 @@ namespace Opc.Ua.Server
                 SystemContext,
                 m_logger);
 
-            PredefinedNodes = [];
+            PredefinedNodes = new PredefinedNodeDictionary(this);
             RootNotifiers = [];
         }
 
@@ -629,7 +629,9 @@ namespace Opc.Ua.Server
             /// </summary>
             private readonly NodeManagerOperationContext? m_context;
 
-            /// <summary>The admission counter stripe the operation exits from.</summary>
+            /// <summary>
+            /// The admission counter stripe the operation exits from.
+            /// </summary>
             private readonly int m_slot;
         }
 
@@ -1042,7 +1044,8 @@ namespace Opc.Ua.Server
         public string AliasRoot { get; set; } = null!;
 
         /// <summary>
-        /// The predefined nodes managed by the node manager.
+        /// The predefined nodes managed by the node manager. Direct writes that would replace,
+        /// remove or shadow a retained node fail with <see cref="StatusCodes.BadInvalidState"/>.
         /// </summary>
         protected PredefinedNodeDictionary PredefinedNodes { get; }
 
@@ -1963,7 +1966,9 @@ namespace Opc.Ua.Server
             {
                 return false;
             }
-            NodeState? displaced = PredefinedNodes.AddOrReplace(nodeId, node);
+            NodeState? displaced = Server.TryGetManagedNodeHost() is { } managedNodes
+                ? managedNodes.ReplaceManagedNode(this, PredefinedNodes, nodeId, node)
+                : PredefinedNodes.AddOrReplace(nodeId, node);
             // event verdicts keep no instance of the event type, so they see the new node only
             // through the address space version. Items bound to this or an earlier replaced
             // instance check their role permissions by NodeId, so a replacement by another
@@ -2046,9 +2051,11 @@ namespace Opc.Ua.Server
                 throw new ArgumentNullException(nameof(newInstance));
             }
 
+            using AddressSpaceAddition admission = BeginAddressSpaceAddition();
             NodeId nodeId = existingNode.NodeId;
             NodeId oldTypeDefinition = existingNode.TypeDefinitionId;
             NodeState? parent = existingNode.Parent;
+            ThrowIfDeleting(parent);
 
             // preserve the identity of the node in the address space.
             newInstance.NodeId = nodeId;
@@ -2258,7 +2265,8 @@ namespace Opc.Ua.Server
             NodeId nodeId,
             bool notifyAddressSpace,
             CancellationToken cancellationToken,
-            NodeState? expected = null)
+            NodeState? expected = null,
+            bool deleteTargetReferences = true)
         {
             ServerSystemContext contextToUse = SystemContext.Copy(context);
 
@@ -2266,38 +2274,51 @@ namespace Opc.Ua.Server
                 ? new List<LocalReference>()
                 : new UnannouncedRemovalReferences();
 
-            // the lookup runs before the first await; RemovePredefinedNodeAsync removes
-            // the captured instance only, so a same-id replacement published while the
-            // removal awaits is never deleted.
+            // Capture the instance before waiting for a concurrent edit. Never remove
+            // a replacement that was published under the same identifier.
             if (!PredefinedNodes.TryGetValue(nodeId, out NodeState? node) ||
                 (expected != null && !ReferenceEquals(node, expected)))
             {
                 return false;
             }
 
-            NodeId parentId = (node as BaseInstanceState)?.Parent?.NodeId ?? default;
-            IManagedNodeHost? reservationOwner = Server.TryGetManagedNodeHost();
-            var deletedNodes = new List<NodeState>();
-            if (reservationOwner is not null)
+            using var edit = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
+            if (!ReferenceEquals(Find(nodeId), node))
             {
-                CollectSubtree(contextToUse, node, deletedNodes);
+                return false;
             }
-            List<NodeState> removedNotifiers = GetSubtreeNotifiers(contextToUse, node);
+            // A removal callback can dispose a resource that deregisters its children.
+            // Source detach callbacks run before the root leaves the index. Only their own
+            // async flow can join that cleanup; unrelated deletions must still fail admission.
+            if (m_deletingNodes.TryGetValue(node, out var pending) &&
+                (pending is not { } owner || owner.Subtree.OwnsCleanup))
+            {
+                return false;
+            }
+            NodeId parentId = (node as BaseInstanceState)?.Parent?.NodeId ?? default;
+            using var subtree = new DeletionSubtree(this, contextToUse, node);
+            // AddNodes links its child under the gate but finishes registration outside it.
+            if (subtree.NodeIds.Exists(m_addNodesReservations.ContainsKey))
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
+
+            // Source and removal callbacks may edit unrelated nodes, including
+            // publishing a replacement after the original instance is unindexed.
+            edit.Dispose();
             IReadOnlyList<MonitoredItemSourceRelease> detachedItems =
-                await ReleaseSourcesForNodeDeletionAsync(
-                    contextToUse,
-                    node,
-                    cancellationToken).ConfigureAwait(false);
+                await subtree.ReleaseSourcesAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 try
                 {
-                    await RemovePredefinedNodeAsync(
-                        contextToUse, node!, referencesToRemove, cancellationToken).ConfigureAwait(false);
+                    await RemovePredefinedNodeCoreAsync(
+                        contextToUse, subtree, referencesToRemove, cancellationToken)
+                        .ConfigureAwait(false);
                 }
                 finally
                 {
-                    await RemoveDeletedNotifiersAsync(removedNotifiers).ConfigureAwait(false);
+                    await RemoveDeletedNotifiersAsync(subtree.Notifiers).ConfigureAwait(false);
                 }
                 // Refresh the parent's cached component view so a Browse issued
                 // after this runtime delete no longer reflects the removed child.
@@ -2305,7 +2326,10 @@ namespace Opc.Ua.Server
                     parentId,
                     cancellationToken).ConfigureAwait(false);
 
-                await RemoveNodeReferencesAsync(referencesToRemove, cancellationToken).ConfigureAwait(false);
+                if (deleteTargetReferences)
+                {
+                    await RemoveNodeReferencesAsync(referencesToRemove, cancellationToken).ConfigureAwait(false);
+                }
             }
             catch (Exception failure)
             {
@@ -2319,25 +2343,160 @@ namespace Opc.Ua.Server
                     .TryInvalidateSource(source.Revision, terminal: false);
             }
 
-            reservationOwner?.ReleaseDeletedManagedNodes(
-                this, contextToUse.NamespaceUris, PredefinedNodes, deletedNodes);
+            subtree.Host?.ReleaseDeletedManagedNodes(
+                this, contextToUse.NamespaceUris, PredefinedNodes, subtree.Nodes);
             return true;
         }
 
-        /// <summary>
-        /// Adds a node and all its descendants to a list, level by level.
-        /// </summary>
-        private static void CollectSubtree(ISystemContext context, NodeState root, List<NodeState> nodes)
+        private void ThrowIfDeleting(NodeState? node)
         {
-            var children = new List<BaseInstanceState>();
-            int next = nodes.Count;
-            nodes.Add(root);
-            while (next < nodes.Count)
+            if (node != null && m_deletingNodes.ContainsKey(node))
             {
-                children.Clear();
-                nodes[next++].GetChildren(context, children);
-                nodes.AddRange(children);
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
             }
+        }
+
+        /// <summary>
+        /// Reserves the exact parent instances against attachment and their identifiers against
+        /// retained dependencies. Cleanup and removal both use the same captured child links.
+        /// </summary>
+        private sealed class DeletionSubtree : IDisposable
+        {
+            /// <summary>
+            /// Captures child links breadth first, releasing any partial reservation on failure.
+            /// </summary>
+            public DeletionSubtree(AsyncCustomNodeManager manager, ISystemContext context, NodeState root)
+            {
+                m_manager = manager;
+                Host = manager.Server.TryGetManagedNodeHost();
+                Nodes.Add(root);
+                var visited = new HashSet<NodeState>(RefEqualityComparer.Default) { root };
+                try
+                {
+                    for (int i = 0; i < Nodes.Count; i++)
+                    {
+                        NodeState node = Nodes[i];
+                        var children = new List<BaseInstanceState>();
+                        if (!manager.m_deletingNodes.TryAdd(node, (this, children)))
+                        {
+                            throw new ServiceResultException(StatusCodes.BadInvalidState);
+                        }
+                        NodeIds.Add(node.NodeId);
+                        if (i == 0 || manager.RootNotifiers.ContainsKey(node.NodeId))
+                        {
+                            Notifiers.Add(node);
+                        }
+                        // Reserve each node once, but retain every link, including a typed slot
+                        // and an ordinary AddChild entry pointing to the same instance.
+                        node.GetChildren(context, children);
+                        foreach (BaseInstanceState child in children)
+                        {
+                            if (visited.Add(child))
+                            {
+                                Nodes.Add(child);
+                            }
+                        }
+                    }
+                    m_mutation = Host?.BeginManagedNodeMutation(manager, NodeIds.ToArrayOf());
+                }
+                catch
+                {
+                    Dispose();
+                    throw;
+                }
+            }
+
+            /// <summary>
+            /// The host that owns the identifier reservation, if present.
+            /// </summary>
+            public IManagedNodeHost? Host { get; }
+
+            /// <summary>
+            /// The captured instances, starting with the root.
+            /// </summary>
+            public List<NodeState> Nodes { get; } = [];
+
+            /// <summary>
+            /// The identifiers of successfully reserved instances, in capture order.
+            /// </summary>
+            public List<NodeId> NodeIds { get; } = [];
+
+            /// <summary>
+            /// The root and any descendants registered as root notifiers.
+            /// </summary>
+            public List<NodeState> Notifiers { get; } = [];
+
+            /// <summary>
+            /// Whether this call is reentering source cleanup or the traversal already unindexed its root.
+            /// </summary>
+            public bool OwnsCleanup => m_releasingSources.Value ||
+                !ReferenceEquals(m_manager.Find(Nodes[0].NodeId), Nodes[0]);
+
+            /// <summary>
+            /// Marks source callbacks with this reservation, not just a reusable root identifier.
+            /// </summary>
+            public async ValueTask<IReadOnlyList<MonitoredItemSourceRelease>> ReleaseSourcesAsync(
+                CancellationToken cancellationToken)
+            {
+                m_releasingSources.Value = true;
+                try
+                {
+                    return await m_manager.ReleaseSourcesForNodeDeletionAsync(NodeIds, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                finally
+                {
+                    m_releasingSources.Value = false;
+                }
+            }
+
+            /// <summary>
+            /// Returns the children captured before any source or deletion callbacks ran.
+            /// </summary>
+            public List<BaseInstanceState> GetChildren(NodeState node)
+            {
+                return m_manager.m_deletingNodes[node]?.Children ??
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
+
+            /// <summary>
+            /// Direct NodeState changes can bypass the editor. Reject a changed subtree
+            /// before unindexing anything, never folding an unreserved child into removal.
+            /// </summary>
+            public void Validate(ISystemContext context)
+            {
+                var current = new List<BaseInstanceState>();
+                for (int i = 0; i < Nodes.Count; i++)
+                {
+                    NodeState node = Nodes[i];
+                    current.Clear();
+                    node.GetChildren(context, current);
+                    if (node.NodeId != NodeIds[i] ||
+                        !current.SequenceEqual(GetChildren(node), RefEqualityComparer.Default))
+                    {
+                        throw new ServiceResultException(StatusCodes.BadInvalidState);
+                    }
+                }
+            }
+
+            /// <inheritdoc/>
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref m_disposed, 1) != 0)
+                {
+                    return;
+                }
+                for (int i = 0; i < NodeIds.Count; i++)
+                {
+                    m_manager.m_deletingNodes.TryRemove(Nodes[i], out _);
+                }
+                m_mutation?.Dispose();
+            }
+
+            private readonly AsyncCustomNodeManager m_manager;
+            private readonly AsyncLocal<bool> m_releasingSources = new();
+            private readonly IDisposable? m_mutation;
+            private int m_disposed;
         }
 
         /// <inheritdoc/>
@@ -2405,13 +2564,13 @@ namespace Opc.Ua.Server
 
             ServerSystemContext systemContext = SystemContext.Copy(context);
 
-            var parentNodeId = ExpandedNodeId.ToNodeId(item.ParentNodeId, Server.NamespaceUris);
+            NodeId parentNodeId = ExpandedNodeId.ToNodeId(item.ParentNodeId, Server.NamespaceUris);
             if (parentNodeId.IsNull)
             {
                 return (new ServiceResult(StatusCodes.BadParentNodeIdInvalid), NodeId.Null);
             }
 
-            var typeDefinitionId = ExpandedNodeId.ToNodeId(item.TypeDefinition, Server.NamespaceUris);
+            NodeId typeDefinitionId = ExpandedNodeId.ToNodeId(item.TypeDefinition, Server.NamespaceUris);
             ServiceResult typeDefinitionResult = await ValidateAddNodesTypeDefinitionAsync(
                 context,
                 item.NodeClass, typeDefinitionId, cancellationToken).ConfigureAwait(false);
@@ -2457,6 +2616,11 @@ namespace Opc.Ua.Server
             // there the reservations keep the identifiers and the BrowseName unique,
             // registration refuses an identifier another node took, and a rollback,
             // like a removal, is not gated.
+            if (!m_addressSpaceAdditions.TryEnter())
+            {
+                return (new ServiceResult(StatusCodes.BadInvalidState), NodeId.Null);
+            }
+            using var admission = new AddressSpaceAddition(this);
             using var editLease = new EditLease(await EnterEditAsync(cancellationToken).ConfigureAwait(false));
 
             // checked under the gate: an edit may have moved or replaced the parent.
@@ -2536,10 +2700,12 @@ namespace Opc.Ua.Server
                     parentNodeId,
                     out parentNode)
                     ? new ServiceResult(StatusCodes.BadBrowseNameDuplicated)
-                    : ReserveAddNodesNodeId(
-                        ref newNodeId,
-                        item.RequestedNewNodeId.IsNull,
-                        cancellationToken);
+                    : parentNode != null && m_deletingNodes.ContainsKey(parentNode)
+                        ? new ServiceResult(StatusCodes.BadInvalidState)
+                        : ReserveAddNodesNodeId(
+                            ref newNodeId,
+                            item.RequestedNewNodeId.IsNull,
+                            cancellationToken);
             }
             catch
             {
@@ -2634,14 +2800,13 @@ namespace Opc.Ua.Server
                                 ReferenceEquals(indexedNode, instance))
                             {
                                 DetachChildrenHeldByOtherNodes(systemContext, indexedNode);
-                                List<NodeState> removedNotifiers = GetSubtreeNotifiers(systemContext, indexedNode);
+                                using var subtree = new DeletionSubtree(this, systemContext, indexedNode);
                                 IReadOnlyList<MonitoredItemSourceRelease> detachedItems =
-                                    await ReleaseSourcesForNodeDeletionAsync(
-                                        systemContext, indexedNode, CancellationToken.None).ConfigureAwait(false);
+                                    await subtree.ReleaseSourcesAsync(CancellationToken.None).ConfigureAwait(false);
                                 try
                                 {
-                                    await RemovePredefinedNodeAsync(
-                                        systemContext, indexedNode, referencesToRemove, CancellationToken.None)
+                                    await RemovePredefinedNodeCoreAsync(
+                                        systemContext, subtree, referencesToRemove, CancellationToken.None)
                                         .ConfigureAwait(false);
                                 }
                                 finally
@@ -2654,7 +2819,7 @@ namespace Opc.Ua.Server
                                                 source.Revision, terminal: false);
                                         }
                                     }
-                                    await RemoveDeletedNotifiersAsync(removedNotifiers).ConfigureAwait(false);
+                                    await RemoveDeletedNotifiersAsync(subtree.Notifiers).ConfigureAwait(false);
                                 }
                             }
                             await RemoveNodeReferencesAsync(referencesToRemove, CancellationToken.None)
@@ -2861,75 +3026,13 @@ namespace Opc.Ua.Server
                 return new ServiceResult(StatusCodes.BadNodeIdInvalid);
             }
 
-            ServerSystemContext systemContext = SystemContext.Copy(context);
-
-            if (!PredefinedNodes.TryGetValue(item.NodeId, out NodeState? node))
-            {
-                return new ServiceResult(StatusCodes.BadNodeIdUnknown);
-            }
-
-            NodeId parentId = (node as BaseInstanceState)?.Parent?.NodeId ?? default;
-            List<NodeState> removedNotifiers = GetSubtreeNotifiers(systemContext, node);
-            IReadOnlyList<MonitoredItemSourceRelease> detachedItems =
-                await ReleaseSourcesForNodeDeletionAsync(
-                    systemContext,
-                    node,
-                    cancellationToken).ConfigureAwait(false);
-
-            var referencesToRemove = new List<LocalReference>();
-            try
-            {
-                try
-                {
-                    await RemovePredefinedNodeAsync(
-                        systemContext, node!, referencesToRemove, cancellationToken).ConfigureAwait(false);
-                }
-                finally
-                {
-                    await RemoveDeletedNotifiersAsync(removedNotifiers).ConfigureAwait(false);
-                }
-                // Refresh the parent's cached component view so a Browse issued
-                // after this runtime delete no longer reflects the removed child.
-                await RefreshParentComponentCacheAsync(
-                    parentId,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (item.DeleteTargetReferences && referencesToRemove.Count > 0)
-                {
-                    await RemoveNodeReferencesAsync(referencesToRemove, cancellationToken).ConfigureAwait(false);
-                }
-            }
-            catch (Exception failure)
-            {
-                await RestoreSurvivingMonitoredItemsAsync(detachedItems, failure).ConfigureAwait(false);
-                throw;
-            }
-
-            foreach (MonitoredItemSourceRelease source in detachedItems)
-            {
-                MonitoredItemBinding.Get(source.Item)
-                    .TryInvalidateSource(source.Revision, terminal: false);
-            }
-
-            return ServiceResult.Good;
-        }
-
-        private List<NodeState> GetSubtreeNotifiers(ISystemContext context, NodeState node)
-        {
-            var nodes = new List<NodeState> { node };
-            var notifiers = new List<NodeState> { node };
-            for (int index = 0; index < nodes.Count; index++)
-            {
-                NodeState current = nodes[index];
-                if (index != 0 && RootNotifiers.ContainsKey(current.NodeId))
-                {
-                    notifiers.Add(current);
-                }
-                var children = new List<BaseInstanceState>();
-                current.GetChildren(context, children);
-                nodes.AddRange(children);
-            }
-            return notifiers;
+            bool deleted = await DeleteNodeCoreAsync(
+                SystemContext.Copy(context),
+                item.NodeId,
+                notifyAddressSpace: true,
+                cancellationToken,
+                deleteTargetReferences: item.DeleteTargetReferences).ConfigureAwait(false);
+            return deleted ? ServiceResult.Good : new ServiceResult(StatusCodes.BadNodeIdUnknown);
         }
 
         private async ValueTask RemoveDeletedNotifiersAsync(List<NodeState> notifiers)
@@ -2961,8 +3064,7 @@ namespace Opc.Ua.Server
         /// <exception cref="NotSupportedException"></exception>
         private async ValueTask<IReadOnlyList<MonitoredItemSourceRelease>>
             ReleaseSourcesForNodeDeletionAsync(
-                ISystemContext context,
-                NodeState node,
+                List<NodeId> nodeIds,
                 CancellationToken cancellationToken)
         {
             var detachedItems = new List<MonitoredItemSourceRelease>();
@@ -2982,17 +3084,6 @@ namespace Opc.Ua.Server
                     return [];
                 }
                 lifecycle = managerLifecycle;
-
-                var nodeIds = new List<NodeId>();
-                var nodes = new List<NodeState> { node };
-                for (int ii = 0; ii < nodes.Count; ii++)
-                {
-                    NodeState current = nodes[ii];
-                    nodeIds.Add(current.NodeId);
-                    var children = new List<BaseInstanceState>();
-                    current.GetChildren(context, children);
-                    nodes.AddRange(children);
-                }
 
                 monitoredItems = m_monitoredItemManager.CaptureMonitoredItems(nodeIds);
             }
@@ -3858,6 +3949,7 @@ namespace Opc.Ua.Server
             CancellationToken cancellationToken,
             SubtreeAddition? addition = null)
         {
+            using AddressSpaceAddition admission = BeginAddressSpaceAddition();
             NodeState activeRoot = await IndexForRegistrationAsync(
                 context, node, registration, addition, cancellationToken).ConfigureAwait(false);
 
@@ -4042,7 +4134,7 @@ namespace Opc.Ua.Server
                 {
                     if (!candidate.NodeId.IsNull)
                     {
-                        PredefinedNodes.TryRemove(candidate.NodeId, candidate);
+                        TryRemoveIndexedNode(Server.TryGetManagedNodeHost(), candidate);
                     }
 
                     NodeId previousNodeId = context.AssignInstanceNodeId(candidate);
@@ -4224,6 +4316,7 @@ namespace Opc.Ua.Server
         /// <param name="node">The node to index, without its children.</param>
         internal void IndexNodeAhead(ISystemContext context, NodeState node)
         {
+            using AddressSpaceAddition admission = BeginAddressSpaceAddition();
             PrepareInstanceNodeIdsForRegistration(context, node);
             if (!node.NodeId.IsNull)
             {
@@ -4327,8 +4420,7 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
-        /// Removes a node and its descendants from the index and collects the references that
-        /// other nodes hold to them. A node is completed after its descendants.
+        /// Reserves the subtree once for callers that do not already hold a deletion reservation.
         /// </summary>
         internal async ValueTask RemovePredefinedNodeAsync(
             ISystemContext context,
@@ -4336,15 +4428,33 @@ namespace Opc.Ua.Server
             List<LocalReference> referencesToRemove,
             CancellationToken cancellationToken = default)
         {
-            var children = new List<BaseInstanceState>();
+            using var subtree = new DeletionSubtree(this, context, node);
+            await RemovePredefinedNodeCoreAsync(context, subtree, referencesToRemove, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// Unindexes the reserved subtree iteratively, completing each node after its descendants.
+        /// </summary>
+        private async ValueTask RemovePredefinedNodeCoreAsync(
+            ISystemContext context,
+            DeletionSubtree subtree,
+            List<LocalReference> referencesToRemove,
+            CancellationToken cancellationToken)
+        {
+            // Direct AddChild calls bypass the editor. Close attachment before the last check
+            // and keep it closed across every asynchronous removal callback.
+            using var reservation = new ChildAttachmentReservation(subtree.Nodes);
+            subtree.Validate(context);
+            var scheduled = new HashSet<NodeState>(RefEqualityComparer.Default) { subtree.Nodes[0] };
             var pending = new Stack<PredefinedNodeRemoval>();
-            pending.Push(new PredefinedNodeRemoval(node));
+            pending.Push(new PredefinedNodeRemoval(subtree.Nodes[0]));
             while (pending.Count > 0)
             {
                 PredefinedNodeRemoval removal = pending.Pop();
                 if (removal.TypeTree == null)
                 {
-                    removal = await UnindexPredefinedNodeAsync(context, removal.Node, cancellationToken)
+                    removal = await UnindexPredefinedNodeAsync(context, removal.Node, subtree.Host, cancellationToken)
                         .ConfigureAwait(false);
                     if (removal.TypeTree == null)
                     {
@@ -4352,8 +4462,7 @@ namespace Opc.Ua.Server
                         continue;
                     }
 
-                    children.Clear();
-                    removal.Node.GetChildren(context, children);
+                    List<BaseInstanceState> children = subtree.GetChildren(removal.Node);
                     if (children.Count > 0)
                     {
                         pending.Push(removal);
@@ -4363,7 +4472,10 @@ namespace Opc.Ua.Server
                         }
                         for (int ii = children.Count - 1; ii >= 0; ii--)
                         {
-                            pending.Push(new PredefinedNodeRemoval(children[ii]));
+                            if (scheduled.Add(children[ii]))
+                            {
+                                pending.Push(new PredefinedNodeRemoval(children[ii]));
+                            }
                         }
                         continue;
                     }
@@ -4372,6 +4484,49 @@ namespace Opc.Ua.Server
                 await CompletePredefinedNodeRemovalAsync(context, removal, referencesToRemove, cancellationToken)
                     .ConfigureAwait(false);
             }
+        }
+
+        /// <summary>
+        /// Excludes child attachments to the exact captured parents without blocking other edits.
+        /// </summary>
+        private readonly struct ChildAttachmentReservation : IDisposable
+        {
+            public ChildAttachmentReservation(IReadOnlyList<NodeState> nodes, AsyncCustomNodeManager? teardown = null)
+            {
+                m_nodes = nodes;
+                m_teardown = teardown;
+                for (int i = 0; i < nodes.Count; i++)
+                {
+                    if (nodes[i].TrySuspendChildAttachments())
+                    {
+                        // Ordinary removal already reserved the node when it captured the subtree.
+                        if (teardown == null || teardown.m_deletingNodes.TryAdd(nodes[i], null))
+                        {
+                            continue;
+                        }
+                        nodes[i].ResumeChildAttachments();
+                    }
+                    Release(i);
+                    throw new ServiceResultException(StatusCodes.BadInvalidState);
+                }
+            }
+
+            public void Dispose()
+            {
+                Release(m_nodes.Count);
+            }
+
+            private void Release(int count)
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    m_nodes[i].ResumeChildAttachments();
+                    m_teardown?.m_deletingNodes.TryRemove(m_nodes[i], out _);
+                }
+            }
+
+            private readonly IReadOnlyList<NodeState> m_nodes;
+            private readonly AsyncCustomNodeManager? m_teardown;
         }
 
         /// <summary>
@@ -4399,6 +4554,7 @@ namespace Opc.Ua.Server
         private async ValueTask<PredefinedNodeRemoval> UnindexPredefinedNodeAsync(
             ISystemContext context,
             NodeState node,
+            IManagedNodeHost? host,
             CancellationToken cancellationToken)
         {
             TypeTable typeTree = Server.TypeTree;
@@ -4406,7 +4562,7 @@ namespace Opc.Ua.Server
             ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(this);
             bool wasServing = stagingServer is null ||
                 (!stagingServer.IsStaging && !stagingServer.IsDetached);
-            if (!PredefinedNodes.TryRemove(node.NodeId, node))
+            if (!TryRemoveIndexedNode(host, node))
             {
                 return new PredefinedNodeRemoval(node);
             }
@@ -4496,6 +4652,13 @@ namespace Opc.Ua.Server
                     m_localAddressSpace?.NotifyAdded(removal.RetainedParent);
                 }
             }
+        }
+
+        private bool TryRemoveIndexedNode(IManagedNodeHost? host, NodeState node)
+        {
+            return host is not null
+                ? host.TryRemoveManagedNode(this, PredefinedNodes, node)
+                : PredefinedNodes.TryRemove(node.NodeId, node);
         }
 
         /// <summary>
@@ -4899,22 +5062,53 @@ namespace Opc.Ua.Server
         /// <see cref="NodeState.OnAfterDelete"/> callbacks fire and
         /// <see cref="NodeStateChangeMasks.Deleted"/> is reported to subscribers. Nodes that
         /// are children of another predefined node are skipped because they are deleted
-        /// recursively by their parent (avoiding duplicate callbacks).
+        /// recursively by their parent (avoiding duplicate callbacks). For a routed manager,
+        /// teardown closes retained dependency admission and excludes additions during cleanup.
         /// </remarks>
         public virtual async ValueTask DeleteAddressSpaceAsync(
             CancellationToken cancellationToken = default)
         {
-            await DeletePredefinedNodesAsync(cancellationToken).ConfigureAwait(false);
+            IManagedNodeHost? host = Server.TryGetManagedNodeHost();
+            if (host == null)
+            {
+                await DeletePredefinedNodesAsync(cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            // An in-flight addition can itself be awaiting a manager callback. Fail before
+            // closing dependency admission rather than waiting for that callback to return.
+            if (!m_addressSpaceAdditions.TryClose())
+            {
+                throw new ServiceResultException(StatusCodes.BadInvalidState);
+            }
+            try
+            {
+                await DeletePredefinedNodesAsync(cancellationToken, host).ConfigureAwait(false);
+            }
+            finally
+            {
+                m_addressSpaceAdditions.Reopen();
+            }
         }
 
         /// <summary>
         /// Deletes every predefined node and root notifier of the manager: the body of
         /// <see cref="DeleteAddressSpaceAsync"/>, also used to roll back a failed activation.
         /// </summary>
-        private protected async ValueTask DeletePredefinedNodesAsync(CancellationToken cancellationToken)
+        private protected async ValueTask DeletePredefinedNodesAsync(
+            CancellationToken cancellationToken,
+            IManagedNodeHost? teardownHost = null)
         {
             NodeState[] notifiers = [.. RootNotifiers.Values];
             NodeState[] nodes = [.. PredefinedNodes.Values];
+            IManagedNodeHost? host = teardownHost ?? Server.TryGetManagedNodeHost();
+            // A concurrent subtree removal can reject this reservation. Do not close
+            // generation-wide admission until every captured node is ours.
+            using var reservation = new ChildAttachmentReservation(teardownHost != null ? nodes : [], this);
+            bool admissionClosed = teardownHost?.CloseRetainedNodeDependencyAdmission(this) == true;
+            using IDisposable? mutation = admissionClosed
+                ? null
+                : host?.BeginManagedNodeMutation(this, nodes.Select(node => node.NodeId).ToArrayOf());
             ISystemContext context = SystemContext;
             foreach (NodeState node in nodes)
             {
@@ -4937,7 +5131,7 @@ namespace Opc.Ua.Server
                 ChangePreparer.StagingServer? stagingServer = ChangePreparer.GetServer(this);
                 bool wasServing = stagingServer is null ||
                     (!stagingServer.IsStaging && !stagingServer.IsDetached);
-                if (!PredefinedNodes.TryRemove(node.NodeId, node))
+                if (!TryRemoveIndexedNode(host, node))
                 {
                     continue;
                 }
@@ -6253,8 +6447,10 @@ namespace Opc.Ua.Server
             ServiceResult? error,
             long limit)
         {
-            if (context.FitsOptionalResults && variable?.OmitValueOnResponseOverflow == true &&
-                ServiceResult.IsGoodOrUncertain(error) && StatusCode.IsNotBad(value.StatusCode) &&
+            if (context.FitsOptionalResults &&
+                variable?.OmitValueOnResponseOverflow == true &&
+                ServiceResult.IsGoodOrUncertain(error) &&
+                StatusCode.IsNotBad(value.StatusCode) &&
                 !value.WrappedValue.IsNull)
             {
                 DataValue translated = NodeManagerServiceDispatcher.TranslateValue(Server, context, value);
@@ -6305,7 +6501,8 @@ namespace Opc.Ua.Server
                         continue;
                     }
                     long reservation = -1;
-                    if (gap && responseBytesLeft >= 0 &&
+                    if (gap &&
+                        responseBytesLeft >= 0 &&
                         read.Access.Node is BaseVariableState { OmitValueOnResponseOverflow: true } variable)
                     {
                         reservation = ReadAheadSize(variable);
@@ -6334,7 +6531,7 @@ namespace Opc.Ua.Server
                 catch (Exception e) when (e is not OperationCanceledException ||
                     !cancellationToken.IsCancellationRequested)
                 {
-                    var error = ServiceResult.Create(
+                    ServiceResult error = ServiceResult.Create(
                         e, StatusCodes.BadUnexpectedError, "Failed to read the external values.");
                     for (int jj = 0; jj < batch.Length; jj++)
                     {
@@ -6503,6 +6700,17 @@ namespace Opc.Ua.Server
             }
 
             return PredefinedNodes.TryGetValue(nodeId, out NodeState? node) ? node : null;
+        }
+
+        /// <summary>
+        /// Proves that dispatch cannot currently claim the identifier. A fluent manager may resolve
+        /// virtual nodes on an index miss, and a custom lookup cannot be queried under the index gate.
+        /// </summary>
+        internal bool CanExcludeRetainedNode(NodeId id)
+        {
+            return this is not Fluent.FluentNodeManagerBase &&
+                UsesDefaultHandleLookup() &&
+                FindNodeWithDefaultLookup(id) is null;
         }
 
         /// <summary>
@@ -7068,7 +7276,7 @@ namespace Opc.Ua.Server
                 }
                 catch (Exception e)
                 {
-                    var error = ServiceResult.Create(
+                    ServiceResult error = ServiceResult.Create(
                         e, StatusCodes.BadUnexpectedError, "Failed to write the external values.");
                     for (int jj = 0; jj < batch.Length; jj++)
                     {
@@ -9265,6 +9473,11 @@ namespace Opc.Ua.Server
         }
 
         /// <summary>
+        /// Gets whether this manager stages results that depend on the finalized Call response.
+        /// </summary>
+        internal bool DeferCallCompletion { get; init; }
+
+        /// <summary>
         /// Asynchronously calls a method defined on an object.
         /// </summary>
         /// <remarks>
@@ -9310,14 +9523,28 @@ namespace Opc.Ua.Server
 
                 // call the method.
                 var result = new CallMethodResult();
-                ServiceResult error = await CallAsync(
-                    systemContext,
-                    operation.Request,
-                    method,
-                    result,
-                    cancellationToken).ConfigureAwait(false);
+                CallResultContext? pending = DeferCallCompletion ? new CallResultContext(systemContext) : null;
+                ServiceResult error;
+                try
+                {
+                    error = await CallAsync(
+                        pending ?? systemContext,
+                        operation.Request,
+                        method,
+                        result,
+                        cancellationToken).ConfigureAwait(false);
+                }
+                finally
+                {
+                    if (pending?.Completion is { } completion)
+                    {
+                        operation.DeferCompletion(completion);
+                        pending.Completion = null;
+                    }
+                }
                 if (method.OnResponseBudgetFallback is { } fallback &&
-                    ServiceResult.IsGoodOrUncertain(error) && !result.OutputArguments.IsEmpty &&
+                    ServiceResult.IsGoodOrUncertain(error) &&
+                    !result.OutputArguments.IsEmpty &&
                     context.FitsOptionalResults)
                 {
                     MethodCallResultBuilder.RetainOutputs(
@@ -11023,25 +11250,39 @@ namespace Opc.Ua.Server
             public ValidateMonitoringFilterResult FilterValidation { get; }
             public MonitoringFilterResult? FilterResult { get; }
 
-            /// <summary>Whether the created item holds a component-cache reference (pushed items).</summary>
+            /// <summary>
+            /// Whether the created item holds a component-cache reference (pushed items).
+            /// </summary>
             public bool ComponentCacheReferenceAdded { get; set; }
 
-            /// <summary>The operation of a batched request; default for a single item.</summary>
+            /// <summary>
+            /// The operation of a batched request; default for a single item.
+            /// </summary>
             public MonitoredItemCreateOperation Operation { get; set; }
 
-            /// <summary>The created item, or <c>null</c> until it is created or when creation failed.</summary>
+            /// <summary>
+            /// The created item, or <c>null</c> until it is created or when creation failed.
+            /// </summary>
             public ISampledDataChangeMonitoredItem? Item { get; set; }
 
-            /// <summary>The operation result.</summary>
+            /// <summary>
+            /// The operation result.
+            /// </summary>
             public ServiceResult Error { get; set; }
 
-            /// <summary>The initial value failed creation: the item is deleted at commit.</summary>
+            /// <summary>
+            /// The initial value failed creation: the item is deleted at commit.
+            /// </summary>
             public bool FailCreation { get; set; }
 
-            /// <summary>The item was committed and belongs to the subscription.</summary>
+            /// <summary>
+            /// The item was committed and belongs to the subscription.
+            /// </summary>
             public bool Committed { get; set; }
 
-            /// <summary>The uncommitted item was deleted.</summary>
+            /// <summary>
+            /// The uncommitted item was deleted.
+            /// </summary>
             public bool Deleted { get; set; }
         }
 
@@ -13994,7 +14235,9 @@ namespace Opc.Ua.Server
         private readonly List<LocalReference> m_removedExternalReferences = [];
         private volatile bool m_disposed;
 
-        /// <summary>Whether new roots skip existing event subscriptions.</summary>
+        /// <summary>
+        /// Whether new roots skip existing event subscriptions.
+        /// </summary>
         private bool m_suppressExistingEventSubscriptions;
 
         /// <summary>
@@ -14041,7 +14284,9 @@ namespace Opc.Ua.Server
         /// </summary>
         private const int kLockedOperationSlot = -1;
 
-        /// <summary>The admitted operation inherited by nested callbacks.</summary>
+        /// <summary>
+        /// The admitted operation inherited by nested callbacks.
+        /// </summary>
         // Ambient (keep): re-entrant calls from overrides and NodeState callbacks join the admitted operation; the
         // API has no token.
         private readonly AsyncLocal<NodeManagerOperationContext?> m_operationContext = new();
@@ -14088,6 +14333,13 @@ namespace Opc.Ua.Server
         /// Retains AddNodes identifiers until asynchronous registration and reference publication have finished.
         /// </summary>
         private readonly NodeIdDictionary<byte> m_addNodesReservations = [];
+
+        /// <summary>
+        /// Exact instances closed to new children until their deletion finishes or rolls back.
+        /// A null value marks a node owned by whole-address-space teardown rather than a subtree.
+        /// </summary>
+        private readonly ConcurrentDictionary<NodeState, (DeletionSubtree Subtree, List<BaseInstanceState> Children)?>
+            m_deletingNodes = new(RefEqualityComparer.Default);
 
         /// <summary>
         /// Retains the (parent, BrowseName, ReferenceType) keys of in-flight AddNodes operations

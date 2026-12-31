@@ -135,6 +135,7 @@ namespace Opc.Ua.Server
             MonitoredItems = null;
             m_indexRanges = null;
             m_methods = null;
+            m_callCompletions = null;
             m_retainedBytes = 0;
             m_inlineCosts = null;
             m_retainedReads = null;
@@ -216,6 +217,25 @@ namespace Opc.Ua.Server
         {
             get => m_methods;
             init => m_methods = value;
+        }
+
+        /// <summary>
+        /// Gets deferred completions in request order, only for Calls that staged a dependent result.
+        /// </summary>
+        internal Action<bool>?[]? CallCompletions => m_callCompletions;
+
+        /// <summary>
+        /// Each owner writes only its own indices. Owners may run concurrently.
+        /// </summary>
+        internal void DeferCallCompletion(int index, Action<bool> completion)
+        {
+            Action<bool>?[]? completions = Volatile.Read(ref m_callCompletions);
+            if (completions is null)
+            {
+                var created = new Action<bool>?[Requests.Count];
+                completions = Interlocked.CompareExchange(ref m_callCompletions, created, null) ?? created;
+            }
+            completions[index] = completion;
         }
 
         /// <summary>
@@ -406,6 +426,7 @@ namespace Opc.Ua.Server
 
         private NumericRange[]? m_indexRanges;
         private MethodState?[]? m_methods;
+        private Action<bool>?[]? m_callCompletions;
         private long m_retainedBytes;
         private long[]? m_inlineCosts;
         private ReadRetention? m_retainedReads;

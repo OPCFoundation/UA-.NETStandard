@@ -1,8 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (c) 2005-2026, OPC Federation AISBL
 // SPDX-License-Identifier: MIT
 
+using System;
+
 namespace Opc.Ua.Server
 {
+    /// <summary>
+    /// A private copy for a method that can stage a result until the entire Call response fits.
+    /// Never store the operation on the request's shared system context.
+    /// </summary>
+    internal sealed class CallResultContext(ServerSystemContext source) : ServerSystemContext(source)
+    {
+        /// <summary>
+        /// Gets or sets the completion of this operation's provisional result.
+        /// </summary>
+        internal Action<bool>? Completion { get; set; }
+    }
+
     /// <summary>
     /// One method call of a Call request, routed to the node manager that owns the object.
     /// </summary>
@@ -116,6 +130,14 @@ namespace Opc.Ua.Server
         public void SetError(ServiceResult? error)
         {
             m_batch.Errors[m_index] = error ?? ServiceResult.Good;
+        }
+
+        /// <summary>
+        /// Transfers the pending result to the dispatcher until it knows the batch outcome.
+        /// </summary>
+        internal void DeferCompletion(Action<bool> completion)
+        {
+            m_batch.DeferCallCompletion(m_index, completion);
         }
 
         private readonly OperationBatch<CallMethodRequest, CallMethodResult> m_batch;
