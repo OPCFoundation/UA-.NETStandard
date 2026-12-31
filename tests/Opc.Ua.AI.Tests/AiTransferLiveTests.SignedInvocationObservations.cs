@@ -151,7 +151,7 @@ namespace Opc.Ua.AI.Tests
 
                 for (int size = limit - 1; size <= limit; size++)
                 {
-                    ByteString body = ByteString.From(new byte[size]);
+                    var body = ByteString.From(new byte[size]);
                     if (createJob)
                     {
                         NodeId job = await client.Deployment(deployment).InvokeAsyncAsync(
@@ -348,7 +348,8 @@ namespace Opc.Ua.AI.Tests
                 provider.Verify(p => p.InvokeAsync(It.IsAny<InferenceRequest>(), It.IsAny<CancellationToken>()),
                     Times.Once);
                 provider.Verify(p => p.InvokeAsync(It.Is<InferenceRequest>(r => r.Model == "configured" &&
-                    r.ContentType == k_holdLastMedia && r.Payload.ToArray().SequenceEqual(input.ToArray())),
+                    r.ContentType == k_holdLastMedia &&
+                    r.Payload.ToArray().SequenceEqual(input.ToArray())),
                     It.IsAny<CancellationToken>()), Times.Once);
                 Assert.That(answer.ResponsePayload, Is.EqualTo(ByteString.From(19, 77)));
                 Assert.That(answer.ResponseContentType, Is.EqualTo(k_holdLastMedia));
@@ -379,7 +380,7 @@ namespace Opc.Ua.AI.Tests
             {
                 var client = new AIClient(session, telemetry);
                 NodeId deployment = (await client.DiscoverDeploymentsAsync(ct).ConfigureAwait(false)).ToList().Single();
-                ByteString body = ByteString.From("{\"prompt\":\"test\"}"u8);
+                var body = ByteString.From("{\"prompt\":\"test\"}"u8);
                 AIBeginTransferResult begun = await client.Deployment(deployment)
                     .BeginTransferAsync("application/json", (ulong)body.Length, ct).ConfigureAwait(false);
                 Assert.That(begun.Accepted, Is.True);
@@ -466,7 +467,7 @@ namespace Opc.Ua.AI.Tests
             {
                 var client = new AIClient(session, telemetry);
                 NodeId deployment = (await client.DiscoverDeploymentsAsync(ct).ConfigureAwait(false)).ToList().Single();
-                ByteString body = ByteString.From("{}"u8);
+                var body = ByteString.From("{}"u8);
                 var identifiers = new HashSet<string>(StringComparer.Ordinal);
                 var exchanges = new HashSet<NodeId>();
                 foreach (ulong estimate in new ulong[] { 0, 1, 2, 3 })
@@ -567,7 +568,7 @@ namespace Opc.Ua.AI.Tests
                     .ConfigureAwait(false);
                 Assert.That(initial[0].WrappedValue.GetInt32(),
                     Is.EqualTo((int)(ready ? TransferStateEnum.Ready : TransferStateEnum.Building)));
-                DateTime deadline = initial[1].WrappedValue.GetDateTime().ToDateTime();
+                var deadline = initial[1].WrappedValue.GetDateTime().ToDateTime();
                 TimeSpan remaining = deadline - DateTime.UtcNow;
                 Assert.That(remaining, Is.GreaterThan(TimeSpan.Zero));
                 await Task.Delay(remaining, ct).ConfigureAwait(false);

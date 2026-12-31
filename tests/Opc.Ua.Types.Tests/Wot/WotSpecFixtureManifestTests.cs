@@ -159,6 +159,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         internal const string ManifestFileName = "spec-examples.manifest.json";
         private const string ResourcePrefix = "Wot.Assets.";
+
         private static readonly string[] s_retiredTerms =
         [
             "uav:projection", "uav:scenario", "uav:projects", "uav:sourceName", "uav:routing",

@@ -130,6 +130,7 @@ namespace Opc.Ua.WotCon.Server
         }
 
         private const uint kFirstAssetSuccessorNodeId = ObjectTypes.IWoTAsset2Type;
+
         private const uint kLastAssetSuccessorNodeId =
             Variables.WoTAssetConfiguration2Type_WoTConfigurationParameterName_Placeholder;
     }

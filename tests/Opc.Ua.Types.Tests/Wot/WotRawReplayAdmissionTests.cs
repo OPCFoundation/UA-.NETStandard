@@ -48,7 +48,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void RawReplayVerifiesEmptyBytesWithoutValidatingTheDocument()
         {
-            ByteString digest = ByteString.FromHexString(
+            var digest = ByteString.FromHexString(
                 "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
             var revision = new WotRawReplayPin(k_source, k_thing, "opaque", digest);
             WotConversionResult<WotResolverResult> replay = WotResolverResult.AdmitRawExactReplay(
@@ -159,7 +159,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("wrong-retained-digest")]
         public void RawReplayRejectsBytesThatFailEitherDigest(string fault)
         {
-            ByteString wrongDigest = ByteString.From(new byte[32]);
+            var wrongDigest = ByteString.From(new byte[32]);
             var retained = new WotRawReplayPin(k_source, k_thing, "41",
                 fault == "wrong-retained-digest" ? wrongDigest : s_digest);
             var authenticated = new WotRawReplayPin(k_source, k_thing, "41",

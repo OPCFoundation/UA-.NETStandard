@@ -400,7 +400,8 @@ namespace Opc.Ua.AI.Tests
             var deployment = manager.FindPredefinedNode<DeploymentState>(manager.PrimaryDeploymentId);
             var outputs = new List<Variant>();
             var inputResults = new List<ServiceResult>();
-            ServiceResult status = await deployment.Invoke!.CallAsync(context ?? manager.SystemContext, deployment.NodeId,
+            ServiceResult status = await deployment.Invoke!.CallAsync(
+                context ?? manager.SystemContext, deployment.NodeId,
                 [
                     Variant.From(ByteString.Empty),
                     Variant.From(string.Empty),

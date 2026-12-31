@@ -750,8 +750,8 @@ namespace Opc.Ua.Robotics.Tests
 
             MissionResultDataType result = node.Result!.Value!;
             MissionDataType mission = node.Mission!.Value!;
-            var part10 = node.FinalResultData?.FindChild(m_context, node.Result.BrowseName)
-                as BaseDataVariableState;
+            var part10 = node.FinalResultData?.FindChild(m_context, node.Result.BrowseName) as
+                BaseDataVariableState;
             Assert.That(part10, Is.Not.Null);
             Assert.That(part10!.WrappedValue.TryGetStructure<MissionResultDataType>(
                 out MissionResultDataType? part10Result), Is.True);

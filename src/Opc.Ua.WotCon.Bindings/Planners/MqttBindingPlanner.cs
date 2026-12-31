@@ -181,25 +181,28 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             JsonElement json = form.FormElement;
             return json.ValueKind == JsonValueKind.Object &&
                 (Protocol(json) is "MqttForm" or "AmqpForm" or "KafkaForm" or "conflict" ||
-                 HasMqttAddress(json) || json.TryGetProperty("wot:brokerUrl", out _));
+                    HasMqttAddress(json) ||
+                    json.TryGetProperty("wot:brokerUrl", out _));
         }
 
         private static bool IsMqttPubSub(WotAffordanceForm form)
         {
             JsonElement json = form.FormElement;
             return json.ValueKind == JsonValueKind.Object &&
-                (Protocol(json) == "MqttForm" || HasMqttAddress(json) ||
+                (Protocol(json) == "MqttForm" ||
+                    HasMqttAddress(json) ||
                     ((form.Href?.StartsWith("mqtt:", StringComparison.OrdinalIgnoreCase) == true ||
-                      form.Href?.StartsWith("mqtts:", StringComparison.OrdinalIgnoreCase) == true) &&
+                        form.Href?.StartsWith("mqtts:", StringComparison.OrdinalIgnoreCase) == true) &&
                         (json.TryGetProperty("uav:messageSchema", out _) ||
-                         json.TryGetProperty("uav:dataSetWriterId", out _) ||
-                         RequiresBrokerBinding(form))));
+                            json.TryGetProperty("uav:dataSetWriterId", out _) ||
+                            RequiresBrokerBinding(form))));
         }
 
         private static bool HasMqttAddress(JsonElement json)
         {
             return json.TryGetProperty("mqv:hasTopicName", out _) ||
-                json.TryGetProperty("mqv:hasTopicFilters", out _) || json.TryGetProperty("mqv:hasQoSFlag", out _);
+                json.TryGetProperty("mqv:hasTopicFilters", out _) ||
+                json.TryGetProperty("mqv:hasQoSFlag", out _);
         }
 
         private static string? Protocol(JsonElement json)
@@ -245,8 +248,10 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             JsonElement json = form.FormElement;
             string? protocol = Protocol(json);
             bool explicitBroker = json.TryGetProperty("wot:brokerUrl", out JsonElement address);
-            if (protocol is not (null or "MqttForm") || (protocol == null && explicitBroker) ||
-                json.TryGetProperty("wot:amqpNodeAddress", out _) || json.TryGetProperty("wot:kafkaTopic", out _))
+            if (protocol is not (null or "MqttForm") ||
+                (protocol == null && explicitBroker) ||
+                json.TryGetProperty("wot:amqpNodeAddress", out _) ||
+                json.TryGetProperty("wot:kafkaTopic", out _))
             {
                 return Invalid("@type", "Expected one MQTT address without other protocol bindings.");
             }
@@ -255,11 +260,18 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             {
                 broker = address.ValueKind == JsonValueKind.String ? address.GetString() : null;
             }
-            if (string.IsNullOrEmpty(broker) || broker!.Length > context.Bounds.MaxUriLength ||
-                !TryParseUri(broker, out Uri uri) || uri.Scheme is not ("mqtt" or "mqtts") ||
-                string.IsNullOrEmpty(uri.Host) || uri.Port == 0 || !uri.IsWellFormedOriginalString() ||
-                uri.UserInfo.Length != 0 || uri.Query.Length != 0 || uri.Fragment.Length != 0 ||
-                uri.AbsolutePath is not ("" or "/") || broker.Contains('@', StringComparison.Ordinal) ||
+            if (string.IsNullOrEmpty(broker) ||
+                broker!.Length > context.Bounds.MaxUriLength ||
+                !TryParseUri(broker, out Uri uri) ||
+                uri.Scheme is not ("mqtt" or "mqtts") ||
+                string.IsNullOrEmpty(uri.Host) ||
+                uri.Port == 0 ||
+                !uri.IsWellFormedOriginalString() ||
+                uri.UserInfo.Length != 0 ||
+                uri.Query.Length != 0 ||
+                uri.Fragment.Length != 0 ||
+                uri.AbsolutePath is not ("" or "/") ||
+                broker.Contains('@', StringComparison.Ordinal) ||
                 HasBrokerPath(broker, uri))
             {
                 return Invalid(protocol == null ? "href" : "wot:brokerUrl", "Expected an absolute MQTT broker URI.");
@@ -275,15 +287,19 @@ namespace Opc.Ua.WotCon.Bindings.Planners
             const string name = "mqv:hasTopicName";
             string member = publication ? filters : name;
             if (json.TryGetProperty(publication ? name : filters, out _) ||
-                !form.TryGetString(member, out string topic) || topic.Length == 0 ||
-                topic.Length > context.Bounds.MaxTopicLength || Encoding.UTF8.GetByteCount(topic) > ushort.MaxValue ||
-                ContainsMqttWildcard(topic) || topic.Contains('\0', StringComparison.Ordinal) ||
+                !form.TryGetString(member, out string topic) ||
+                topic.Length == 0 ||
+                topic.Length > context.Bounds.MaxTopicLength ||
+                Encoding.UTF8.GetByteCount(topic) > ushort.MaxValue ||
+                ContainsMqttWildcard(topic) ||
+                topic.Contains('\0', StringComparison.Ordinal) ||
                 (!action && topic.StartsWith("$share/", StringComparison.Ordinal)))
             {
                 return Invalid(member, "Expected one concrete MQTT topic for the consumer operation.");
             }
             if (!form.TryGetString("mqv:hasQoSFlag", out string qos) ||
-                qos is not ("0" or "1" or "2") || (action && qos == "0"))
+                qos is not ("0" or "1" or "2") ||
+                (action && qos == "0"))
             {
                 return Invalid("mqv:hasQoSFlag", "Expected a string QoS of 0, 1 or 2, and at least 1 for actions.");
             }
@@ -298,7 +314,7 @@ namespace Opc.Ua.WotCon.Bindings.Planners
                 ResolveSecurity(form, context, endpoint.BaseUri, diagnostics);
             var addressing = new WotAddressingDescriptor(topic,
                 ImmutableDictionary<string, string>.Empty.Add("qos", qos).Add("pubsub", "true"));
-            var entries = ImmutableArray.CreateBuilder<WotCompiledForm>();
+            ImmutableArray<WotCompiledForm>.Builder entries = ImmutableArray.CreateBuilder<WotCompiledForm>();
             foreach ((string op, WoTBindingCapabilityEnum capability) in ResolveOperations(form, diagnostics))
             {
                 if (capability is not (WoTBindingCapabilityEnum.ObserveProperty or

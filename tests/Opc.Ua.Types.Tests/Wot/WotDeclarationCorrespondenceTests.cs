@@ -143,8 +143,11 @@ namespace Opc.Ua.Types.Tests.Wot
             using var changedOccurrence = WotDocument.Parse(
                 WotTestData.Utf8(occurrence.RootElement.GetRawText() + "\n"));
 
-            AssertFailure(Verify(occurrence, authority with { ParentUtf8 = ByteString.From(
-                    WotTestData.Utf8(ParentJson + "\n")) }),
+            AssertFailure(Verify(occurrence, authority with
+            {
+                ParentUtf8 = ByteString.From(
+                    WotTestData.Utf8(ParentJson + "\n"))
+            }),
                 WotDiagnosticCode.DigestMismatch, AnnotationPointer);
             AssertFailure(Verify(changedOccurrence, authority),
                 WotDiagnosticCode.UnresolvedTypeBinding, AnnotationPointer);
@@ -366,7 +369,8 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             return WotDocument.Parse(WotTestData.Utf8(
                 "{\"@type\":\"Thing\",\"base\":\"https://interaction.example/\",\"properties\":{\"value\":{" +
-                member + "}}}"));
+                member +
+                "}}}"));
         }
 
         private static ParentAuthority Authorize(
@@ -450,10 +454,12 @@ namespace Opc.Ua.Types.Tests.Wot
         private const string LinkPointer = "/links/0";
         private const string TemplatePointer = "/links/0/uav:declaration";
         private const string OtherTemplatePointer = "/links/1/uav:declaration";
+
         private const string ChildJson =
             """
             {"@type":"Thing","links":[{"rel":"type","href":"axis.tm.json"}]}
             """;
+
         private const string ComponentParentJson =
             """
             {
@@ -467,6 +473,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "properties":{"p":{}}
             }
             """;
+
         private const string ParentJson =
             """
             {
@@ -478,6 +485,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 "actions":{"z":{}}
             }
             """;
+
         private static readonly Uri s_location = new("https://models.example/td/device.td.json");
         private static readonly Uri s_parent = new("https://models.example/td/parent.tm.json?rev=1");
         private static readonly Uri s_child = new("https://models.example/td/axis.td.json?rev=1");

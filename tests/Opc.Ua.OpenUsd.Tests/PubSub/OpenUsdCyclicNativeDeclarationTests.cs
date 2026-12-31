@@ -350,6 +350,7 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
         private const string k_dataSet = "AngleDataSet1";
         private const uint k_metadataVersion = 820_540_800;
         private static readonly Uuid s_fieldId = new("10000000-0000-0000-0000-000000000001");
+
         private static readonly DataSetMetaDataKey s_writer = new(
             PublisherId.FromUInt64(42), 1, 1001, Uuid.Empty, k_metadataVersion);
     }

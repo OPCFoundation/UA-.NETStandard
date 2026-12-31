@@ -108,7 +108,9 @@ namespace Opc.Ua.Vision.Server
     /// The requested profile or the selected endpoint's configured default name.
     /// Empty asks the provider to use its own default for that endpoint.
     /// </param>
-    /// <param name="PreferredProtocol">The selected endpoint's protocol, including any server-selected fallback.</param>
+    /// <param name="PreferredProtocol">
+    /// The selected endpoint's protocol, including any server-selected fallback.
+    /// </param>
     public readonly record struct VisionStreamRequest(
         NodeId Endpoint,
         string ProfileName,

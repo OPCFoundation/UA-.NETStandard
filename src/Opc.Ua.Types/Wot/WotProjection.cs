@@ -586,7 +586,8 @@ namespace Opc.Ua.Wot
             foreach (char ch in fragment)
             {
                 if (ch is '#' or '\\' or '"' or '<' or '>' or '{' or '}' or '|' or '^' or '`' or '[' or ']' ||
-                    char.IsWhiteSpace(ch) || char.IsControl(ch))
+                    char.IsWhiteSpace(ch) ||
+                    char.IsControl(ch))
                 {
                     return false;
                 }
@@ -594,7 +595,8 @@ namespace Opc.Ua.Wot
             // RFC 6901 section 6: decode the URI fragment before splitting and unescaping tokens.
             string prefix = "/" + MapName(kind) + "/";
             if (!CoreUtils.TryUnescapeUri(fragment, out string? decoded) ||
-                !decoded.StartsWith(prefix, StringComparison.Ordinal) || decoded.Length == prefix.Length)
+                !decoded.StartsWith(prefix, StringComparison.Ordinal) ||
+                decoded.Length == prefix.Length)
             {
                 return false;
             }
@@ -650,7 +652,8 @@ namespace Opc.Ua.Wot
                 }
                 if (member.Name == "uav:eventIdentityMode")
                 {
-                    if (kind != WotAffordanceKind.Event || member.Value.ValueKind != JsonValueKind.String ||
+                    if (kind != WotAffordanceKind.Event ||
+                        member.Value.ValueKind != JsonValueKind.String ||
                         member.Value.GetString() is not ("local-re-emission" or "transparent-forwarding"))
                     {
                         diagnostics.Add(new WotDiagnostic(

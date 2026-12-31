@@ -57,7 +57,8 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             Assert.That(first.ServiceResult, Is.EqualTo(ServiceResult.Good));
             var logical = Child<ResourceState>(context, resources, ReferenceTypeIds.Organizes);
             Assert.That(manager.Find(logical.NodeId), Is.SameAs(logical));
-            ResourceVersionsState versions = Child<ResourceVersionsState>(context, logical, ReferenceTypeIds.HasComponent);
+            ResourceVersionsState versions =
+                Child<ResourceVersionsState>(context, logical, ReferenceTypeIds.HasComponent);
             Assert.That(manager.Find(versions.NodeId), Is.SameAs(versions));
             Assert.That(versions.TypeDefinitionId, Is.EqualTo(new NodeId(104u, domain)));
             var exact = Child<ResourceState>(context, versions, ReferenceTypeIds.Organizes);
@@ -151,7 +152,9 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             Assert.That(foreign.ServiceResult.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadNodeIdUnknown));
             CreateResourceMethodStateResult invalidVersion = await CreateResourceAsync(group, call, "Part", "v/1")
                 .ConfigureAwait(false);
-            Assert.That(invalidVersion.ServiceResult.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
+            Assert.That(
+                invalidVersion.ServiceResult.StatusCode,
+                Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
 
             var channel = new SecureChannelContext(
                 "test", new EndpointDescription { SecurityMode = MessageSecurityMode.Sign }, RequestEncoding.Binary,
@@ -216,12 +219,15 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
         }
 
         private static ValueTask<CreateResourceMethodStateResult> CreateResourceAsync(
-            GroupState group, NodeCallbackContext call, string resource, string version) =>
-            group.CreateResource!.OnCall!(call, group.CreateResource, group.NodeId, resource, version, false);
-
-        private static T Child<T>(ISystemContext context, NodeState parent, NodeId reference) where T : BaseInstanceState
+            GroupState group, NodeCallbackContext call, string resource, string version)
         {
-            T? child = AllChildren(context, parent).Find(instance => instance is T) as T;
+            return group.CreateResource!.OnCall!(call, group.CreateResource, group.NodeId, resource, version, false);
+        }
+
+        private static T Child<T>(ISystemContext context, NodeState parent, NodeId reference)
+            where T : BaseInstanceState
+        {
+            var child = AllChildren(context, parent).Find(instance => instance is T) as T;
             Assert.That(child, Is.Not.Null);
             Assert.That(child!.Parent, Is.SameAs(parent));
             Assert.That(child.ReferenceTypeId, Is.EqualTo(reference));

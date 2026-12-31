@@ -283,7 +283,10 @@ namespace Opc.Ua.Wot
             {
                 throw new ArgumentNullException(nameof(acquired));
             }
-            if (!authorized || !acquired.Found || retained is null || authenticatedRevision is null ||
+            if (!authorized ||
+                !acquired.Found ||
+                retained is null ||
+                authenticatedRevision is null ||
                 !HasSourceIdentity(retained.Source, retained.ThingId) ||
                 (retained.VersionId is null && retained.ContentDigest.IsNull) ||
                 (!retained.ContentDigest.IsNull && retained.ContentDigest.Length != 32) ||
@@ -387,8 +390,9 @@ namespace Opc.Ua.Wot
                 throw new ArgumentOutOfRangeException(nameof(targetKind));
             }
             WotSemanticVersion floor = default;
-            if (effectiveFloor is not null && (!WotSemanticVersion.TryParse(effectiveFloor, out floor) ||
-                floor.IsGenerated))
+            if (effectiveFloor is not null &&
+                (!WotSemanticVersion.TryParse(effectiveFloor, out floor) ||
+                    floor.IsGenerated))
             {
                 return Failure(WotDiagnosticCode.ValidationError,
                     "invalid-version: The effective SemVer floor is malformed or is a generated bookkeeping revision.");
@@ -409,8 +413,9 @@ namespace Opc.Ua.Wot
                     "invalid-line: A SemVer source revision does not carry a compatibility line.");
             }
             if ((rejectPrerelease && version.IsPrerelease) ||
-                (effectiveFloor is not null && (version.ComparePrecedence(floor) < 0 ||
-                    (targetKind == WotDocumentKind.ThingDescription && version.Major != floor.Major))))
+                (effectiveFloor is not null &&
+                    (version.ComparePrecedence(floor) < 0 ||
+                        (targetKind == WotDocumentKind.ThingDescription && version.Major != floor.Major))))
             {
                 return Failure(WotDiagnosticCode.ValidationError,
                     "unsatisfied: The verified revision does not meet the SemVer floor, TD cap or caller acceptance.");
@@ -425,16 +430,21 @@ namespace Opc.Ua.Wot
             WotSourceVersionProfile expectedProfile)
         {
             bool incremental = expectedProfile == WotSourceVersionProfile.Incremental;
-            if (!acquired.Found || acquired.Content.IsEmpty ||
-                captured is null || supplied is null ||
+            if (!acquired.Found ||
+                acquired.Content.IsEmpty ||
+                captured is null ||
+                supplied is null ||
                 captured.Profile != expectedProfile ||
                 !HasSourceIdentity(captured.Source, captured.ThingId) ||
                 !HasSourceIdentity(supplied.Source, supplied.ThingId) ||
                 supplied.Profile is not (WotSourceVersionProfile.Incremental or WotSourceVersionProfile.SemVer) ||
-                (incremental && (!IsAbsoluteIri(captured.CompatibilityLine) ||
-                    !IsAbsoluteIri(supplied.CompatibilityLine) || !IsPositiveRevision(captured.VersionId))) ||
+                (incremental &&
+                    (!IsAbsoluteIri(captured.CompatibilityLine) ||
+                        !IsAbsoluteIri(supplied.CompatibilityLine) ||
+                    !IsPositiveRevision(captured.VersionId))) ||
                 string.IsNullOrEmpty(captured.VersionId) ||
-                captured.ContentDigest.Length != 32 || supplied.ContentDigest.Length != 32 ||
+                captured.ContentDigest.Length != 32 ||
+                supplied.ContentDigest.Length != 32 ||
                 !string.Equals(captured.Source, supplied.Source, StringComparison.Ordinal) ||
                 !string.Equals(captured.ThingId, supplied.ThingId, StringComparison.Ordinal) ||
                 !string.Equals(captured.VersionId, supplied.VersionId, StringComparison.Ordinal))
@@ -490,7 +500,8 @@ namespace Opc.Ua.Wot
 
         private static bool IsPositiveRevision(string? value)
         {
-            return !string.IsNullOrEmpty(value) && value[0] != '0' &&
+            return !string.IsNullOrEmpty(value) &&
+                value[0] != '0' &&
                 SemVerPrecedence.IsAsciiDecimal(value.AsSpan());
         }
 

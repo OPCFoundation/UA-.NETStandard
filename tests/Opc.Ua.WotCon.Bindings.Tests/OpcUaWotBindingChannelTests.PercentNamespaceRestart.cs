@@ -56,7 +56,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 await fixture.LoadConfigurationAsync(serverPki).ConfigureAwait(false);
                 using Certificate clientCertificate = await client.Config.SecurityConfiguration
                     .FindApplicationCertificateAsync(SecurityPolicies.Basic256Sha256, false, telemetry)
-                    .ConfigureAwait(false) ?? throw new InvalidOperationException("The client has no certificate.");
+                    .ConfigureAwait(false) ??
+                    throw new InvalidOperationException("The client has no certificate.");
                 await TrustRestartPeerAsync(fixture.Config, ByteString.From(clientCertificate.RawData), telemetry)
                     .ConfigureAwait(false);
 
@@ -242,7 +243,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             using var certificate = Certificate.FromRawData(rawData);
             using ICertificateStore store = configuration.SecurityConfiguration.TrustedPeerCertificates
-                .OpenStore(telemetry) ?? throw new InvalidOperationException("The fixture has no trust store.");
+                .OpenStore(telemetry) ??
+                throw new InvalidOperationException("The fixture has no trust store.");
             await store.AddAsync(certificate).ConfigureAwait(false);
         }
     }

@@ -54,7 +54,8 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             m_enabledPercentForm = options.EnablePercentDeadband &&
                 form.OperationInfo.OpcUaMonitoring?.PercentDeadband is not null;
             m_requirePercentDeadbandRangeWitness = m_enabledPercentForm && options.RequirePercentDeadbandRangeWitness;
-            m_trackSessionConfiguration = m_enabledPercentForm || form.Addressing.BrowsePathTarget is not null ||
+            m_trackSessionConfiguration = m_enabledPercentForm ||
+                form.Addressing.BrowsePathTarget is not null ||
                 form.Addressing.Metadata.ContainsKey("sourceCallReceiver");
             if (m_trackSessionConfiguration)
             {
@@ -209,9 +210,10 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                 .ConfigureAwait(false);
             if (monitoring?.PercentDeadband is { } percent)
             {
-                percentAdmission = target.State ?? percentAdmission ??
-                    throw new ServiceResultException(
-                        StatusCodes.BadInvalidState, "The Percent deadband route was not admitted.");
+                percentAdmission = target.State ??
+                    percentAdmission ??
+                        throw new ServiceResultException(
+                            StatusCodes.BadInvalidState, "The Percent deadband route was not admitted.");
                 filter = await CreatePercentDeadbandFilterAsync(target.NodeId, percent, percentAdmission,
                     cancellationToken).ConfigureAwait(false);
             }

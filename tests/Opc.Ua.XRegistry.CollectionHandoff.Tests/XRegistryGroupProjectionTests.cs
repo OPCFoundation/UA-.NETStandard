@@ -129,7 +129,10 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
             public XRegistryEntityKey Key { get; } = XRegistryEntityKey.CreateRegistry("fixture");
             public XRegistryGroupProjection Projection { get; }
 
-            public NodeId Id(uint id) => new(id, Domain);
+            public NodeId Id(uint id)
+            {
+                return new(id, Domain);
+            }
 
             public GroupState CreateGroup(GroupCollectionState parent)
             {
@@ -148,7 +151,10 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
 
         private sealed class InstanceIds(ushort ns) : INodeIdFactory
         {
-            public NodeId New(ISystemContext context, NodeState node) => new(m_next++, ns);
+            public NodeId New(ISystemContext context, NodeState node)
+            {
+                return new(m_next++, ns);
+            }
 
             private uint m_next = 1000;
         }

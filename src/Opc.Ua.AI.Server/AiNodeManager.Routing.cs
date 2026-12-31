@@ -142,21 +142,27 @@ namespace Opc.Ua.AI.Server
             InferenceSite admittedSite = binding.Options.Site;
             InferenceSite providerSite = binding.Provider.Site;
             InferenceLocationEnum? location = deployment.InferenceLocation?.Value;
-            if (admittedSite != InferenceSite.Cloud && providerSite != InferenceSite.Cloud &&
+            if (admittedSite != InferenceSite.Cloud &&
+                providerSite != InferenceSite.Cloud &&
                 location != InferenceLocationEnum.Cloud)
             {
                 return ServiceResult.Good;
             }
 
-            return admittedSite == InferenceSite.Cloud && providerSite == InferenceSite.Cloud &&
-                location == InferenceLocationEnum.Cloud && binding.Options.EgressPermitted &&
+            return admittedSite == InferenceSite.Cloud &&
+                providerSite == InferenceSite.Cloud &&
+                location == InferenceLocationEnum.Cloud &&
+                binding.Options.EgressPermitted &&
                 deployment.EgressPermitted?.Value == true
                     ? ServiceResult.Good
                     : ServiceResult.Create(StatusCodes.BadSecurityChecksFailed, k_cloudDispatchRefused);
         }
 
-        private static InferenceOutcome RefusedCloudDispatch() =>
-            new(new InferenceResult { Finish = InferenceFinish.Error, Message = k_cloudDispatchRefused }, NodeId.Null);
+        private static InferenceOutcome RefusedCloudDispatch()
+        {
+            return new(
+                new InferenceResult { Finish = InferenceFinish.Error, Message = k_cloudDispatchRefused }, NodeId.Null);
+        }
 
         /// <summary>
         /// Whether a failed call may be retried on the fallback.

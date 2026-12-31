@@ -349,7 +349,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
         private WotBindingPlan PathPlan(
             WotProtocolBinderRegistry registry, string collection, string operation,
-            string path, string anchor, JsonNode? input = null, JsonNode? output = null, double? samplingInterval = null)
+            string path, string anchor,
+                JsonNode? input = null, JsonNode? output = null, double? samplingInterval = null)
         {
             var form = new JsonObject
             {

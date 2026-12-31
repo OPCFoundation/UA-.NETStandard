@@ -1378,7 +1378,9 @@ namespace Opc.Ua.Client
 
         private static uint s_globalClientHandle;
 
-        /// <summary>The generation of the target and its in-flight resolution.</summary>
+        /// <summary>
+        /// The generation of the target and its in-flight resolution.
+        /// </summary>
         private long m_targetRevision;
         private ILogger m_logger = LoggerUtils.Null.Logger;
         private readonly Lock m_cache = new();

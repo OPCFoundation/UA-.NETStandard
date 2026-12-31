@@ -501,7 +501,9 @@ namespace Opc.Ua.Wot.Exporter.Tests
             return UANodeSet.Read(stream)!;
         }
 
-        /// <summary>Identifies the native type represented by the test document.</summary>
+        /// <summary>
+        /// Identifies the native type represented by the test document.
+        /// </summary>
         private const string k_root = /*lang=json,strict*/ """{"uav:id":"nsu=https://models.example.com/pump;i=1"}""";
     }
 }

@@ -84,12 +84,12 @@ namespace Opc.Ua.WotCon.Tests
             services.AddOpcUa().AddWotConClient();
             await using ServiceProvider serviceProvider = services.BuildServiceProvider();
             var exporter = serviceProvider.GetRequiredService<WotServerThingDescriptionExporter>();
-            using JsonDocument draft = JsonDocument.Parse("""{ "title": "Server", "uav:id": "i=2253" }""");
+            using var draft = JsonDocument.Parse("""{ "title": "Server", "uav:id": "i=2253" }""");
             await using ISession session = await ConnectAsync(m_server, MessageSecurityMode.SignAndEncrypt);
 
             ByteString exported = await exporter.ExportAsync((ISessionBindingProvider)session, [], draft.RootElement);
 
-            using JsonDocument document = JsonDocument.Parse(exported.ToArray());
+            using var document = JsonDocument.Parse(exported.ToArray());
             Assert.Multiple(() =>
             {
                 Assert.That(m_server.Config.ApplicationUri, Is.EqualTo(ServerApplicationUri));
@@ -109,7 +109,7 @@ namespace Opc.Ua.WotCon.Tests
         {
             m_otherServer = new ServerFixture<StandardServer>(static context => new StandardServer(context));
             await StartServerAsync(m_otherServer, "duplicate", NUnitTelemetryContext.Create());
-            using JsonDocument draft = JsonDocument.Parse("""{ "title": "Server", "uav:id": "i=2253" }""");
+            using var draft = JsonDocument.Parse("""{ "title": "Server", "uav:id": "i=2253" }""");
             await using ISession selected = await ConnectAsync(m_server, MessageSecurityMode.SignAndEncrypt);
             await using ISession other = await ConnectAsync(m_otherServer, MessageSecurityMode.SignAndEncrypt);
             Assert.That(m_otherServer.Config.ApplicationUri, Is.EqualTo(m_server.Config.ApplicationUri));
@@ -135,7 +135,7 @@ namespace Opc.Ua.WotCon.Tests
         [Test]
         public async Task RejectsUnauthenticatedServerSessionAsync()
         {
-            using JsonDocument draft = JsonDocument.Parse("""{ "title": "Server" }""");
+            using var draft = JsonDocument.Parse("""{ "title": "Server" }""");
             await using ISession session = await ConnectAsync(m_server, MessageSecurityMode.None);
 
             ServiceResultException? error = await Assert.ThrowsAsync<ServiceResultException>(async () =>
@@ -155,7 +155,7 @@ namespace Opc.Ua.WotCon.Tests
         [Test]
         public async Task RejectsAuthenticatedServerArrayClaimThatDisagreesWithCertificateAsync()
         {
-            using JsonDocument draft = JsonDocument.Parse("""{ "title": "Server" }""");
+            using var draft = JsonDocument.Parse("""{ "title": "Server" }""");
             await using ISession session = await ConnectAsync(m_server, MessageSecurityMode.SignAndEncrypt);
             NodeState? node = await m_server.Server.CurrentInstance.NodeManager
                 .FindNodeInAddressSpaceAsync(Ua.VariableIds.Server_ServerArray);
@@ -216,7 +216,8 @@ namespace Opc.Ua.WotCon.Tests
         {
             using var publicCertificate = Certificate.FromRawData(certificate.RawData);
             using ICertificateStore store = configuration.SecurityConfiguration.TrustedPeerCertificates
-                .OpenStore(telemetry) ?? throw new InvalidOperationException("No private fixture trust store.");
+                .OpenStore(telemetry) ??
+                throw new InvalidOperationException("No private fixture trust store.");
             await store.AddAsync(publicCertificate);
         }
 

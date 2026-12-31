@@ -159,7 +159,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         /// The exact requested interval, or the whole milliseconds saved by older formats.
         /// </summary>
         internal long RequestedSamplingIntervalTicks =>
-            ExactSamplingIntervalTicks ?? (long)SamplingIntervalMs * TimeSpan.TicksPerMillisecond;
+            ExactSamplingIntervalTicks ?? ((long)SamplingIntervalMs * TimeSpan.TicksPerMillisecond);
 
         /// <summary>
         /// <see cref="MonitoredItemOptions.Filter"/> surrogate.

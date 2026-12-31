@@ -1753,7 +1753,9 @@ namespace Opc.Ua.WotCon.Tests
             string json = "{\"@context\":[\"https://www.w3.org/2022/wot/td/v1.1\"," +
                 "{\"tm\":\"https://www.w3.org/2019/wot/tm#\"," +
                 "\"uav\":\"http://opcfoundation.org/UA/WoT-Binding/\"}]," +
-                "\"@type\":[\"" + rootType + "\",\"wot:projection\"]," +
+                "\"@type\":[\"" +
+                rootType +
+                "\",\"wot:projection\"]," +
                 "\"id\":\"urn:uploaded:plan\",\"title\":\"Plan\",\"wot:scenario\":\"urn:scenario\"," +
                 "\"wot:projects\":[{\"wot:sourceName\":\"source\",\"href\":\"urn:source\"," +
                 "\"type\":\"application/td+json\",\"wot:selectAll\":true}]}";
@@ -2698,7 +2700,7 @@ namespace Opc.Ua.WotCon.Tests
                     StatusCodes.BadNoMatch,
                     $"Child '{name}' was not found below '{parent}'.");
             }
-            var nodeId = ExpandedNodeId.ToNodeId(
+            NodeId nodeId = ExpandedNodeId.ToNodeId(
                 response.Results[0].Targets[0].TargetId,
                 m_session.NamespaceUris);
             DataValue value = await m_session.ReadValueAsync(nodeId).ConfigureAwait(false);

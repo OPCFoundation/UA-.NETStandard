@@ -52,7 +52,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 IdentityReceiptServer server = await fixture.StartAsync(pki).ConfigureAwait(false);
                 await using var client = new ClientFixture(telemetry);
                 await client.LoadClientConfigurationAsync(pki).ConfigureAwait(false);
-                var endpoint = new UriBuilder("opc.tcp", "localhost", fixture.Port).Uri;
+                Uri endpoint = new UriBuilder("opc.tcp", "localhost", fixture.Port).Uri;
                 ArrayOf<EndpointDescription> endpoints = server.GetEndpoints();
                 EndpointDescription approved = endpoints.Find(candidate =>
                     candidate.SecurityMode == MessageSecurityMode.SignAndEncrypt &&
@@ -237,13 +237,16 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 TimestampsToReturn timestamps, ArrayOf<ReadValueId> items, RequestLifetime lifetime)
             {
                 // Session keep-alives read exactly this State Value, independently of the Consumer.
-                if (RecordReads && header is not null && !(items.Count == 1 &&
-                    items[0].NodeId == Ua.VariableIds.Server_ServerStatus_State &&
-                    items[0].AttributeId == Attributes.Value))
+                if (RecordReads &&
+                    header is not null &&
+                    !(items.Count == 1 &&
+                        items[0].NodeId == Ua.VariableIds.Server_ServerStatus_State &&
+                        items[0].AttributeId == Attributes.Value))
                 {
                     bool signed = channel.EndpointDescription?.SecurityMode == MessageSecurityMode.SignAndEncrypt &&
                         channel.EndpointDescription.SecurityPolicyUri == SecurityPolicies.Basic256Sha256 &&
-                        !channel.ClientChannelCertificate.IsEmpty && !header.AuthenticationToken.IsNull;
+                        !channel.ClientChannelCertificate.IsEmpty &&
+                        !header.AuthenticationToken.IsNull;
                     foreach (ReadValueId item in items)
                     {
                         Reads.Enqueue((item.NodeId, signed));

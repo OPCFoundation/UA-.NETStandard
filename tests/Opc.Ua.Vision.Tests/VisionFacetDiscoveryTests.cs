@@ -52,7 +52,7 @@ namespace Opc.Ua.Vision.Tests
             string[] original = ReadProfiles(capabilities.ServerProfileArray!.Value);
             try
             {
-                var provider = QualifiedProvider();
+                Mock<IVisionBaselineMediaProvider> provider = QualifiedProvider();
                 await fixture.Manager.ConfigureVisionAsync(context =>
                 {
                     AddCamera(context, "A", "A", provider.Object);
@@ -91,7 +91,7 @@ namespace Opc.Ua.Vision.Tests
         {
             await using var fixture = new VisionServerFixture();
             await fixture.StartAsync().ConfigureAwait(false);
-            var provider = QualifiedProvider();
+            Mock<IVisionBaselineMediaProvider> provider = QualifiedProvider();
             if (scenario == "split-capabilities")
             {
                 provider.Setup(p => p.IsRtsp10Available("B", "stream")).Returns(false);
@@ -253,7 +253,8 @@ namespace Opc.Ua.Vision.Tests
                     };
                 }).AddVisionClient();
                 await using ServiceProvider clientServices = services.BuildServiceProvider();
-                VisionClient client = await clientServices.GetRequiredService<Func<CancellationToken, Task<VisionClient>>>()
+                VisionClient client = await clientServices
+                    .GetRequiredService<Func<CancellationToken, Task<VisionClient>>>()
                     (ct).ConfigureAwait(false);
                 await using var session = (ManagedSession)client.Session;
                 DataValue profiles = await session.ReadValueAsync(
@@ -323,7 +324,9 @@ namespace Opc.Ua.Vision.Tests
                 });
                 provider.Verify(p => p.GetClipAsync(
                     It.Is<VisionClipRequest>(request => request.Endpoint == expectedClipEndpoint &&
-                        request.ResultId == resultId && request.Timestamp == selectorTime && !request.RequestInline),
+                        request.ResultId == resultId &&
+                        request.Timestamp == selectorTime &&
+                        !request.RequestInline),
                     It.IsAny<CancellationToken>()), Times.Once);
 
                 await media.GetClipAsync(expectedClipEndpoint, resultId, selectorTime, VisionClipFormatEnum.Jpeg,
@@ -337,21 +340,23 @@ namespace Opc.Ua.Vision.Tests
                     Assert.That(reading.Envelope?.Bytes, Is.EqualTo(ByteString.From(s_clipJpeg)));
                 });
 
-                ByteString token = ByteString.From(new byte[] { 1, 2, 3 });
+                var token = ByteString.From(new byte[] { 1, 2, 3 });
                 var streamEndpoints = new List<VisionNodeEntry>();
-                await foreach (VisionNodeEntry endpoint in media.EnumerateStreamEndpointsAsync(ct).ConfigureAwait(false))
+                await foreach (VisionNodeEntry endpoint in
+                    media.EnumerateStreamEndpointsAsync(ct).ConfigureAwait(false))
                 {
                     streamEndpoints.Add(endpoint);
                 }
                 NodeId expectedStreamEndpoint = streamEndpoints.Single().NodeId;
-                NodeId versionNode = await client.Operations.ResolveChildAsync(expectedStreamEndpoint, "ProtocolVersion",
+                NodeId versionNode = await client.Operations.ResolveChildAsync(
+                    expectedStreamEndpoint, "ProtocolVersion",
                     root.BrowseName.NamespaceIndex, ct).ConfigureAwait(false);
                 Assert.That(versionNode.IsNull, Is.False);
                 string declared = await session.ReadValueAsync<string>(versionNode, ct).ConfigureAwait(false);
-                ByteString invalidToken = ByteString.From([4, 5, 6]);
+                var invalidToken = ByteString.From([4, 5, 6]);
                 var clock = new FakeTimeProvider(TimeProvider.System.GetUtcNow());
-                TimeSpan lifetime = TimeSpan.FromMinutes(5);
-                DateTimeUtc expiry = DateTimeUtc.From(clock.GetUtcNow().Add(lifetime));
+                var lifetime = TimeSpan.FromMinutes(5);
+                var expiry = DateTimeUtc.From(clock.GetUtcNow().Add(lifetime));
                 provider.SetupSequence(p =>
                         p.GetStreamAsync(It.IsAny<VisionStreamRequest>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync(new VisionStreamLease(ServiceResult.Good, new VisionStreamSessionDataType
@@ -476,10 +481,15 @@ namespace Opc.Ua.Vision.Tests
             try
             {
                 await host.StartAsync(ct).ConfigureAwait(false);
-                ITelemetryContext telemetry = DefaultTelemetry.Create(builder => builder.SetMinimumLevel(LogLevel.Warning));
-                await using var application = new ApplicationInstance(telemetry) { ApplicationName = "ClipBudgetClient" };
+                ITelemetryContext telemetry = DefaultTelemetry.Create(
+                    builder => builder.SetMinimumLevel(LogLevel.Warning));
+                await using var application = new ApplicationInstance(telemetry)
+                {
+                    ApplicationName = "ClipBudgetClient"
+                };
                 ApplicationConfiguration configuration = await application.Build(
-                        "urn:opcfoundation:tests:vision-clip-budget:client", "urn:opcfoundation:tests:vision-clip-budget")
+                        "urn:opcfoundation:tests:vision-clip-budget:client",
+                            "urn:opcfoundation:tests:vision-clip-budget")
                     .SetMaxMessageSize(clientLimit)
                     .SetMaxBufferSize(Bindings.TcpMessageLimits.MinBufferSize)
                     .SetMaxByteStringLength(clientLimit)
@@ -504,7 +514,8 @@ namespace Opc.Ua.Vision.Tests
                     };
                 }).AddVisionClient();
                 await using ServiceProvider clientServices = services.BuildServiceProvider();
-                VisionClient client = await clientServices.GetRequiredService<Func<CancellationToken, Task<VisionClient>>>()
+                VisionClient client = await clientServices
+                    .GetRequiredService<Func<CancellationToken, Task<VisionClient>>>()
                     (ct).ConfigureAwait(false);
                 await using var session = (ManagedSession)client.Session;
                 Assert.That(session.MessageContext.MaxMessageSize, Is.EqualTo(clientLimit));
@@ -512,7 +523,8 @@ namespace Opc.Ua.Vision.Tests
                     .ConfigureAwait(false);
                 VisionMediaClient? media = await client.Sensor(camera.NodeId).OpenMediaAsync(ct).ConfigureAwait(false);
                 Assert.That(media, Is.Not.Null);
-                VisionNodeEntry endpoint = await FirstAsync(media!.EnumerateClipEndpointsAsync(ct)).ConfigureAwait(false);
+                VisionNodeEntry endpoint = await FirstAsync(media!.EnumerateClipEndpointsAsync(ct))
+                    .ConfigureAwait(false);
                 ushort visionNamespace = (ushort)session.NamespaceUris.GetIndex(Perception.Namespaces.Vision);
                 NodeId method = await client.Operations.ResolveChildAsync(
                     media.MediaNodeId, "GetClip", visionNamespace, ct).ConfigureAwait(false);
@@ -651,7 +663,8 @@ namespace Opc.Ua.Vision.Tests
             int bodySize = BinaryEncoder.EncodeMessage(untrimmed, session.MessageContext).Length;
             const int chunkSize = Bindings.TcpMessageLimits.MinBufferSize;
             const int chunkPayload = chunkSize -
-                Bindings.TcpMessageLimits.SymmetricHeaderSize - Bindings.TcpMessageLimits.SequenceHeaderSize;
+                Bindings.TcpMessageLimits.SymmetricHeaderSize -
+                Bindings.TcpMessageLimits.SequenceHeaderSize;
             int limit = session.MessageContext.MaxMessageSize;
             Assert.That(bodySize, Is.GreaterThan(limit / chunkSize * chunkPayload).And.LessThanOrEqualTo(limit));
             ReadResponse chunkLimited = await session.ReadAsync(null, 0, TimestampsToReturn.Both,
@@ -766,8 +779,12 @@ namespace Opc.Ua.Vision.Tests
                 string line = FormattableString.Invariant($"{method} {uri.AbsoluteUri} RTSP/1.0");
                 string sequenceHeader = FormattableString.Invariant($"CSeq: {sequence}");
                 string extra = header is null ? string.Empty : header + "\r\n";
-                await WriteLoopbackAsync(request, Encoding.ASCII.GetBytes(line + "\r\n" + sequenceHeader +
-                    "\r\n" + extra + "\r\n"), ct).ConfigureAwait(false);
+                await WriteLoopbackAsync(request, Encoding.ASCII.GetBytes(line +
+                    "\r\n" +
+                    sequenceHeader +
+                    "\r\n" +
+                    extra +
+                    "\r\n"), ct).ConfigureAwait(false);
                 Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false), Is.EqualTo(line));
                 Assert.That(await ReadHeaderLineAsync(reader, ct).ConfigureAwait(false), Is.EqualTo(sequenceHeader));
                 if (header is not null)
@@ -936,15 +953,18 @@ namespace Opc.Ua.Vision.Tests
             return profiles.ToArray() ?? [];
         }
 
-        private static string[] VisionProfiles(string[] profiles) =>
-        [
+        private static string[] VisionProfiles(string[] profiles)
+        {
+            return [
             .. profiles.Where(uri =>
                 uri.StartsWith("http://opcfoundation.org/UA/Vision/Facet/", StringComparison.Ordinal) ||
                 uri.StartsWith("http://opcfoundation.org/UA-Profile/Vision/", StringComparison.Ordinal))
         ];
+        }
 
         private const string k_clipUri = "https://example.test/clip.jpg";
         private const string k_streamUri = "rtsp://example.test/stream";
+
         private static readonly byte[] s_clipJpeg = Convert.FromBase64String(
             "/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMU" +
             "FRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU" +
@@ -955,6 +975,7 @@ namespace Opc.Ua.Vision.Tests
             "AxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVm" +
             "Z2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq" +
             "8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD41m8aeIIZXjj13U440YqqLeSAKB0AGaKKK/u2j/Dj6I/BsV/Hqer/ADP/2Q==");
+
         private static readonly string[] s_baseline =
         [
             "http://opcfoundation.org/UA/Vision/Facet/VIS-Base",

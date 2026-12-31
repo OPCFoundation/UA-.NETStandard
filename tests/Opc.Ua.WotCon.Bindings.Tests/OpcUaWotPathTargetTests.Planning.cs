@@ -80,7 +80,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 """;
             var session = new Mock<ISession>();
             WotProtocolBinderRegistry registry = Registry(session);
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "payload-and-path", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(json));
 
             WotBindingPlan plan = registry.Prepare(request);

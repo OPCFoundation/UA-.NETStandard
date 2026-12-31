@@ -335,7 +335,7 @@ namespace Opc.Ua.OpenUsd.Connector
                 {
                     EnableCommands = enableCommands,
                     RemoteSessionFactory = (endpointUrl, ct) =>
-                        OpenRemoteSessionAsync(config, sessionFactory, telemetry, endpointUrl, ct),
+                        OpenRemoteSessionAsync(config, sessionFactory, telemetry, endpointUrl, ct)
                 };
                 Console.WriteLine("--federate: composing components hosted on other servers.");
             }
@@ -937,9 +937,6 @@ namespace Opc.Ua.OpenUsd.Connector
         /// </summary>
         internal sealed class TrustOnFirstUse
         {
-            private readonly object m_gate = new();
-            private byte[]? m_accepted;
-
             /// <summary>
             /// Gets the DER encoding of the certificate accepted, if any.
             /// </summary>
@@ -977,6 +974,9 @@ namespace Opc.Ua.OpenUsd.Connector
                     return m_accepted.AsSpan().SequenceEqual(raw);
                 }
             }
+
+            private readonly Lock m_gate = new();
+            private byte[]? m_accepted;
         }
 
         internal static string GetPrivateStateRoot(string? baseDirectory)
@@ -1264,7 +1264,6 @@ namespace Opc.Ua.OpenUsd.Connector
                 preferredLocales: default,
                 ct: ct).ConfigureAwait(false);
         }
-
 
         /// <summary>
         /// The prim path of the camera a served stage wants a viewer to open on.

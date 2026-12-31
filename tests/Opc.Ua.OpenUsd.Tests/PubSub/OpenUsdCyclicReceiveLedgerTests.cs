@@ -6,8 +6,8 @@ using System.Globalization;
 using NUnit.Framework;
 using Opc.Ua.OpenUsd.Client;
 using Opc.Ua.OpenUsd.Client.PubSub;
-using DecodedFrame = Opc.Ua.OpenUsd.Client.PubSub.OpenUsdReceiveLedger.Frame;
 using static Opc.Ua.OpenUsd.Client.PubSub.OpenUsdReceiveLedger;
+using DecodedFrame = Opc.Ua.OpenUsd.Client.PubSub.OpenUsdReceiveLedger.Frame;
 
 namespace Opc.Ua.OpenUsd.Tests.PubSub
 {

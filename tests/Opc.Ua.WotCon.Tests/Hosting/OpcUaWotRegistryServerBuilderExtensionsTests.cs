@@ -197,7 +197,9 @@ namespace Opc.Ua.WotCon.Tests.Hosting
                 $"WoTRegistry/groups/{logical.GroupId}/resources/{logical.ResourceId}", registryId.NamespaceIndex);
             (NodeHandle? resourceHandle, IAsyncNodeManager? resourceOwner) = await runtime.Server.NodeManager
                 .GetManagerHandleAsync(resourceId, CancellationToken.None).ConfigureAwait(false);
-            Assert.That(resourceHandle, Is.Not.Null, "The exact logical Resource must be in the hosted Registry image.");
+            Assert.That(
+                resourceHandle,
+                Is.Not.Null, "The exact logical Resource must be in the hosted Registry image.");
             Assert.That(resourceOwner, Is.SameAs(registration.NodeManager));
             WotMaterializationCoordinator coordinator = provider.GetRequiredService<WotMaterializationCoordinator>();
             coordinator.ServerNamespaceUris = runtime.Namespaces;

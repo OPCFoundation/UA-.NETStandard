@@ -2511,7 +2511,7 @@ namespace Opc.Ua.Client
                     entry.RepublishInProgress ||
                     (!entry.Processed &&
                         (entry.Delivery != null ||
-                        !entry.Republished ||
+                            !entry.Republished ||
                             (entry.RepublishStatus == StatusCodes.Good &&
                                 m_timeProvider.GetElapsedTime(entry.MonotonicTimestamp)
                                     .TotalMilliseconds <= kRepublishMessageExpiredTimeout))))
@@ -5038,7 +5038,9 @@ namespace Opc.Ua.Client
             public bool RepublishInProgress;
             public int RepublishFailures;
 
-            /// <summary>Whether the message arrived via Republish, not merely a requested retry.</summary>
+            /// <summary>
+            /// Whether the message arrived via Republish, not merely a requested retry.
+            /// </summary>
             public bool IsRepublishResponse;
             public bool RepublishImmediately;
             public StatusCode RepublishStatus;

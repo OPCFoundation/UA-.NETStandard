@@ -289,7 +289,8 @@ namespace Opc.Ua.AI.Server
                     BackendModel model = binding.Model;
                     var identity = new InferenceModelIdentity(ConfiguredModelId(model), model.Version,
                         new ByteString(model.Digest), model.DigestAlgorithm, ConfiguredDigestProvenance(model));
-                    retained = new RetainedInferenceModel(deployment.NodeId, binding.DeploymentId, node, identity);
+                    retained = new RetainedInferenceModel(
+                        deployment.NodeId, binding.DeploymentId, node, identity);
                     m_retainedModels.Add(node.NodeId, retained);
                 }
                 return retained;

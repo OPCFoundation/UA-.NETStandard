@@ -74,7 +74,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             using ILoggerFactory loggers = LoggerFactory.Create(builder => builder.AddProvider(logs));
             var sink = new MockUsdSink();
             string path = Path.Combine(directory, "telemetry-targets.usda");
-            await using var connector = CreateConnector(session, sink, path, loggers);
+            await using OpenUsdConnector connector = CreateConnector(session, sink, path, loggers);
             var bindings = (await connector.DiscoverAllRepresentationsAsync(ct)).Single().Bindings
                 .ToDictionary(binding => binding.DescriptorNodeId);
             (string Name, string PrimPath, string Property)[] expected =
@@ -85,7 +85,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             ];
             foreach ((string name, string primPath, string property) in expected)
             {
-                var binding = bindings[nodes.Id(name)];
+                OpenUsdConnector.BindingInfo binding = bindings[nodes.Id(name)];
                 Assert.That(binding.PrimPath, Is.EqualTo(primPath), name);
                 Assert.That(binding.PropertyName, Is.EqualTo(property), name);
                 Assert.That(binding.SourceNodeId, Is.EqualTo(nodes.SourceId), name);

@@ -67,8 +67,9 @@ namespace Opc.Ua.WotCon.Client
                 }
                 selected = (node, entry.BrowseName.Name!, kind);
             }
-            return selected ?? throw new ServiceResultException(
-                StatusCodes.BadNoMatch, "No qualified Group matches the declared collections.");
+            return selected ??
+                throw new ServiceResultException(
+                    StatusCodes.BadNoMatch, "No qualified Group matches the declared collections.");
         }
 
         /// <summary>
@@ -126,8 +127,10 @@ namespace Opc.Ua.WotCon.Client
                 .ConfigureAwait(false));
             RequireType(session, owner, FileType(kind));
             NodeId logical = Local(session, owner.NodeId);
-            if (!HasName(owner, xreg, null) || logical == exact || logical != await LogicalResourceAsync(
-                session, group, kind, owner.BrowseName.Name!, ct).ConfigureAwait(false))
+            if (!HasName(owner, xreg, null) ||
+                logical == exact ||
+                logical != await LogicalResourceAsync(
+                    session, group, kind, owner.BrowseName.Name!, ct).ConfigureAwait(false))
             {
                 throw new ServiceResultException(StatusCodes.BadNoMatch, "The Version belongs to another Resource.");
             }
@@ -152,9 +155,10 @@ namespace Opc.Ua.WotCon.Client
         {
             NodeId collection = await ResourceCollectionAsync(session, group, kind, ct).ConfigureAwait(false);
             ushort xreg = NamespaceIndex(session, XRegistryWellKnown.XRegistryNamespaceUri);
-            if (Local(session, parent.NodeId) != collection || await FindAsync(
-                session, node, Ua.ReferenceTypeIds.HasComponent, BrowseDirection.Forward,
-                entry => HasName(entry, xreg, "Versions"), ct).ConfigureAwait(false) is not null)
+            if (Local(session, parent.NodeId) != collection ||
+                await FindAsync(
+                    session, node, Ua.ReferenceTypeIds.HasComponent, BrowseDirection.Forward,
+                    entry => HasName(entry, xreg, "Versions"), ct).ConfigureAwait(false) is not null)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadNoMatch, "The returned object is not an unversioned Resource in this collection.");
@@ -222,8 +226,10 @@ namespace Opc.Ua.WotCon.Client
                 for (int i = 0; i < page.References.Count; i++)
                 {
                     ReferenceDescription row = page.References[i];
-                    if (row.ReferenceTypeId != referenceType || row.NodeClass != NodeClass.Object ||
-                        row.IsForward != (direction == BrowseDirection.Forward) || !matches(row))
+                    if (row.ReferenceTypeId != referenceType ||
+                        row.NodeClass != NodeClass.Object ||
+                        row.IsForward != (direction == BrowseDirection.Forward) ||
+                        !matches(row))
                     {
                         continue;
                     }
@@ -240,13 +246,15 @@ namespace Opc.Ua.WotCon.Client
 
         private static ReferenceDescription Required(ReferenceDescription? row)
         {
-            return row ?? throw new ServiceResultException(
-                StatusCodes.BadNoMatch, "The required qualified registry owner edge was not found.");
+            return row ??
+                throw new ServiceResultException(
+                    StatusCodes.BadNoMatch, "The required qualified registry owner edge was not found.");
         }
 
         private static bool HasName(ReferenceDescription row, ushort ns, string? name)
         {
-            return row.BrowseName.NamespaceIndex == ns && !string.IsNullOrEmpty(row.BrowseName.Name) &&
+            return row.BrowseName.NamespaceIndex == ns &&
+                !string.IsNullOrEmpty(row.BrowseName.Name) &&
                 (name is null || string.Equals(row.BrowseName.Name, name, StringComparison.Ordinal));
         }
 

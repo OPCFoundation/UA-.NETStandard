@@ -30,9 +30,11 @@ namespace Opc.Ua.WotCon.Server.Observability
             {
                 throw new ArgumentException("An exact resolved view revision is required.", nameof(viewRevision));
             }
-            if (resource.Kind != WoTDocumentKindEnum.ThingDescription || !resource.Enabled ||
+            if (resource.Kind != WoTDocumentKindEnum.ThingDescription ||
+                !resource.Enabled ||
                 resource.ActiveVersion is not { HasContent: true } version ||
-                version.VersionId != resource.ActiveVersionId || version.Digest.Length != 32)
+                version.VersionId != resource.ActiveVersionId ||
+                version.Digest.Length != 32)
             {
                 throw new ArgumentException("Expected a committed active TD.", nameof(resource));
             }
@@ -83,9 +85,12 @@ namespace Opc.Ua.WotCon.Server.Observability
         internal bool IsCurrent(WotRegistrySnapshot snapshot)
         {
             WotResource? resource = snapshot.FindResource(m_group, m_resource);
-            return resource is { Enabled: true } && resource.ActiveVersionId == VersionId &&
-                resource.RefreshGeneration == Generation && resource.ActiveVersion is { HasContent: true } version &&
-                version.IncarnationId == m_incarnation && version.DigestHex == Digest;
+            return resource is { Enabled: true } &&
+                resource.ActiveVersionId == VersionId &&
+                resource.RefreshGeneration == Generation &&
+                resource.ActiveVersion is { HasContent: true } version &&
+                version.IncarnationId == m_incarnation &&
+                version.DigestHex == Digest;
         }
 
         private readonly string m_group;

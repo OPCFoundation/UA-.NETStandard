@@ -43,7 +43,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 ArrayOf<EndpointDescription> endpoints = server.GetEndpoints();
                 EndpointDescription approved = endpoints.Find(IsPercentPeer);
                 Assert.That(approved.ServerCertificate.IsEmpty, Is.False);
-                var url = new UriBuilder("opc.tcp", "localhost", fixture.Port).Uri;
+                Uri url = new UriBuilder("opc.tcp", "localhost", fixture.Port).Uri;
                 using ISession session = await m_clientFixture.ConnectAsync(
                     url, SecurityPolicies.Basic256Sha256, endpoints).ConfigureAwait(false);
                 try

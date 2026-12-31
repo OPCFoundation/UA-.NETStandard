@@ -234,7 +234,9 @@ namespace Opc.Ua.XRegistry
 
         private static ExpandedNodeId RequirePortableType(ExpandedNodeId type, string parameterName)
         {
-            if (type.IsNull || type.ServerIndex != 0 || type.NamespaceIndex != 0 ||
+            if (type.IsNull ||
+                type.ServerIndex != 0 ||
+                type.NamespaceIndex != 0 ||
                 string.IsNullOrEmpty(type.NamespaceUri))
             {
                 throw new ArgumentException("A namespace URI-qualified TypeDefinition is required.", parameterName);

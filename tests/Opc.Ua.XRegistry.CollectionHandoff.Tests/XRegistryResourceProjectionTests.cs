@@ -34,11 +34,11 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
                 Is.EqualTo(StatusCodes.Good));
             Assert.That(selected, Is.Not.Null);
             Assert.That(result.ResolveExisting(
-                XRegistryVersionSelection.ForExact(f.ResourceKey, "leaf"), out var exact),
+                XRegistryVersionSelection.ForExact(f.ResourceKey, "leaf"), out ResourceState? exact),
                 Is.EqualTo(StatusCodes.Good));
             Assert.That(exact, Is.SameAs(selected));
             Assert.That(result.ResolveExisting(
-                XRegistryVersionSelection.ForExact(f.ResourceKey, "first"), out var first),
+                XRegistryVersionSelection.ForExact(f.ResourceKey, "first"), out ResourceState? first),
                 Is.EqualTo(StatusCodes.Good));
             Assert.That(first!.NodeId, Is.EqualTo(f.Id(7)));
             Assert.That(first, Is.Not.SameAs(selected));
@@ -208,7 +208,7 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
             Assert.That(missing, Is.Null);
 
             var selection = XRegistryVersionSelection.ForExact(f.ResourceKey, "leaf");
-            Assert.That(result.ResolveExisting(selection, out var exact), Is.EqualTo(StatusCodes.Good));
+            Assert.That(result.ResolveExisting(selection, out ResourceState? exact), Is.EqualTo(StatusCodes.Good));
             logical.Versions!.RemoveChild(exact!);
             Assert.That(result.ResolveExisting(selection, out missing), Is.EqualTo(StatusCodes.BadNotFound));
             Assert.That(missing, Is.Null);
@@ -274,7 +274,10 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
             public XRegistryEntityKey ResourceKey { get; }
             public XRegistryEntityKey ExactKey { get; }
 
-            public NodeId Id(uint id) => new(id, Domain);
+            public NodeId Id(uint id)
+            {
+                return new(id, Domain);
+            }
 
             public ResourceState NewLogical(ResourceCollectionState parent)
             {
@@ -294,7 +297,7 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
 
             private NodeId AddConcrete(TypeTable types, ExpandedNodeId basis, NodeId parent, uint id)
             {
-                NodeId baseType = ExpandedNodeId.ToNodeId(basis, Context.NamespaceUris);
+                var baseType = ExpandedNodeId.ToNodeId(basis, Context.NamespaceUris);
                 types.AddSubtype(baseType, parent);
                 NodeId concrete = Id(id);
                 types.AddSubtype(concrete, baseType);
@@ -304,7 +307,10 @@ namespace Opc.Ua.XRegistry.CollectionHandoff.Tests
 
         private sealed class InstanceIds(ushort ns) : INodeIdFactory
         {
-            public NodeId New(ISystemContext context, NodeState node) => new(m_next++, ns);
+            public NodeId New(ISystemContext context, NodeState node)
+            {
+                return new(m_next++, ns);
+            }
 
             private uint m_next = 1000;
         }

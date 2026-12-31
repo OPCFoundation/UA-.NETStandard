@@ -295,7 +295,8 @@ namespace Opc.Ua.XRegistry.Server
             m_blobs = new(Payloads.Count, StringComparer.Ordinal);
             foreach (XRegistryPayloadReference payload in Payloads)
             {
-                if (payload is null || payload.Version.Registry != revision.Registry ||
+                if (payload is null ||
+                    payload.Version.Registry != revision.Registry ||
                     m_versions.ContainsKey(payload.Version))
                 {
                     throw new ArgumentException("Every payload needs a unique exact Version in this Registry.",
@@ -313,7 +314,8 @@ namespace Opc.Ua.XRegistry.Server
             m_allocationCollections = new(allocationCollections.Count);
             foreach (XRegistryCollectionAssignments allocation in allocationCollections)
             {
-                if (allocation is null || allocation.Collection.Owner.Registry != revision.Registry ||
+                if (allocation is null ||
+                    allocation.Collection.Owner.Registry != revision.Registry ||
                     m_allocationCollections.ContainsKey(allocation.Collection))
                 {
                     throw new ArgumentException(
@@ -382,7 +384,8 @@ namespace Opc.Ua.XRegistry.Server
             {
                 return true;
             }
-            if (Revision != other.Revision || !Manifest.Equals(other.Manifest) ||
+            if (Revision != other.Revision ||
+                !Manifest.Equals(other.Manifest) ||
                 m_versions.Count != other.m_versions.Count ||
                 m_allocationCollections.Count != other.m_allocationCollections.Count)
             {
@@ -466,7 +469,8 @@ namespace Opc.Ua.XRegistry.Server
         /// </summary>
         public XRegistryStateDecision ConfirmDecision(XRegistryStateDecision? decision)
         {
-            if (decision is null || decision.AttemptedRevision != Candidate.Revision ||
+            if (decision is null ||
+                decision.AttemptedRevision != Candidate.Revision ||
                 (decision.CommittedCheckpoint is { } checkpoint && !Candidate.Matches(checkpoint)))
             {
                 return XRegistryStateDecision.Indeterminate(Candidate.Revision);

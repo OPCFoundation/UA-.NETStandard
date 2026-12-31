@@ -30,7 +30,7 @@ namespace Opc.Ua.AI.Tests
             return WithReadOnlyAiSessionAsync(async (session, ct) =>
             {
                 await VerifyRcAiTypesAsync(session, ct).ConfigureAwait(false);
-                XElement model = XElement.Load(AiStructureConformanceTests.FrozenNodeSetPath);
+                var model = XElement.Load(AiStructureConformanceTests.FrozenNodeSetPath);
                 await new DeclarationCheck(session, model).VerifyAsync(ct).ConfigureAwait(false);
             });
         }
@@ -57,7 +57,7 @@ namespace Opc.Ua.AI.Tests
         {
             return WithReadOnlyAiSessionAsync(async (session, ct) =>
             {
-                XElement model = XElement.Load(AiStructureConformanceTests.FrozenNodeSetPath);
+                var model = XElement.Load(AiStructureConformanceTests.FrozenNodeSetPath);
                 XNamespace nodes = model.Name.Namespace;
                 ushort ns = checked((ushort)session.NamespaceUris.GetIndex(Namespaces.AI));
                 var references = new List<ReferenceDescription>();
@@ -157,7 +157,7 @@ namespace Opc.Ua.AI.Tests
                     {
                         NodeId id = Resolve(member.Attribute("NodeId")!.Value);
                         Assert.That(seen.Add(id), Is.True, id.ToString());
-                        QualifiedName local = QualifiedName.Parse(member.Attribute("BrowseName")!.Value);
+                        var local = QualifiedName.Parse(member.Attribute("BrowseName")!.Value);
                         var name = new QualifiedName(local.Name, m_index[local.NamespaceIndex]);
                         string label = $"{sourceId}/{name}";
                         XElement references = member.Element(m_nodes + "References")!;
@@ -166,7 +166,8 @@ namespace Opc.Ua.AI.Tests
                             (string?)r.Attribute("ReferenceType") is "HasProperty" or "HasComponent" or "Organizes");
                         NodeId edge = Resolve(parentEdge.Attribute("ReferenceType")!.Value);
                         ReferenceDescription[] matching = [.. members.Where(m => m.ReferenceTypeId == edge &&
-                            m.BrowseName == name && m.IsForward)];
+                            m.BrowseName == name &&
+                            m.IsForward)];
                         Assert.That(matching, Has.Length.EqualTo(1), label);
                         Assert.That(LocalDiscoveryTarget(matching[0].NodeId, m_session), Is.EqualTo(id), label);
                         await VerifyMemberAsync(member, id, name, method, ct).ConfigureAwait(false);
@@ -291,14 +292,16 @@ namespace Opc.Ua.AI.Tests
 
             private NodeId Resolve(string text)
             {
-                NodeId local = NodeId.Parse(m_aliases.TryGetValue(text, out string? id) ? id : text);
+                var local = NodeId.Parse(m_aliases.TryGetValue(text, out string? id) ? id : text);
                 return local.WithNamespaceIndex(m_index[local.NamespaceIndex]);
             }
 
             private static readonly string[] s_directions = ["InputArguments", "OutputArguments"];
             private static readonly string[] s_programControls = ["Start", "Suspend", "Resume", "Halt", "Reset"];
+
             private static readonly string[] s_stateReferences =
                 ["HasSubStateMachine", "FromState", "ToState", "HasEffect", "HasCause"];
+
             private readonly ISession m_session;
             private readonly XNamespace m_nodes;
             private readonly XElement m_model;

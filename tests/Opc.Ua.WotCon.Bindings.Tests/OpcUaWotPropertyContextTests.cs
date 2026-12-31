@@ -105,7 +105,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     It.Is<ArrayOf<ReadValueId>>(items => items.Count == 1 &&
                         items[0].NodeId == new NodeId("Value", 1) &&
                         items[0].AttributeId == Attributes.Value &&
-                        string.IsNullOrEmpty(items[0].IndexRange) && items[0].DataEncoding.IsNull),
+                        string.IsNullOrEmpty(items[0].IndexRange) &&
+                        items[0].DataEncoding.IsNull),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ReadResponse
                 {
@@ -146,7 +147,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             session.Setup(s => s.ReadAsync(
                     null, 0, TimestampsToReturn.Both,
                     It.Is<ArrayOf<ReadValueId>>(items => items.Count == 1 &&
-                        items[0].IndexRange == "1" && items[0].DataEncoding.IsNull),
+                        items[0].IndexRange == "1" &&
+                        items[0].DataEncoding.IsNull),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ReadResponse { Results = [value] });
             await using IWotPropertyBindingChannel channel = await OpenChannelAsync(session).ConfigureAwait(false);

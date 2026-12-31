@@ -459,7 +459,7 @@ namespace Opc.Ua.Di.Tests
             // Resolved from the generated symbolic constant (an ExpandedNodeId carrying
             // the namespace URI) rather than a numeric literal, so a model renumbering
             // can never silently invalidate this assertion.
-            var repType = ExpandedNodeId.ToNodeId(
+            NodeId repType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdRepresentationType, m_session!.NamespaceUris);
             var connector = new OpenUsdConnector(m_session!, new MockUsdSink());
             string bn = await connector.ReadBrowseNameAsync(repType, CancellationToken.None)
@@ -529,7 +529,7 @@ namespace Opc.Ua.Di.Tests
             await using var connector = new OpenUsdConnector(m_session!, new MockUsdSink());
             List<OpenUsdConnector.RepresentationInfo> reps = await AllRepsAsync(connector).ConfigureAwait(false);
             ushort usdNs = (ushort)m_session!.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-            var componentType = ExpandedNodeId.ToNodeId(
+            NodeId componentType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdComponentBindingType, m_session.NamespaceUris);
             int descriptorCount = 0;
             foreach (OpenUsdConnector.RepresentationInfo rep in reps)
@@ -546,7 +546,7 @@ namespace Opc.Ua.Di.Tests
                     }
 
                     descriptorCount++;
-                    NodeId descriptorId = ExpandedNodeId.ToNodeId(child.NodeId, m_session.NamespaceUris);
+                    var descriptorId = ExpandedNodeId.ToNodeId(child.NodeId, m_session.NamespaceUris);
                     ArrayOf<ReferenceDescription> properties = await BrowseAsync(
                         descriptorId, global::Opc.Ua.ReferenceTypeIds.HasProperty, (uint)NodeClass.Variable)
                         .ConfigureAwait(false);
@@ -629,7 +629,7 @@ namespace Opc.Ua.Di.Tests
             await using var connector = new OpenUsdConnector(session, new MockUsdSink());
             List<OpenUsdConnector.RepresentationInfo> reps = await AllRepsAsync(connector).ConfigureAwait(false);
             ushort usdNs = (ushort)session.NamespaceUris.GetIndex(Opc.Ua.OpenUsd.Namespaces.OpenUSD);
-            var valueChangeType = ExpandedNodeId.ToNodeId(
+            NodeId valueChangeType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdValueChangeBindingType, session.NamespaceUris);
             int telemetryCount = 0;
             foreach (OpenUsdConnector.RepresentationInfo rep in reps)
@@ -646,7 +646,7 @@ namespace Opc.Ua.Di.Tests
                     }
 
                     telemetryCount++;
-                    NodeId descriptor = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
+                    var descriptor = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
                     ArrayOf<ReferenceDescription> properties = await BrowseAsync(
                         descriptor, global::Opc.Ua.ReferenceTypeIds.HasProperty, (uint)NodeClass.Variable)
                         .ConfigureAwait(false);
@@ -711,11 +711,11 @@ namespace Opc.Ua.Di.Tests
                 Assert.That(hasGposMetadata, Is.True);
             });
 
-            var relativeSpatialLocationsId = NodeId.Create(
+            NodeId relativeSpatialLocationsId = NodeId.Create(
                 Rsl.Objects.RelativeSpatialLocations,
                 Rsl.Namespaces.RSL,
                 m_session!.NamespaceUris);
-            var globalLocationsId = NodeId.Create(
+            NodeId globalLocationsId = NodeId.Create(
                 Gpos.Objects.GlobalLocations,
                 Gpos.Namespaces.GPOS,
                 m_session.NamespaceUris);
@@ -1407,7 +1407,8 @@ namespace Opc.Ua.Di.Tests
             await using var connector = new OpenUsdConnector(m_session!, sink);
             List<OpenUsdConnector.RepresentationInfo> reps = await AllRepsAsync(connector).ConfigureAwait(false);
             List<OpenUsdConnector.RepresentationInfo> axes = reps.FindAll(rep =>
-                rep.PrimPath is { } path && path.Contains("/Base/J", StringComparison.Ordinal) &&
+                rep.PrimPath is { } path &&
+                path.Contains("/Base/J", StringComparison.Ordinal) &&
                 !path.EndsWith(ToolSuffix, StringComparison.Ordinal));
             Assert.That(axes, Has.Count.EqualTo(12));
             var targets = new List<(string Path, string Property)>();
@@ -1452,7 +1453,8 @@ namespace Opc.Ua.Di.Tests
             // Either robot may be travelling with its arm stowed when the connector starts.
             Assert.That(await PollAsync(
                 () => initial.Exists(sample => sink.TryGetWritten(sample.Path, sample.Property, out Variant next) &&
-                    next.TryGetValue(out double updated) && Math.Abs(updated - sample.Value) > 0.01),
+                    next.TryGetValue(out double updated) &&
+                    Math.Abs(updated - sample.Value) > 0.01),
                 TimeSpan.FromSeconds(35)).ConfigureAwait(false), Is.True,
                 "No joint position changed as the simulation ran.");
         }

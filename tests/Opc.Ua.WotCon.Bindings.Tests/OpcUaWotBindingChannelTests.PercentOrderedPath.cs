@@ -71,7 +71,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 Assert.That(firstUri, Is.Not.EqualTo(OrderedSecondPeerApplicationUri));
                 using Certificate clientCertificate = await client.Config.SecurityConfiguration
                     .FindApplicationCertificateAsync(SecurityPolicies.Basic256Sha256, false, telemetry)
-                    .ConfigureAwait(false) ?? throw new InvalidOperationException("The client has no certificate.");
+                    .ConfigureAwait(false) ??
+                    throw new InvalidOperationException("The client has no certificate.");
                 var clientRaw = ByteString.From(clientCertificate.RawData);
                 await TrustOrderedPeerAsync(firstFixture.Config, clientRaw, telemetry).ConfigureAwait(false);
                 await TrustOrderedPeerAsync(secondFixture.Config, clientRaw, telemetry).ConfigureAwait(false);
@@ -126,7 +127,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                                 bool useSecond = IsSecondPort(request.EndpointUrl);
                                 EndpointDescription approved = useSecond ? secondPeer : firstPeer;
                                 ManagedSession? session = useSecond ? secondSession : firstSession;
-                                if (session is null || !SameEndpoint(approved, selected) ||
+                                if (session is null ||
+                                    !SameEndpoint(approved, selected) ||
                                     !SameEndpoint(approved, session.ConfiguredEndpoint.Description))
                                 {
                                     throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
@@ -404,7 +406,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             using var certificate = Certificate.FromRawData(rawData);
             using ICertificateStore store = configuration.SecurityConfiguration.TrustedPeerCertificates
-                .OpenStore(telemetry) ?? throw new InvalidOperationException("The fixture has no trust store.");
+                .OpenStore(telemetry) ??
+                throw new InvalidOperationException("The fixture has no trust store.");
             await store.AddAsync(certificate).ConfigureAwait(false);
         }
 

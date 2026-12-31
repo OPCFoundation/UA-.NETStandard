@@ -79,7 +79,7 @@ namespace Opc.Ua.ISA95.Server.Wot
                         "Each source requires a document and an absolute location if supplied.",
                         nameof(sources));
                 }
-                Isa95WotRequest request = Isa95WotRequest.Parse(source, m_knownUnsupported, false);
+                var request = Isa95WotRequest.Parse(source, m_knownUnsupported, false);
                 switch (Disposition(request))
                 {
                     case Isa95WotDisposition.Unsupported:
@@ -114,9 +114,12 @@ namespace Opc.Ua.ISA95.Server.Wot
                 // The Common NodeSet has no hierarchy scope or ToEquipmentScope reference.
                 return Isa95WotDisposition.Unsupported;
             }
-            return m_hierarchyOnly && request.Disposition == Isa95WotDisposition.Instance &&
-                (request.Kind != ObjectTypeIds.EquipmentType || request.Asset != null ||
-                    request.Classes.Count > 0 || request.Properties.Count > 0)
+            return m_hierarchyOnly &&
+                request.Disposition == Isa95WotDisposition.Instance &&
+                (request.Kind != ObjectTypeIds.EquipmentType ||
+                    request.Asset != null ||
+                    request.Classes.Count > 0 ||
+                    request.Properties.Count > 0)
                 ? Isa95WotDisposition.Unsupported
                 : request.Disposition;
         }
@@ -300,7 +303,8 @@ namespace Opc.Ua.ISA95.Server.Wot
             NodeId required = Resolve(request.Kind);
             NodeId type = await BindTypeAsync(request, required, ct).ConfigureAwait(false);
             bool separate = !IsSubtype(type, required);
-            if (separate && request.Kind != ObjectTypeIds.EquipmentType &&
+            if (separate &&
+                request.Kind != ObjectTypeIds.EquipmentType &&
                 request.Kind != ObjectTypeIds.PhysicalAssetType)
             {
                 throw new FormatException("Incompatible class type.");

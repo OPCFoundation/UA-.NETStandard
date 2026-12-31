@@ -216,7 +216,8 @@ namespace Opc.Ua.RobotIntent.Server
         /// </summary>
         internal static void ValidateRetention(double minimumDurationMilliseconds, uint maxOperations, uint maxMissions)
         {
-            if (double.IsNaN(minimumDurationMilliseconds) || double.IsInfinity(minimumDurationMilliseconds) ||
+            if (double.IsNaN(minimumDurationMilliseconds) ||
+                double.IsInfinity(minimumDurationMilliseconds) ||
                 minimumDurationMilliseconds <= 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(minimumDurationMilliseconds));
@@ -264,8 +265,8 @@ namespace Opc.Ua.RobotIntent.Server
                 }
             }
 
-            if (MissionHorizonSupported && !MissionsSupported ||
-                MissionBranchingSupported && !MissionsSupported)
+            if ((MissionHorizonSupported && !MissionsSupported) ||
+                (MissionBranchingSupported && !MissionsSupported))
             {
                 throw ConfigurationError(controllerName, "mission horizon and branching require mission support");
             }
@@ -1202,7 +1203,7 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 if (edge != null &&
                     (baseIds.Contains(edge.FromStepId ?? string.Empty) ||
-                     baseIds.Contains(edge.ToStepId ?? string.Empty)))
+                        baseIds.Contains(edge.ToStepId ?? string.Empty)))
                 {
                     protectedTransitions.Add(edge);
                 }

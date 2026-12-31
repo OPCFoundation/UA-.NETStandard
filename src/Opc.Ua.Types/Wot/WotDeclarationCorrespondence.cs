@@ -222,8 +222,10 @@ namespace Opc.Ua.Wot
             {
                 return Fail("The occurrence must be a forward component link to a TD root.", occurrencePointer);
             }
-            if (authority.Component is not { } supplied || !IsDocumentLocation(supplied.Location) ||
-                SameLocation(occurrenceLocation, supplied.Location) || !SameLocation(linkedLocation, supplied.Location))
+            if (authority.Component is not { } supplied ||
+                !IsDocumentLocation(supplied.Location) ||
+                SameLocation(occurrenceLocation, supplied.Location) ||
+                !SameLocation(linkedLocation, supplied.Location))
             {
                 return Fail("The link does not name the supplied child TD at its exact location.",
                     occurrencePointer + "/href", WotDiagnosticCode.UnresolvedTypeBinding);
@@ -238,7 +240,8 @@ namespace Opc.Ua.Wot
                 return Fail("Child " + error, occurrencePointer + "/href", code);
             }
             if (!IsOrdinaryDocument(child, WotDocumentKind.ThingDescription) ||
-                HasNonObjectAnnotation(child) || CountMember(child.RootElement, Term) != 0)
+                HasNonObjectAnnotation(child) ||
+                CountMember(child.RootElement, Term) != 0)
             {
                 return Fail("The supplied child must be an Object TD with correspondence on the parent link.",
                     occurrencePointer + "/href");
@@ -279,8 +282,10 @@ namespace Opc.Ua.Wot
             {
                 return Fail("Declaration correspondence must be one array of reference strings.", annotationPointer);
             }
-            if (authority is null || authority.ApplicableDeclarationPointers.IsNull ||
-                authority.Parent is null || authority.Occurrence is null ||
+            if (authority is null ||
+                authority.ApplicableDeclarationPointers.IsNull ||
+                authority.Parent is null ||
+                authority.Occurrence is null ||
                 !IsDocumentLocation(authority.Parent.Location) ||
                 !IsDocumentLocation(authority.Occurrence.Location) ||
                 !SameLocation(authority.Occurrence.Location, occurrencePin.Location) ||
@@ -330,7 +335,8 @@ namespace Opc.Ua.Wot
             foreach (string pointer in authority.ApplicableDeclarationPointers)
             {
                 if (pointer is null ||
-                    !IsDeclaration(model, pointer, kind) || !applicable.Add(pointer))
+                    !IsDeclaration(model, pointer, kind) ||
+                    !applicable.Add(pointer))
                 {
                     return Fail("The supplied assignment evidence contains an invalid or duplicate declaration.",
                         annotationPointer);
@@ -489,7 +495,8 @@ namespace Opc.Ua.Wot
                     name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal),
                     StringComparison.Ordinal) &&
                 CountMember(map, name) == 1 &&
-                document.TryEvaluatePointer(pointer, out affordance) && affordance.ValueKind == JsonValueKind.Object;
+                document.TryEvaluatePointer(pointer, out affordance) &&
+                affordance.ValueKind == JsonValueKind.Object;
         }
 
         /// <summary>
@@ -541,7 +548,8 @@ namespace Opc.Ua.Wot
         private static bool IsForwardComponentLink(WotDocument document, JsonElement link, out string href)
         {
             href = string.Empty;
-            if (CountMember(link, "rel") != 1 || CountMember(link, "href") != 1 ||
+            if (CountMember(link, "rel") != 1 ||
+                CountMember(link, "href") != 1 ||
                 CountMember(link, "uav:refId") > 1 ||
                 link.GetProperty("rel") is not { ValueKind: JsonValueKind.String } rel ||
                 link.GetProperty("href") is not { ValueKind: JsonValueKind.String } target ||
@@ -633,7 +641,8 @@ namespace Opc.Ua.Wot
         /// </summary>
         private static bool IsDocumentLocation([NotNullWhen(true)] Uri? location)
         {
-            return location is { IsAbsoluteUri: true } && location.IsWellFormedOriginalString() &&
+            return location is { IsAbsoluteUri: true } &&
+                location.IsWellFormedOriginalString() &&
                 location.Fragment.Length == 0;
         }
 

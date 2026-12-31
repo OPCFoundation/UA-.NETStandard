@@ -506,8 +506,9 @@ namespace Opc.Ua.Robotics.Server.Builders
             {
                 executor = registeredExecutor;
             }
-            return executor ?? throw new InvalidOperationException(
-                global::Opc.Ua.Robotics.Server.RobotIntentBuildServiceProvider.MissingExecutorMessage);
+            return executor ??
+                throw new InvalidOperationException(
+                    global::Opc.Ua.Robotics.Server.RobotIntentBuildServiceProvider.MissingExecutorMessage);
         }
 
         private IntentControllerHost CreateHost(IIntentExecutor executor)
@@ -1380,7 +1381,7 @@ namespace Opc.Ua.Robotics.Server.Builders
             {
                 throw new ArgumentException("The parent frame must be a frame builder.", nameof(parent));
             }
-            var referenceTypeId = NodeId.Create(
+            NodeId referenceTypeId = NodeId.Create(
                 global::Opc.Ua.RobotIntent.ReferenceTypes.HasFrameParent,
                 global::Opc.Ua.RobotIntent.Namespaces.RobotIntent,
                 m_controller.Context.NamespaceUris);

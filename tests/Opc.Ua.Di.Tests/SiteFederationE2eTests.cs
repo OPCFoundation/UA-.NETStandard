@@ -145,7 +145,7 @@ namespace Opc.Ua.Di.Tests
                 try
                 {
                     await TrustLoopbackEndpointAsync(m_remoteEndpoint).ConfigureAwait(false);
-                    await using var connector = WithRemoteFactory(new UsdFileSink(path), OpenSecuredAsync);
+                    await using OpenUsdConnector connector = WithRemoteFactory(new UsdFileSink(path), OpenSecuredAsync);
                     await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
                     string layer = await WaitForValueAsync(path).ConfigureAwait(false);
                     TestContext.Out.WriteLine(layer);
@@ -174,7 +174,7 @@ namespace Opc.Ua.Di.Tests
                 File.WriteAllBytes(decoyPath, s_existingLayer);
                 string? connectedPeer = null;
                 var sink = new CountingSink(new UsdFileSink(decoyPath));
-                await using var connector = WithRemoteFactory(sink, async (endpoint, ct) =>
+                await using OpenUsdConnector connector = WithRemoteFactory(sink, async (endpoint, ct) =>
                 {
                     ISession opened = await OpenSecuredAsync(endpoint, ct).ConfigureAwait(false);
                     connectedPeer = opened.ConfiguredEndpoint.Description.Server.ApplicationUri;
@@ -208,7 +208,7 @@ namespace Opc.Ua.Di.Tests
                 File.WriteAllBytes(path, s_existingLayer);
                 bool opened = false;
                 var sink = new CountingSink(new UsdFileSink(path));
-                await using var connector = WithRemoteFactory(sink, async (endpoint, ct) =>
+                await using OpenUsdConnector connector = WithRemoteFactory(sink, async (endpoint, ct) =>
                 {
                     ISession session = await OpenSecuredAsync(endpoint, ct).ConfigureAwait(false);
                     opened = true;
@@ -262,13 +262,14 @@ namespace Opc.Ua.Di.Tests
                 string path = Path.Combine(m_work, scenario + ".usda");
                 File.WriteAllBytes(path, s_existingLayer);
                 var sink = new CountingSink(new UsdFileSink(path));
-                await using var connector = WithRemoteFactory(sink, OpenSecuredAsync);
+                await using OpenUsdConnector connector = WithRemoteFactory(sink, OpenSecuredAsync);
                 await connector.StartAsync(CancellationToken.None).ConfigureAwait(false);
                 using (Assert.EnterMultipleScope())
                 {
                     Assert.That(logs.Records.Any(record =>
                         record.CategoryName == typeof(OpenUsdConnector).FullName &&
-                        record.Exception is ServiceResultException error && error.StatusCode == status &&
+                        record.Exception is ServiceResultException error &&
+                        error.StatusCode == status &&
                         (scenario != "missing representation" ||
                             record.Message.Contains("is Unresolved", StringComparison.Ordinal))), Is.True,
                         string.Join(Environment.NewLine, logs.Records.Select(r => $"{r.Message}: {r.Exception}")));
@@ -326,21 +327,21 @@ namespace Opc.Ua.Di.Tests
                     .ConfigureAwait(false);
                 await TrustLoopbackEndpointAsync(m_remoteEndpoint).ConfigureAwait(false);
                 using var logs = new RecordingLoggerProvider(LogLevel.Warning);
-                var telemetry = DefaultTelemetry.Create(
+                ITelemetryContext telemetry = DefaultTelemetry.Create(
                     builder => builder.AddProvider(logs).SetMinimumLevel(LogLevel.Warning));
                 string path = Path.Combine(m_work, scenario + "-selectors.usda");
                 File.WriteAllBytes(path, s_existingLayer);
                 var sink = new CountingSink(new UsdFileSink(path));
                 if (scenario is "local reference" or "local browse path")
                 {
-                    await using var baseline = WithRemoteFactory(sink, OpenSecuredAsync);
+                    await using OpenUsdConnector baseline = WithRemoteFactory(sink, OpenSecuredAsync);
                     await baseline.StartAsync(CancellationToken.None).ConfigureAwait(false);
                     _ = await WaitForValueAsync(path).ConfigureAwait(false);
                 }
                 byte[] before = File.ReadAllBytes(path);
                 int baselineEdits = sink.Edits;
                 int opened = 0;
-                await using var connector = WithRemoteFactory(sink, async (endpoint, ct) =>
+                await using OpenUsdConnector connector = WithRemoteFactory(sink, async (endpoint, ct) =>
                 {
                     ISession session = await OpenSecuredAsync(endpoint, ct).ConfigureAwait(false);
                     Interlocked.Increment(ref opened);
@@ -390,7 +391,8 @@ namespace Opc.Ua.Di.Tests
                 using (Assert.EnterMultipleScope())
                 {
                     Assert.That(logs.Records.Any(record =>
-                        record.Exception is ServiceResultException ex && ex.StatusCode == status &&
+                        record.Exception is ServiceResultException ex &&
+                        ex.StatusCode == status &&
                         (!unresolved || record.Message.Contains("is Unresolved", StringComparison.Ordinal))), Is.True,
                         string.Join(Environment.NewLine, logs.Records.Select(r => $"{r.Message}: {r.Exception}")));
                     Assert.That(opened, Is.EqualTo(expectedOpens));
@@ -422,7 +424,7 @@ namespace Opc.Ua.Di.Tests
                 File.WriteAllBytes(path, s_existingLayer);
                 ITransportChannel? channel = null;
                 var sink = new CountingSink(new UsdFileSink(path));
-                await using var connector = WithRemoteFactory(sink, async (endpoint, ct) =>
+                await using OpenUsdConnector connector = WithRemoteFactory(sink, async (endpoint, ct) =>
                 {
                     ISession opened = await OpenSecuredAsync(endpoint, ct).ConfigureAwait(false);
                     channel = opened.TransportChannel;
@@ -516,7 +518,8 @@ namespace Opc.Ua.Di.Tests
                 await Task.Delay(25).ConfigureAwait(false);
             }
             throw new InvalidOperationException("The fixture server did not start listening." +
-                Environment.NewLine + string.Join(Environment.NewLine, logs.Records.Select(r => r.Message)));
+                Environment.NewLine +
+                string.Join(Environment.NewLine, logs.Records.Select(r => r.Message)));
         }
 
         private IHost BuildHost(
@@ -580,7 +583,7 @@ namespace Opc.Ua.Di.Tests
         {
             EndpointDescription selected = await DiscoverAsync(endpoint, secured: true, CancellationToken.None)
                 .ConfigureAwait(false);
-            using var certificate = Certificate.FromRawData(selected.ServerCertificate.ToArray());
+            using Certificate certificate = Certificate.FromRawData(selected.ServerCertificate.ToArray());
             using ICertificateStore store = m_client.SecurityConfiguration.TrustedPeerCertificates
                 .OpenStore(m_telemetry);
             using CertificateCollection existing = await store.FindByThumbprintAsync(certificate.Thumbprint)
@@ -605,7 +608,7 @@ namespace Opc.Ua.Di.Tests
                 throw new ServiceResultException(StatusCodes.BadSecurityChecksFailed);
             }
             var configured = new ConfiguredEndpoint(null, description, EndpointConfiguration.Create(m_client));
-            var identity = siteReader
+            UserIdentity identity = siteReader
                 ? new UserIdentity(PumpOpenUsdE2eTests.TestUserAuthenticator.UserName,
                     System.Text.Encoding.UTF8.GetBytes(PumpOpenUsdE2eTests.TestUserAuthenticator.Password))
                 : new UserIdentity(new AnonymousIdentityToken());
@@ -688,7 +691,10 @@ namespace Opc.Ua.Di.Tests
                 sink.ComposePrim(primPath, arc, assetReference, active);
             }
 
-            public IDisposable BeginBatch() => sink.BeginBatch();
+            public IDisposable BeginBatch()
+            {
+                return sink.BeginBatch();
+            }
 
             private int m_edits;
         }
@@ -829,8 +835,10 @@ namespace Opc.Ua.Di.Tests
                 await base.ReadAsync(context, maxAge, operations, cancellationToken).ConfigureAwait(false);
             }
 
-            private NodeId InNamespace(string name, string uri) =>
-                new(name, (ushort)Context.NamespaceUris.GetIndex(uri));
+            private NodeId InNamespace(string name, string uri)
+            {
+                return new(name, (ushort)Context.NamespaceUris.GetIndex(uri));
+            }
 
             private async Task AddTypeAsync(string uri, string name, NodeId parent, CancellationToken ct)
             {
@@ -1021,7 +1029,7 @@ namespace Opc.Ua.Di.Tests
                     SystemContext.CreateRepresentation(owner, stage.NodeId, prim, ns);
                 representation.NodeId = new NodeId(name + "Representation", instances);
                 SystemContext.AssignInstanceChildNodeIds(representation);
-                Guid key = Guid.NewGuid();
+                var key = Guid.NewGuid();
                 representation.AddLiveBinding(
                     SystemContext, ns, stage.NodeId, "Reading", key, signal.NodeId, prim,
                     selected ? Property : "otherReading", "double", OpenUsdRenderTargetKindEnum.Custom, 1);

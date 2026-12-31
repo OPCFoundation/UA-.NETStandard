@@ -584,7 +584,8 @@ namespace Opc.Ua.Types.Tests.Wot
             {
                 selector["forms"] = new JsonArray(new JsonObject
                 {
-                    ["href"] = "https://host.test/runtime/alarms", ["op"] = "subscribeevent"
+                    ["href"] = "https://host.test/runtime/alarms",
+                    ["op"] = "subscribeevent"
                 });
             }
             WotConversionResult<WotDocument> result = await ResolveAsync(

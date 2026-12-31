@@ -173,7 +173,8 @@ namespace Opc.Ua.WotCon.Bindings
                 error = InvalidTarget("The original form context is unavailable for NodeId resolution.", "uav:id");
                 return;
             }
-            if (legacy && Kind == WotAffordanceKind.Action &&
+            if (legacy &&
+                Kind == WotAffordanceKind.Action &&
                 sourceForm.TryGetProperty("uav:callObjectId", out JsonElement receiver))
             {
                 if (receiver.ValueKind != JsonValueKind.String ||
@@ -227,7 +228,9 @@ namespace Opc.Ua.WotCon.Bindings
                 error = InvalidTarget(exception.Message, "href");
                 return;
             }
-            if (legacy && nodeId is not null && hrefNodeId is not null &&
+            if (legacy &&
+                nodeId is not null &&
+                hrefNodeId is not null &&
                 !string.Equals(nodeId, hrefNodeId, StringComparison.Ordinal))
             {
                 error = InvalidTarget("The form uav:id and href target identify different NodeIds.", "uav:id");
@@ -251,7 +254,8 @@ namespace Opc.Ua.WotCon.Bindings
             }
             string component = href[(query + 1)..];
             int separator = component.IndexOf('=', StringComparison.Ordinal);
-            if (separator < 0 || component.Contains('&', StringComparison.Ordinal) ||
+            if (separator < 0 ||
+                component.Contains('&', StringComparison.Ordinal) ||
                 !string.Equals(Uri.UnescapeDataString(component[..separator]), "id", StringComparison.Ordinal))
             {
                 throw new FormatException("An OPC UA form URI can contain only one id query parameter.");
@@ -403,7 +407,8 @@ namespace Opc.Ua.WotCon.Bindings
             if (!document.TryGetContextPrefix(
                 namespaceIndex.ToString(CultureInfo.InvariantCulture),
                 out string namespaceUri,
-                carryingNode) || (requireAbsolute && !Uri.TryCreate(namespaceUri, UriKind.Absolute, out _)))
+                carryingNode) ||
+                (requireAbsolute && !Uri.TryCreate(namespaceUri, UriKind.Absolute, out _)))
             {
                 error = $"The original document context does not map namespace index {namespaceIndex}.";
                 return false;

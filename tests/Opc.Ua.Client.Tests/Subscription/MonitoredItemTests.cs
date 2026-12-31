@@ -279,7 +279,7 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
         public void SnapshotIntervalEditReplacesCapturedTicks(long ticks, int milliseconds)
         {
             MonitoredItemOptions options = m_options.CurrentValue with { SamplingInterval = TimeSpan.FromTicks(ticks) };
-            MonitoredItemStateSnapshot original = MonitoredItemStateSnapshot.AsOptions("sensor", options, 12, 0, null);
+            var original = MonitoredItemStateSnapshot.AsOptions("sensor", options, 12, 0, null);
             MonitoredItemStateSnapshot renamed = original with { Name = "renamed" };
             MonitoredItemStateSnapshot edited = renamed with { SamplingIntervalMs = milliseconds };
 

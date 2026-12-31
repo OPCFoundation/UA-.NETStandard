@@ -1111,7 +1111,7 @@ namespace Opc.Ua.WotCon.Tests.Samples
             WoTDocumentKindEnum kind = WoTDocumentKindEnum.ThingDescription,
             string? path = null)
         {
-            return new SampleDocument(resourceId, path ?? resourceId + ".json", kind,
+            return new SampleDocument(resourceId, path ?? (resourceId + ".json"), kind,
                 ByteString.From(JsonSerializer.SerializeToUtf8Bytes(root ?? [])));
         }
 

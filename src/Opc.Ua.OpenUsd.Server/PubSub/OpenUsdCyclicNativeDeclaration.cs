@@ -50,10 +50,12 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
 
             var groupKey = new WriterGroupKey(connectionName, writer.WriterGroupId);
             var writerKey = new DataSetWriterKey(connectionName, writer.WriterGroupId, writer.DataSetWriterId);
-            if (string.IsNullOrEmpty(connectionName) || writer.DataSetWriterId is 0 or > 32767 ||
+            if (string.IsNullOrEmpty(connectionName) ||
+                writer.DataSetWriterId is 0 or > 32767 ||
                 !configuration.ConnectionsByName.TryGetValue(
                     connectionName, out PubSubConnectionDataType? connection) ||
-                writer.PublisherId.IsNull || PublisherId.From(connection.PublisherId) != writer.PublisherId ||
+                writer.PublisherId.IsNull ||
+                PublisherId.From(connection.PublisherId) != writer.PublisherId ||
                 !configuration.WriterGroupsById.TryGetValue(groupKey, out WriterGroupDataType? group) ||
                 !configuration.DataSetWritersById.TryGetValue(writerKey, out DataSetWriterDataType? selected) ||
                 string.IsNullOrEmpty(selected.DataSetName) ||
@@ -78,23 +80,33 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
 
             DataSetMetaDataType? metadata = dataSet.DataSetMetaData;
             ConfigurationVersionDataType? version = metadata?.ConfigurationVersion;
-            if (metadata is null || version is null || writer.MajorVersion == 0 ||
+            if (metadata is null ||
+                version is null ||
+                writer.MajorVersion == 0 ||
                 metadata.DataSetClassId != writer.DataSetClassId ||
-                version.MajorVersion != writer.MajorVersion || version.MinorVersion != minorVersion)
+                version.MajorVersion != writer.MajorVersion ||
+                version.MinorVersion != minorVersion)
             {
                 throw new InvalidOperationException("The published data set is from another metadata generation.");
             }
-            if (items.PublishedData.Count != 1 || metadata.Fields.Count != 1 ||
-                metadata.Fields[0] is not { } field || items.PublishedData[0] is not { } item ||
-                fieldId == Uuid.Empty || field.DataSetFieldId != fieldId || string.IsNullOrEmpty(field.Name))
+            if (items.PublishedData.Count != 1 ||
+                metadata.Fields.Count != 1 ||
+                metadata.Fields[0] is not { } field ||
+                items.PublishedData[0] is not { } item ||
+                fieldId == Uuid.Empty ||
+                field.DataSetFieldId != fieldId ||
+                string.IsNullOrEmpty(field.Name))
             {
                 throw new InvalidOperationException(
                     "The data set must identify one exact field at native ordinal zero.");
             }
 
-            if (variable.NodeId.IsNull || variable.NodeClass != NodeClass.Variable ||
-                item.PublishedVariable != variable.NodeId || item.AttributeId != Attributes.Value ||
-                !string.IsNullOrEmpty(item.IndexRange) || !item.SubstituteValue.IsNull)
+            if (variable.NodeId.IsNull ||
+                variable.NodeClass != NodeClass.Variable ||
+                item.PublishedVariable != variable.NodeId ||
+                item.AttributeId != Attributes.Value ||
+                !string.IsNullOrEmpty(item.IndexRange) ||
+                !item.SubstituteValue.IsNull)
             {
                 throw new InvalidOperationException(
                     "The published item must read the resolved Variable's whole Value.");
@@ -109,9 +121,12 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
                 throw new InvalidOperationException("The resolved Variable has no namespace in the selected context.");
             }
             BuiltInType type = TypeInfo.GetBuiltInType(variable.DataType);
-            if (variable.ValueRank != ValueRanks.Scalar || field.ValueRank != ValueRanks.Scalar ||
-                !variable.ArrayDimensions.IsEmpty || !field.ArrayDimensions.IsEmpty ||
-                field.DataType != variable.DataType || field.BuiltInType != (byte)type ||
+            if (variable.ValueRank != ValueRanks.Scalar ||
+                field.ValueRank != ValueRanks.Scalar ||
+                !variable.ArrayDimensions.IsEmpty ||
+                !field.ArrayDimensions.IsEmpty ||
+                field.DataType != variable.DataType ||
+                field.BuiltInType != (byte)type ||
                 type is < BuiltInType.Boolean or > BuiltInType.String)
             {
                 throw new InvalidOperationException(
@@ -130,7 +145,8 @@ namespace Opc.Ua.OpenUsd.Server.PubSub
             int openUsd = context.NamespaceUris.GetIndex(Namespaces.OpenUSD);
             if (openUsd < 0 ||
                 binding.TypeDefinitionId != new NodeId(ObjectTypes.OpenUsdValueChangeBindingType, (ushort)openUsd) ||
-                binding.Enabled?.Value != true || (binding.SourceNodeId?.Value ?? NodeId.Null) != variable ||
+                binding.Enabled?.Value != true ||
+                (binding.SourceNodeId?.Value ?? NodeId.Null) != variable ||
                 !RelativePath.IsEmpty(binding.SourceBrowsePath?.Value))
             {
                 throw new InvalidOperationException("An enabled value-change Binding must select the exact Variable.");

@@ -92,7 +92,8 @@ namespace Opc.Ua.Vision.Tests
             var harness = new MediaHarness(114, 515, true, 4096, provider.Object);
             provider.Setup(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new VisionClipResult(ServiceResult.Good,
-                    new VisionImageReferenceDataType { Uri = "urn:test:different-clip" }, new NodeId(516u, 4), default));
+                    new VisionImageReferenceDataType { Uri = "urn:test:different-clip" },
+                        new NodeId(516u, 4), default));
 
             GetClipMethodStateResult result = await harness.InvokeGetClip(
                 harness.EndpointNodeId, "result-1", requestInline: false).ConfigureAwait(false);
@@ -350,7 +351,7 @@ namespace Opc.Ua.Vision.Tests
                 AcquisitionId = "historical",
                 Timestamp = new DateTime(2026, 8, 30, 12, 0, 0, DateTimeKind.Utc)
             };
-            ByteString latestBytes = ByteString.From([4, 5, 6]);
+            var latestBytes = ByteString.From([4, 5, 6]);
             provider.SetupSequence(p => p.GetClipAsync(It.IsAny<VisionClipRequest>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new VisionClipResult(ServiceResult.Good, newest, NodeId.Null, latestBytes))
                 .ReturnsAsync(new VisionClipResult(ServiceResult.Good, historical, NodeId.Null, ByteString.From([1])));
@@ -373,8 +374,8 @@ namespace Opc.Ua.Vision.Tests
         {
             var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
             var harness = new MediaHarness(116, 518, true, 4096, provider.Object);
-            ByteString bytes = ByteString.From([1, 2, 3]);
-            ByteString digest = ByteString.From(Convert.FromBase64String("A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E="));
+            var bytes = ByteString.From([1, 2, 3]);
+            var digest = ByteString.From(Convert.FromBase64String("A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E="));
             var first = new VisionImageReferenceDataType
             {
                 Uri = "urn:test:first",
@@ -431,7 +432,7 @@ namespace Opc.Ua.Vision.Tests
         {
             var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
             var harness = new MediaHarness(118, 520, true, 4096, provider.Object);
-            ByteString bytes = ByteString.From([1, 2, 3]);
+            var bytes = ByteString.From([1, 2, 3]);
             var first = new VisionImageReferenceDataType
             {
                 Uri = "urn:test:first",
@@ -473,8 +474,8 @@ namespace Opc.Ua.Vision.Tests
         {
             byte[] pixels = [1, 2, 3];
             byte[] digest = Convert.FromBase64String("A5BYxvLAy0ksUzsKTRTvd8wPeKvMztUofYShogEc+4E=");
-            ByteString expectedBytes = ByteString.From(pixels.AsSpan());
-            ByteString expectedDigest = ByteString.From(digest.AsSpan());
+            var expectedBytes = ByteString.From(pixels.AsSpan());
+            var expectedDigest = ByteString.From(digest.AsSpan());
             var descriptor = new VisionImageReferenceDataType
             {
                 Uri = "urn:test:first",
@@ -694,7 +695,7 @@ namespace Opc.Ua.Vision.Tests
                     return Mock.Of<ISystemContext>(context => context.NamespaceUris == s_namespaces);
                 }
                 ITelemetryContext telemetry = Opc.Ua.Tests.NUnitTelemetryContext.Create();
-                ServiceMessageContext message = ServiceMessageContext.Create(telemetry);
+                var message = ServiceMessageContext.Create(telemetry);
                 message.MaxByteStringLength = serverInlineLimit;
                 var server = new Mock<IServerInternal>();
                 server.SetupGet(s => s.Telemetry).Returns(telemetry);
@@ -709,6 +710,7 @@ namespace Opc.Ua.Vision.Tests
             private readonly VisionRegistry m_registry;
             private readonly ISystemContext m_context;
             private readonly GetClipMethodStateMethodCallHandler? m_getClip;
+
             private static readonly NamespaceTable s_namespaces =
                 new([Namespaces.OpcUa, "urn:test:1", "urn:test:2", "urn:test:3", "urn:test:4"]);
         }

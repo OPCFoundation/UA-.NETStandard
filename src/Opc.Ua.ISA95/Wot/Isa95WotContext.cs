@@ -62,7 +62,8 @@ namespace Opc.Ua.ISA95.Wot
         internal string Identifier(JsonElement value)
         {
             string text = Text(value);
-            if (!Uri.TryCreate(text, UriKind.Absolute, out _) || text.EndsWith(':', StringComparison.Ordinal) ||
+            if (!Uri.TryCreate(text, UriKind.Absolute, out _) ||
+                text.EndsWith(':', StringComparison.Ordinal) ||
                 !string.Equals(ExpandName(text), text, StringComparison.Ordinal))
             {
                 throw new FormatException($"Expected an unchanged absolute IRI, found '{text}'.");
@@ -70,10 +71,13 @@ namespace Opc.Ua.ISA95.Wot
             for (int index = 0; index < text.Length; index++)
             {
                 char character = text[index];
-                if (char.IsWhiteSpace(character) || char.IsControl(character) ||
+                if (char.IsWhiteSpace(character) ||
+                    char.IsControl(character) ||
                     character is '<' or '>' or '"' or '{' or '}' or '|' or '\\' or '^' or '`' ||
-                    (character == '%' && (index + 2 >= text.Length ||
-                        !Uri.IsHexDigit(text[index + 1]) || !Uri.IsHexDigit(text[index + 2]))))
+                    (character == '%' &&
+                        (index + 2 >= text.Length ||
+                            !Uri.IsHexDigit(text[index + 1]) ||
+                        !Uri.IsHexDigit(text[index + 2]))))
                 {
                     throw new FormatException($"Invalid IRI '{text}'.");
                 }
@@ -219,7 +223,8 @@ namespace Opc.Ua.ISA95.Wot
                 ? definition.GetString() is { Length: > 0 } text &&
                     text[^1] is '/' or '#' or ':' or '?' or '[' or ']' or '@'
                 : definition.ValueKind == JsonValueKind.Object &&
-                    definition.TryGetProperty("@prefix", out JsonElement flag) && flag.ValueKind == JsonValueKind.True;
+                    definition.TryGetProperty("@prefix", out JsonElement flag) &&
+                    flag.ValueKind == JsonValueKind.True;
         }
 
         private void DefineLocal(JsonProperty property, bool prefix, bool protect)
@@ -276,23 +281,30 @@ namespace Opc.Ua.ISA95.Wot
             bool Protected = false,
             bool? Language = null);
 
-        /// <summary>The versioned OPC 10101-6 context.</summary>
+        /// <summary>
+        /// The versioned OPC 10101-6 context.
+        /// </summary>
         internal const string ContextIri = "http://opcfoundation.org/UA/WoT-ISA95/v1.1/isa95.context.jsonld";
 
-        /// <summary>The ISA-95 vocabulary, distinct from the OPC 10030 namespace.</summary>
+        /// <summary>
+        /// The ISA-95 vocabulary, distinct from the OPC 10030 namespace.
+        /// </summary>
         internal const string Vocabulary = "http://opcfoundation.org/UA/WoT-ISA95#";
 
         private const string DateTimeType = "http://www.w3.org/2001/XMLSchema#dateTime";
+
         private static readonly string[] s_members =
         [
             "mapping", "id", "subject", "partOf", "implementedBy", "definedBy", "path", "represents",
             "assignedSince", "otherValue"
         ];
+
         private readonly Dictionary<string, Term> m_terms = new(StringComparer.Ordinal)
         {
             ["ua"] = new Term(WotBindingConformance.OpcUaNamespace, Prefix: true),
             ["uav"] = new Term(WotBindingConformance.VocabularyNamespace, Prefix: true)
         };
+
         private string? m_vocabulary;
         private bool m_language;
     }

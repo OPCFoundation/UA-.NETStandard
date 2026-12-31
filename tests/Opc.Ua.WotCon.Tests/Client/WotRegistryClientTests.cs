@@ -824,7 +824,7 @@ namespace Opc.Ua.WotCon.Tests.Client
             mock.OverrideMethod(method, _ =>
                 [Variant.From(resource.ResourceNodeId), Variant.From(version), Variant.From(0u)]);
 
-            var failure = await Assert.ThrowsAsync<ServiceResultException>(
+            ServiceResultException? failure = await Assert.ThrowsAsync<ServiceResultException>(
                 async () => await owner.CreateResourceAsync("sensor").ConfigureAwait(false));
             Assert.That(failure.StatusCode, Is.EqualTo(StatusCodes.BadNoMatch));
         }

@@ -427,6 +427,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                     .ConfigureAwait(false);
                 return store;
             }
+
             public FileXRegistryStateStore Reopen()
             {
                 return new FileXRegistryStateStore(

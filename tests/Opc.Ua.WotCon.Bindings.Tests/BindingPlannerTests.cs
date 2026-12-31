@@ -165,7 +165,9 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 if (test.GetProperty("id").GetString() == "id-is-one-query-component")
                 {
                     Assert.That(result.IsSupported, Is.False);
-                    Assert.That(result.Diagnostics.Single().Code, Is.EqualTo(WotBindingDiagnosticCode.InvalidFieldValue));
+                    Assert.That(
+                        result.Diagnostics.Single().Code,
+                        Is.EqualTo(WotBindingDiagnosticCode.InvalidFieldValue));
                     continue;
                 }
                 Assert.That(result.IsSupported, Is.True,

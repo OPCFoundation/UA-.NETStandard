@@ -217,8 +217,10 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             return AllChildren(context, resources).FindAll(node => node is ResourceState);
         }
 
-        private static XRegistryCollectionAssignments AssetAssignments(XRegistryStateCheckpoint checkpoint) =>
-            checkpoint.AllocationCollections.ToList().Single(table => table.Collection == AssetCollection);
+        private static XRegistryCollectionAssignments AssetAssignments(XRegistryStateCheckpoint checkpoint)
+        {
+            return checkpoint.AllocationCollections.ToList().Single(table => table.Collection == AssetCollection);
+        }
 
         private static XRegistryEntityKey AssetRegistry => XRegistryEntityKey.CreateRegistry(kOpenUsdRegistry);
 
@@ -234,12 +236,16 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             };
 
         private static string FixtureManifestEntry(
-            XRegistryPayloadReference payload, XRegistryLocalPayloadRequest request) =>
-            FormattableString.Invariant(
+            XRegistryPayloadReference payload, XRegistryLocalPayloadRequest request)
+        {
+            return FormattableString.Invariant(
                 $"{payload.Version.Xid}\t{request.SourceIdentity}\t{request.ContentType}\t{request.DomainKind}");
+        }
 
-        private static string FixtureAuthority(XRegistryLocalPayloadRequest request) =>
-            "fixture-authority/plant/" + request.SourceIdentity;
+        private static string FixtureAuthority(XRegistryLocalPayloadRequest request)
+        {
+            return "fixture-authority/plant/" + request.SourceIdentity;
+        }
 
         private sealed class FixturePayloadDomain(
             bool revoke = false,
@@ -276,20 +282,28 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             public ByteString ComposeManifest(
                 XRegistryStateCheckpoint current,
                 XRegistryLocalPayloadRequest request,
-                XRegistryPayloadReference payload) => ByteString.From(Encoding.UTF8.GetBytes(
-                    Encoding.UTF8.GetString(current.Manifest.Span.ToArray()) + "\n" +
+                XRegistryPayloadReference payload)
+            {
+                return ByteString.From(Encoding.UTF8.GetBytes(
+                    Encoding.UTF8.GetString(current.Manifest.Span.ToArray()) +
+                    "\n" +
                     FixtureManifestEntry(payload, request)));
+            }
 
             public bool MatchesManifest(
                 XRegistryStateCheckpoint current,
                 XRegistryLocalPayloadRequest request,
-                XRegistryPayloadReference payload) =>
-                Encoding.UTF8.GetString(current.Manifest.Span.ToArray()).Split('\n')
+                XRegistryPayloadReference payload)
+            {
+                return Encoding.UTF8.GetString(current.Manifest.Span.ToArray()).Split('\n')
                     .Contains(FixtureManifestEntry(payload, request), StringComparer.Ordinal);
+            }
 
-            public XRegistryResourcePlacement GetPlacement(XRegistryCollectionKey collection) =>
-                XRegistryResourcePlacement.ForPayload(collection, Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdAssetType,
+            public XRegistryResourcePlacement GetPlacement(XRegistryCollectionKey collection)
+            {
+                return XRegistryResourcePlacement.ForPayload(collection, Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdAssetType,
                     Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdAssetVersionsType);
+            }
 
             public ResourceState CreateResource(
                 ISystemContext context,
@@ -325,9 +339,11 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             ArrayOf<XRegistryLocalPayloadRequest> definitions = default,
             bool admitInitialGroup = false) : IDisposable
         {
-            public FileXRegistryStateStore Open() =>
-                new(AssetRegistry, Path.Combine(m_directory.FullName, "registry.journal"),
+            public FileXRegistryStateStore Open()
+            {
+                return new(AssetRegistry, Path.Combine(m_directory.FullName, "registry.journal"),
                     m_directory.FullName, Validate);
+            }
 
             public async Task<FileXRegistryStateStore> InitializeAsync(bool withResources = true)
             {
@@ -379,7 +395,8 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                     var resourceCollection = XRegistryCollectionKey.ForResources(group, "usdassets");
                     if (!checkpoint.AllocationCollections.ToList().Any(table => table.Collection == resourceCollection))
                     {
-                        throw new InvalidDataException("A committed fixture Group has no retained Resource collection.");
+                        throw new InvalidDataException(
+                            "A committed fixture Group has no retained Resource collection.");
                     }
                 }
                 string[] entries = Encoding.UTF8.GetString(checkpoint.Manifest.Span.ToArray()).Split('\n');

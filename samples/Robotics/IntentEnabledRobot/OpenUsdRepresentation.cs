@@ -30,8 +30,10 @@ namespace Robotics.IntentEnabledRobot
         /// <summary>
         /// Adds the sample's Registry and hosted stage.
         /// </summary>
-        public static IOpcUaServerBuilder AddIntentOpenUsd(this IOpcUaServerBuilder builder) =>
-            Stage.Register(builder);
+        public static IOpcUaServerBuilder AddIntentOpenUsd(this IOpcUaServerBuilder builder)
+        {
+            return Stage.Register(builder);
+        }
     }
 
     /// <summary>

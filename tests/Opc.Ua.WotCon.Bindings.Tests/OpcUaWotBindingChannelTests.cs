@@ -460,7 +460,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                   }
                 }
                 """;
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "call-receiver-live",
                 WoTDocumentKindEnum.ThingDescription,
                 System.Text.Encoding.UTF8.GetBytes(json));

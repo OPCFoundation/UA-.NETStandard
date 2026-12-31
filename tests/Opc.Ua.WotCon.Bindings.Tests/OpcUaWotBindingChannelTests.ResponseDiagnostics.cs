@@ -59,10 +59,13 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 // Mutate only the fixture's response after dispatch and before native binary encoding.
                 server.InjectReadResponse = (channel, header, items, response) =>
                 {
-                    if (header.ReturnDiagnostics == (uint)mask && items.Count == 1 &&
-                        items[0].NodeId == propertyId && items[0].AttributeId == Attributes.Value &&
+                    if (header.ReturnDiagnostics == (uint)mask &&
+                        items.Count == 1 &&
+                        items[0].NodeId == propertyId &&
+                        items[0].AttributeId == Attributes.Value &&
                         response.ResponseHeader.ServiceResult == StatusCodes.Good &&
-                        response.Results.Count == 1 && response.Results[0].StatusCode == StatusCodes.Good)
+                        response.Results.Count == 1 &&
+                        response.Results[0].StatusCode == StatusCodes.Good)
                     {
                         bool first = Interlocked.Increment(ref reads) == 1;
                         response.Results = [DataValue.FromStatusCode(
@@ -75,9 +78,12 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 };
                 server.InjectCallDiagnosticResponse = (channel, header, item, response) =>
                 {
-                    if (header.ReturnDiagnostics == (uint)mask && item.ObjectId == receiverId &&
-                        item.MethodId == methodId && response.ResponseHeader.ServiceResult == StatusCodes.Good &&
-                        response.Results.Count == 1 && response.Results[0].StatusCode == StatusCodes.Good)
+                    if (header.ReturnDiagnostics == (uint)mask &&
+                        item.ObjectId == receiverId &&
+                        item.MethodId == methodId &&
+                        response.ResponseHeader.ServiceResult == StatusCodes.Good &&
+                        response.Results.Count == 1 &&
+                        response.Results[0].StatusCode == StatusCodes.Good)
                     {
                         response.ResponseHeader.StringTable = call;
                         response.DiagnosticInfos = [CreateResponseDiagnostic()];
@@ -101,7 +107,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                     AssertNativeReadDiagnostic(first, StatusCodes.BadOutOfRange, original);
                     AssertResolvedResponseDiagnostic(sum.OperationResult, StatusCodes.Good, call);
 
-                    var observed = receipts.ToArray();
+                    (string Operation, bool Authenticated, string ChannelId)[] observed = receipts.ToArray();
                     Assert.That(string.Join(",", observed.Select(receipt => receipt.Operation)),
                         Is.EqualTo("Read,Call,Read"));
                     Assert.That(observed.Select(receipt => receipt.Authenticated), Is.All.EqualTo(true));
@@ -189,7 +195,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             /// Injects an operation diagnostic into the stock Call response before encoding.
             /// </summary>
             public Action<SecureChannelContext, RequestHeader, CallMethodRequest, CallResponse>?
-                InjectCallDiagnosticResponse { get; set; }
+                InjectCallDiagnosticResponse
+            { get; set; }
 
             /// <inheritdoc/>
             public override async ValueTask<CallResponse> CallAsync(

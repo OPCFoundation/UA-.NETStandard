@@ -35,21 +35,31 @@ namespace Opc.Ua.OpenUsd.Scene
         /// <summary>
         /// Records an explicit Y or Z opinion.
         /// </summary>
-        public static UsdStageUpAxis Authored(string token) => new(ValidateToken(token), token, true);
+        public static UsdStageUpAxis Authored(string token)
+        {
+            return new(ValidateToken(token), token, true);
+        }
 
         /// <summary>
         /// Records verified absence and the source site's resolved fallback.
         /// </summary>
-        public static UsdStageUpAxis Unauthored(string siteFallback) => new(ValidateToken(siteFallback), null, true);
+        public static UsdStageUpAxis Unauthored(string siteFallback)
+        {
+            return new(ValidateToken(siteFallback), null, true);
+        }
 
         /// <summary>
         /// Records an observed axis without inferring an authored opinion.
         /// </summary>
-        public static UsdStageUpAxis Uninspected(string? resolvedToken) =>
-            new(resolvedToken is "Y" or "Z" ? resolvedToken : null, null, false);
+        public static UsdStageUpAxis Uninspected(string? resolvedToken)
+        {
+            return new(resolvedToken is "Y" or "Z" ? resolvedToken : null, null, false);
+        }
 
-        private static string ValidateToken(string token) =>
-            token is "Y" or "Z" ? token :
+        private static string ValidateToken(string token)
+        {
+            return token is "Y" or "Z" ? token :
                 throw new ArgumentOutOfRangeException(nameof(token), "Stage up axis must be Y or Z.");
+        }
     }
 }

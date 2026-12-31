@@ -73,7 +73,8 @@ namespace Opc.Ua.OpenUsd.Client
                     return RejectStaticOne(component, StatusCodes.BadConfigurationError,
                         "ComponentRepresentation must identify an OpenUSD representation AddIn.");
                 }
-                if (!direct.IsNull && !expectedType.IsNull &&
+                if (!direct.IsNull &&
+                    !expectedType.IsNull &&
                     !await HasStaticOneObjectTypeAsync(direct, expectedType, ct).ConfigureAwait(false))
                 {
                     return RejectStaticOne(component, StatusCodes.BadConfigurationError,
@@ -161,12 +162,15 @@ namespace Opc.Ua.OpenUsd.Client
                 {
                     ReferenceDescription edge = edges[i];
                     NodeId target = ToLocalComponentId(edge.NodeId);
-                    if (edge.NodeClass != NodeClass.Object || target.IsNull || target == selected ||
+                    if (edge.NodeClass != NodeClass.Object ||
+                        target.IsNull ||
+                        target == selected ||
                         (matchBrowseName && edge.BrowseName != final.TargetName))
                     {
                         continue;
                     }
-                    if (!final.ReferenceTypeId.IsNull && edge.ReferenceTypeId != final.ReferenceTypeId &&
+                    if (!final.ReferenceTypeId.IsNull &&
+                        edge.ReferenceTypeId != final.ReferenceTypeId &&
                         (!final.IncludeSubtypes ||
                             !await IsComponentTypeOfAsync(edge.ReferenceTypeId, final.ReferenceTypeId, ct)
                                 .ConfigureAwait(false)))

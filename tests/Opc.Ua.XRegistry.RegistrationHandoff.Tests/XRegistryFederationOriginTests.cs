@@ -25,7 +25,7 @@ namespace Opc.Ua.XRegistry.Tests
             uint declaredType, uint binaryEncoding, string observedRoot, StatusCode expectedStatus, int expectedBrowses)
         {
             ITelemetryContext telemetry = NUnitTelemetryContext.Create();
-            ServiceMessageContext context = ServiceMessageContext.CreateEmpty(telemetry);
+            var context = ServiceMessageContext.CreateEmpty(telemetry);
             context.NamespaceUris.Append(kRegistryNamespace);
             ushort ns = context.NamespaceUris.GetIndexOrAppend(XRegistryWellKnown.XRegistryNamespaceUri);
             var proxyId = new NodeId("proxy", ns);
@@ -91,7 +91,7 @@ namespace Opc.Ua.XRegistry.Tests
             {
                 bool isOrigin = item.NodeId == originId;
                 Assert.That(isOrigin || item.NodeId == proxyId, Is.True);
-                var name = isOrigin ? originName : new QualifiedName("proxy", ns);
+                QualifiedName name = isOrigin ? originName : new QualifiedName("proxy", ns);
                 return item.AttributeId switch
                 {
                     Attributes.NodeId => new DataValue(item.NodeId),

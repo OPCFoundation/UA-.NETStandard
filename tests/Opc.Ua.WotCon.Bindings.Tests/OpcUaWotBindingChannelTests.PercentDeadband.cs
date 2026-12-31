@@ -17,6 +17,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
     {
         private const string PercentAnalogNodeIdentifier = "DataAccess_AnalogType_Float";
         private const string PercentRangeNodeIdentifier = "DataAccess_AnalogType_DataAccess_AnalogType_Float_EURange";
+
         private const string PercentAnalogTarget =
             "nsu=" + ReferenceServerNamespace + ";s=" + PercentAnalogNodeIdentifier;
 
@@ -66,8 +67,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             DataValue originalValue = await session.ReadValueAsync(analog).ConfigureAwait(false);
             DataValue originalRange = await session.ReadValueAsync(euRange).ConfigureAwait(false);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
-            Channel<DataValue> filtered = Channel.CreateUnbounded<DataValue>();
-            Channel<DataValue> control = Channel.CreateUnbounded<DataValue>();
+            var filtered = Channel.CreateUnbounded<DataValue>();
+            var control = Channel.CreateUnbounded<DataValue>();
             var logger = new Mock<ILogger>();
             logger.Setup(log => log.IsEnabled(LogLevel.Warning)).Returns(true);
             var loggerFactory = new Mock<ILoggerFactory>();
@@ -299,7 +300,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 proxy.Verify(session => session.ReadAsync(
                     It.IsAny<RequestHeader>(), 0, TimestampsToReturn.Neither,
                     It.Is<ArrayOf<ReadValueId>>(nodes => nodes.Count == 3 &&
-                        nodes[2].NodeId == euRange && nodes[2].AttributeId == Attributes.Value),
+                        nodes[2].NodeId == euRange &&
+                        nodes[2].AttributeId == Attributes.Value),
                     It.IsAny<CancellationToken>()), requireWitness ? Times.Once() : Times.Never());
                 Assert.That(server.RequestsStarted, Is.EqualTo(baselineRequests));
                 Assert.That(m_session.Subscriptions.Count(), Is.EqualTo(baselineSubscriptions));
@@ -495,7 +497,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                             Assert.That(item.ItemToMonitor.NodeId, Is.EqualTo(target));
                             Assert.That(item.ItemToMonitor.AttributeId, Is.EqualTo(Attributes.Value));
                             Assert.That(item.MonitoringMode, Is.EqualTo(MonitoringMode.Reporting));
-                            var result = item.RequestedParameters.Filter.IsNull
+                            MonitoredItemCreateResult result = item.RequestedParameters.Filter.IsNull
                                 ? new MonitoredItemCreateResult { StatusCode = StatusCodes.Good, MonitoredItemId = 803 }
                                 : new MonitoredItemCreateResult { StatusCode = refusal };
                             attempts.Add(item);

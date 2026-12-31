@@ -369,8 +369,10 @@ namespace Opc.Ua.RobotIntent.Server
                 var acceptedMissions = new List<MissionEntry>();
                 foreach (MissionEntry mission in m_missions.Values)
                 {
-                    if (!IntentOutcome.IsTerminal(mission.State) && !m_intents.Values.Any(intent =>
-                            intent.MissionId == mission.MissionId && !IntentOutcome.IsTerminal(intent.State) &&
+                    if (!IntentOutcome.IsTerminal(mission.State) &&
+                        !m_intents.Values.Any(intent =>
+                            intent.MissionId == mission.MissionId &&
+                            !IntentOutcome.IsTerminal(intent.State) &&
                             !CanCancelForRequestLocked(intent, confirmed)))
                     {
                         mission.CancellationRequested = true;
@@ -381,7 +383,8 @@ namespace Opc.Ua.RobotIntent.Server
                 {
                     if (!IntentOutcome.IsTerminal(entry.State) &&
                         (!m_missions.TryGetValue(entry.MissionId, out MissionEntry? mission) ||
-                            mission.CancellationRequested || IntentOutcome.IsTerminal(mission.State)) &&
+                            mission.CancellationRequested ||
+                            IntentOutcome.IsTerminal(mission.State)) &&
                         CanCancelForRequestLocked(entry, confirmed) &&
                         CancelLocked(context, entry, IntentFailureEnum.None, stopMode))
                     {
@@ -513,8 +516,10 @@ namespace Opc.Ua.RobotIntent.Server
                     return IntentAdmission.Refused(IntentFailureEnum.CapabilityNotSupported,
                         "The declared capability does not support Retry for this intent type.");
                 }
-                if (entry.State != ExecutionStateEnum.Retriable || entry.IsMissionStep ||
-                    entry.HasSuccessor || entry.RemovalPending)
+                if (entry.State != ExecutionStateEnum.Retriable ||
+                    entry.IsMissionStep ||
+                    entry.HasSuccessor ||
+                    entry.RemovalPending)
                 {
                     return IntentAdmission.Refused(IntentFailureEnum.ParameterInvalid,
                         "The predecessor is not an available standalone retry opportunity.");
@@ -1055,7 +1060,8 @@ namespace Opc.Ua.RobotIntent.Server
                             references.Message ?? "The update would invalidate a preserved transition.");
                     }
                 }
-                Check graph = MissionRules.ValidateTransitions(steps, branching ? transitions : default, m_namespaceUris,
+                Check graph = MissionRules.ValidateTransitions(
+                    steps, branching ? transitions : default, m_namespaceUris,
                     out Dictionary<int, int> recoveryOwners);
                 if (!graph.Ok)
                 {
@@ -1343,7 +1349,7 @@ namespace Opc.Ua.RobotIntent.Server
                 }
                 if (intent == null)
                 {
-                    var refused = IntentAdmission.Refused(
+                    IntentAdmission refused = IntentAdmission.Refused(
                         IntentFailureEnum.ParameterInvalid, "No intent was supplied.");
                     m_logger?.IntentAdmissionRefused(string.Empty, refused.Failure, refused.Message ?? string.Empty);
                     return refused;
@@ -2056,7 +2062,9 @@ namespace Opc.Ua.RobotIntent.Server
         {
             lock (m_lock)
             {
-                if (m_paused || m_pumpFaulted || m_queue.First?.Value is not { } next ||
+                if (m_paused ||
+                    m_pumpFaulted ||
+                    m_queue.First?.Value is not { } next ||
                     !CanExecuteAlongsideActiveLocked(next))
                 {
                     PublishControllerState(context);
@@ -2087,7 +2095,8 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 return true;
             }
-            if (next.ParallelResources.IsEmpty || string.IsNullOrEmpty(next.MissionId) ||
+            if (next.ParallelResources.IsEmpty ||
+                string.IsNullOrEmpty(next.MissionId) ||
                 m_executor is not IParallelIntentExecutor parallel ||
                 m_active.Count >= parallel.MaxConcurrentIntents)
             {
@@ -2100,7 +2109,7 @@ namespace Opc.Ua.RobotIntent.Server
                     return false;
                 }
                 if ((executing.Intent.BlockingMode == BlockingModeEnum.Soft &&
-                        next.Intent is MotionIntentDataType) ||
+                    next.Intent is MotionIntentDataType) ||
                     (next.Intent.BlockingMode == BlockingModeEnum.Soft &&
                         executing.Intent is MotionIntentDataType))
                 {
@@ -3218,8 +3227,11 @@ namespace Opc.Ua.RobotIntent.Server
 
         private bool CanRetire(ProgramStateMachineState node, ExecutionStateEnum state, long? terminalTimestamp)
         {
-            return !m_disposed && m_removeNode != null && IntentOutcome.IsTerminal(state) &&
-                node.CurrentState?.Id is { } current && current.Value == new NodeId(StateHalted) &&
+            return !m_disposed &&
+                m_removeNode != null &&
+                IntentOutcome.IsTerminal(state) &&
+                node.CurrentState?.Id is { } current &&
+                current.Value == new NodeId(StateHalted) &&
                 terminalTimestamp is long timestamp &&
                 m_timeProvider.GetElapsedTime(timestamp).TotalMilliseconds >= m_minimumRetentionMs;
         }
@@ -3227,9 +3239,11 @@ namespace Opc.Ua.RobotIntent.Server
         private bool TryGetStepPredecessor(MissionStepDataType step, out IntentEntry? predecessor)
         {
             return m_intents.TryGetValue(step.Intent!.IntentId ?? string.Empty, out predecessor) &&
-                predecessor.IsMissionStep && predecessor.Node!.NodeId == step.Operation &&
+                predecessor.IsMissionStep &&
+                predecessor.Node!.NodeId == step.Operation &&
                 predecessor.State == ExecutionStateEnum.Retriable &&
-                !predecessor.HasSuccessor && !predecessor.RemovalPending;
+                !predecessor.HasSuccessor &&
+                !predecessor.RemovalPending;
         }
 
         private static long RequiredOperationSlots(ArrayOf<MissionStepDataType> steps, int start, uint retryLimit)
@@ -3511,7 +3525,7 @@ namespace Opc.Ua.RobotIntent.Server
             SetValue(node.MissionUpdateId, entry.Mission.MissionUpdateId);
             ArrayOf<string> activeSteps = entry.Parallel is { } parallel
                 ? [.. m_active.Where(intent => intent.MissionId == entry.MissionId &&
-                            intent.State is ExecutionStateEnum.Executing or ExecutionStateEnum.Cancelling)
+                    intent.State is ExecutionStateEnum.Executing or ExecutionStateEnum.Cancelling)
                         .OrderBy(intent => intent.AdmissionSequence)
                         .Select(intent => parallel.Operations.TryGetValue(intent.IntentId, out string? id) ? id : null)
                         .OfType<string>()]
@@ -3567,7 +3581,7 @@ namespace Opc.Ua.RobotIntent.Server
             {
                 if (mission.Node is { } node &&
                     (MapToProgramState(mission.State) == StateRunning ||
-                     mission.State == ExecutionStateEnum.WaitingForRelease))
+                        mission.State == ExecutionStateEnum.WaitingForRelease))
                 {
                     active.Add(node.NodeId);
                 }

@@ -388,7 +388,7 @@ namespace Opc.Ua.Vision.Server
         private async ValueTask<VisionRootState> GetOrCreateRootAsync(
             CancellationToken cancellationToken)
         {
-            var rootId = ExpandedNodeId.ToNodeId(
+            NodeId rootId = ExpandedNodeId.ToNodeId(
                 Perception.ObjectIds.Vision,
                 SystemContext.NamespaceUris);
             if (FindPredefinedNode<VisionRootState>(rootId) is VisionRootState existing)

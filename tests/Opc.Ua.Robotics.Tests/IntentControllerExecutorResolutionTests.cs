@@ -30,7 +30,7 @@ namespace Opc.Ua.Robotics.Tests
         public async Task SharedDiExecutorReceivesControllerIdentityForTwoControllers()
         {
             var executor = new AttestingExecutor(static _ => WaitCapabilities());
-            var services = CreateServices();
+            ServiceCollection services = CreateServices();
             services.AddSingleton<IIntentExecutor>(executor);
             using ServiceProvider provider = services.BuildServiceProvider();
             await using var fixture = new RobotIntentFixture(provider);
@@ -238,7 +238,7 @@ namespace Opc.Ua.Robotics.Tests
         {
             var attester = new AttestingExecutor(static _ => WaitCapabilities());
             IIntentExecutor opaque = Mock.Of<IIntentExecutor>();
-            var services = CreateServices();
+            ServiceCollection services = CreateServices();
             services.AddSingleton<IRobotIntentCapabilityProvider>(attester);
             using ServiceProvider provider = services.BuildServiceProvider();
             await using var fixture = new RobotIntentFixture(provider);
@@ -302,7 +302,7 @@ namespace Opc.Ua.Robotics.Tests
         [Test]
         public async Task MissingExecutorStillFailsAtBuildTime()
         {
-            var services = CreateServices();
+            ServiceCollection services = CreateServices();
             using ServiceProvider provider = services.BuildServiceProvider();
             await using var fixture = new RobotIntentFixture(provider);
             await fixture.StartAsync().ConfigureAwait(false);

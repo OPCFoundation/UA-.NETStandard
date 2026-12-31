@@ -179,7 +179,7 @@ namespace Opc.Ua.AI.Tests
         private static NodeId LocalDiscoveryTarget(ExpandedNodeId target, ISession session)
         {
             Assert.That(target.ServerIndex, Is.Zero);
-            NodeId local = ExpandedNodeId.ToNodeId(target, session.NamespaceUris);
+            var local = ExpandedNodeId.ToNodeId(target, session.NamespaceUris);
             Assert.That(local.IsNull, Is.False);
             return local;
         }

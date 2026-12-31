@@ -57,8 +57,9 @@ namespace Opc.Ua.OpenUsd.Client
                     properties, "ComponentReferenceType", ReadNodeId, ct, optional: true).ConfigureAwait(false);
                 Variant browsePath = await ReadRemotePropertyAsync(
                     properties, "ComponentBrowsePath", ct).ConfigureAwait(false);
-                if (!component.ComponentReferenceType.IsNull || (!browsePath.IsNull &&
-                    (!browsePath.TryGetStructure<RelativePath>(out RelativePath? path) || path.Elements.Count > 0)))
+                if (!component.ComponentReferenceType.IsNull ||
+                    (!browsePath.IsNull &&
+                        (!browsePath.TryGetStructure<RelativePath>(out RelativePath? path) || path.Elements.Count > 0)))
                 {
                     throw ConfigurationError("A remote descriptor cannot contain local selection rules.");
                 }
@@ -97,7 +98,8 @@ namespace Opc.Ua.OpenUsd.Client
                     throw ConfigurationError("A remote descriptor requires a target prim path.");
                 }
                 string destination = ResolveTarget(parent, component);
-                if (component.Dynamic || component.Arc != OpenUsdCompositionArc.Child ||
+                if (component.Dynamic ||
+                    component.Arc != OpenUsdCompositionArc.Child ||
                     !string.IsNullOrEmpty(component.ComponentAssetReference) ||
                     string.IsNullOrEmpty(parent.PrimPath) ||
                     !destination.StartsWith(parent.PrimPath.TrimEnd('/') + "/", StringComparison.Ordinal) ||
@@ -117,7 +119,7 @@ namespace Opc.Ua.OpenUsd.Client
                     candidate = null;
                     throw Unresolved("The remote factory returned the caller-owned descriptor Session.");
                 }
-                RemotePeer peer = RemotePeer.Admit(candidate, component.ComponentServerUri!);
+                var peer = RemotePeer.Admit(candidate, component.ComponentServerUri!);
                 remote = new OpenUsdConnector(candidate, m_sink, m_options, m_telemetry, ownsSession: true)
                 {
                     m_remotePeer = peer
@@ -129,7 +131,7 @@ namespace Opc.Ua.OpenUsd.Client
                     throw Unresolved("The remote Server does not expose the OpenUSD model namespace.");
                 }
                 NamespaceTable namespaces = remote.m_session.NamespaceUris;
-                NodeId owner = ExpandedNodeId.ToNodeId(component.ComponentExpandedNodeId, namespaces);
+                var owner = ExpandedNodeId.ToNodeId(component.ComponentExpandedNodeId, namespaces);
                 NodeId expectedType = MapRemoteSelector(component.ComponentTypeDefinition, namespaces);
                 NodeId explicitAddIn = MapRemoteSelector(component.ComponentRepresentation, namespaces);
                 NodeId addIn = await remote.SelectRemoteAddInAsync(owner, expectedType, explicitAddIn, ct)
@@ -145,7 +147,8 @@ namespace Opc.Ua.OpenUsd.Client
                         OpenUsdDigestAlgorithm.Sha512 => 64,
                         _ => 0
                     };
-                    if (expectedLength == 0 || selected.RootLayerDigest.Length != expectedLength ||
+                    if (expectedLength == 0 ||
+                        selected.RootLayerDigest.Length != expectedLength ||
                         !await remote.VerifyStageDigestAsync(selected, ct).ConfigureAwait(false))
                     {
                         throw Unresolved("The selected remote representation's root layer could not be verified.");
@@ -155,7 +158,8 @@ namespace Opc.Ua.OpenUsd.Client
                 {
                     if (!string.Equals(binding.PrimPath, selected.PrimPath, StringComparison.Ordinal) ||
                         binding.SourceNodeId.IsNull ||
-                        binding.PropertyName is not string property || !UsdFileSink.IsValidPropertyName(property))
+                        binding.PropertyName is not string property ||
+                        !UsdFileSink.IsValidPropertyName(property))
                     {
                         throw Unresolved("A remote telemetry binding does not target a property of the selected root.");
                     }
@@ -184,7 +188,7 @@ namespace Opc.Ua.OpenUsd.Client
                 ct.ThrowIfCancellationRequested();
                 if (ex is ServiceResultException serviceError &&
                     (serviceError.StatusCode == StatusCodes.BadConfigurationError ||
-                     serviceError.StatusCode == StatusCodes.BadTooManyMatches))
+                        serviceError.StatusCode == StatusCodes.BadTooManyMatches))
                 {
                     m_logger.RemoteConfigurationInvalid(component.NodeId, ex);
                 }
@@ -287,7 +291,8 @@ namespace Opc.Ua.OpenUsd.Client
             Dictionary<string, NodeId> properties = await RemotePropertiesAsync(addIn, ct).ConfigureAwait(false);
             string? root = await ReadRemoteScalarAsync<string?>(properties, "PrimPath", ReadString, ct)
                 .ConfigureAwait(false);
-            if (string.IsNullOrEmpty(root) || root.Contains("//", StringComparison.Ordinal) ||
+            if (string.IsNullOrEmpty(root) ||
+                root.Contains("//", StringComparison.Ordinal) ||
                 !UsdFileSink.IsValidPrimPath(root))
             {
                 throw Unresolved("The selected remote representation does not have a supported root prim path.");
@@ -329,9 +334,11 @@ namespace Opc.Ua.OpenUsd.Client
                 }
                 properties = await RemotePropertiesAsync(LocalRemoteId(declarations[i].NodeId), ct)
                     .ConfigureAwait(false);
-                bool telemetry = !component && await m_session.NodeCache.IsTypeOfAsync(type, telemetryType, ct)
-                    .ConfigureAwait(false);
-                if (!telemetry && properties.ContainsKey("Enabled") &&
+                bool telemetry = !component &&
+                    await m_session.NodeCache.IsTypeOfAsync(type, telemetryType, ct)
+                        .ConfigureAwait(false);
+                if (!telemetry &&
+                    properties.ContainsKey("Enabled") &&
                     !await ReadRemoteScalarAsync<bool>(properties, "Enabled", ReadBool, ct).ConfigureAwait(false))
                 {
                     continue;
@@ -384,7 +391,8 @@ namespace Opc.Ua.OpenUsd.Client
                 ArrayOf<ReferenceDescription> types = await BrowseRemoteAsync(
                     owner, ReferenceTypeIds.HasTypeDefinition, BrowseDirection.Forward, NodeClass.ObjectType, ct)
                     .ConfigureAwait(false);
-                if (types.Count != 1 || !await m_session.NodeCache.IsTypeOfAsync(
+                if (types.Count != 1 ||
+                    !await m_session.NodeCache.IsTypeOfAsync(
                         LocalRemoteId(types[0].NodeId), expectedType, ct).ConfigureAwait(false))
                 {
                     throw ConfigurationError("The selected remote Object does not match the specified type.");
@@ -415,8 +423,10 @@ namespace Opc.Ua.OpenUsd.Client
             for (int i = 0; i < attached.Count; i++)
             {
                 NodeId addIn = LocalRemoteId(attached[i].NodeId);
-                if (addIn.IsNull || !registered.Contains(addIn) || !await m_session.NodeCache.IsTypeOfAsync(
-                    LocalRemoteId(attached[i].TypeDefinition), m_representationTypeId, ct).ConfigureAwait(false))
+                if (addIn.IsNull ||
+                    !registered.Contains(addIn) ||
+                    !await m_session.NodeCache.IsTypeOfAsync(
+                        LocalRemoteId(attached[i].TypeDefinition), m_representationTypeId, ct).ConfigureAwait(false))
                 {
                     continue;
                 }
@@ -477,7 +487,7 @@ namespace Opc.Ua.OpenUsd.Client
                 NodeId type = LocalRemoteId(declarations[i].TypeDefinition);
                 if (type.IsNull ||
                     (!await m_session.NodeCache.IsTypeOfAsync(type, liveType, ct).ConfigureAwait(false) &&
-                     !await m_session.NodeCache.IsTypeOfAsync(type, m_componentTypeId, ct).ConfigureAwait(false)))
+                        !await m_session.NodeCache.IsTypeOfAsync(type, m_componentTypeId, ct).ConfigureAwait(false)))
                 {
                     continue;
                 }
@@ -513,7 +523,8 @@ namespace Opc.Ua.OpenUsd.Client
                     throw ConfigurationError("The remote representation registry is ambiguous.");
                 }
                 found = LocalRemoteId(children[i].NodeId);
-                if (found.IsNull || children[i].ReferenceTypeId != ReferenceTypeIds.HasComponent ||
+                if (found.IsNull ||
+                    children[i].ReferenceTypeId != ReferenceTypeIds.HasComponent ||
                     !await m_session.NodeCache.IsTypeOfAsync(
                         LocalRemoteId(children[i].TypeDefinition), expectedType, ct).ConfigureAwait(false))
                 {
@@ -532,7 +543,8 @@ namespace Opc.Ua.OpenUsd.Client
             for (int i = 0; i < children.Count; i++)
             {
                 ReferenceDescription property = children[i];
-                if (property.BrowseName.NamespaceIndex == m_ns && property.BrowseName.Name is string name &&
+                if (property.BrowseName.NamespaceIndex == m_ns &&
+                    property.BrowseName.Name is string name &&
                     !properties.TryAdd(name, LocalRemoteId(property.NodeId)))
                 {
                     throw ConfigurationError("An OpenUSD Property has more than one qualified occurrence.");
@@ -632,7 +644,8 @@ namespace Opc.Ua.OpenUsd.Client
         private sealed class RemotePeer(
             ISession session, ITransportChannel channel, NodeId sessionId, byte[] thumbprint, string expectedUri)
         {
-            public bool IsCurrent => session.Connected && session.SessionId == sessionId &&
+            public bool IsCurrent => session.Connected &&
+                session.SessionId == sessionId &&
                 ReferenceEquals(session.TransportChannel, channel) &&
                 channel.ChannelThumbprint.AsSpan().SequenceEqual(thumbprint);
 
@@ -682,7 +695,9 @@ namespace Opc.Ua.OpenUsd.Client
             public void RequireSource(ISession? source)
             {
                 // A ManagedSession can replace its inner Session while old callbacks are still queued.
-                if (source == null || source.Reconnecting || source.SessionId != sessionId ||
+                if (source == null ||
+                    source.Reconnecting ||
+                    source.SessionId != sessionId ||
                     !ReferenceEquals(source.TransportChannel, channel))
                 {
                     throw Unresolved("The notification does not belong to the admitted remote Session.");

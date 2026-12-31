@@ -25,8 +25,9 @@ namespace Opc.Ua.Vision.Tests
     {
         [TestCase(true)]
         [TestCase(false)]
-        public Task DuplicateCurrentCalibrationIsRefusedWithoutPublishingTheSensor(bool intrinsic) =>
-            WithSessionAsync(context => new ConfiguredServer(
+        public Task DuplicateCurrentCalibrationIsRefusedWithoutPublishingTheSensor(bool intrinsic)
+        {
+            return WithSessionAsync(context => new ConfiguredServer(
                 (VisionNodeManager)context.Manager, context.Root.Sensors!.NodeId), async (session, nodes, ct) =>
             {
                 var browser = new Browser(session)
@@ -61,10 +62,12 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(error!.StatusCode, Is.EqualTo(StatusCodes.BadConfigurationError));
                 Assert.That((await browser.BrowseAsync(nodes.Sensors, ct).ConfigureAwait(false)).Count, Is.Zero);
             });
+        }
 
         [Test]
-        public Task SignedCalibrationsPreserveOneCurrentEntryPerBranch() =>
-            WithSessionAsync(ConfigureCalibrations, async (session, nodes, ct) =>
+        public Task SignedCalibrationsPreserveOneCurrentEntryPerBranch()
+        {
+            return WithSessionAsync(ConfigureCalibrations, async (session, nodes, ct) =>
             {
                 ushort vision = VisionNamespaceIndex(session);
                 var browser = new Browser(session)
@@ -76,7 +79,7 @@ namespace Opc.Ua.Vision.Tests
                 ArrayOf<ReferenceDescription> sensors = await browser.BrowseAsync(nodes.Sensors, ct)
                     .ConfigureAwait(false);
                 Assert.That(sensors.Count, Is.EqualTo(1));
-                NodeId sensorId = ExpandedNodeId.ToNodeId(sensors[0].NodeId, session.NamespaceUris);
+                var sensorId = ExpandedNodeId.ToNodeId(sensors[0].NodeId, session.NamespaceUris);
                 Assert.That(sensorId, Is.EqualTo(nodes.Sensor));
 
                 browser.ReferenceTypeId = new NodeId(47u, vision);
@@ -95,8 +98,8 @@ namespace Opc.Ua.Vision.Tests
                 for (int ii = 0; ii < calibrations.Count; ii++)
                 {
                     ReferenceDescription calibration = calibrations[ii];
-                    NodeId calibrationId = ExpandedNodeId.ToNodeId(calibration.NodeId, session.NamespaceUris);
-                    NodeId typeDefinition = ExpandedNodeId.ToNodeId(calibration.TypeDefinition, session.NamespaceUris);
+                    var calibrationId = ExpandedNodeId.ToNodeId(calibration.NodeId, session.NamespaceUris);
+                    var typeDefinition = ExpandedNodeId.ToNodeId(calibration.TypeDefinition, session.NamespaceUris);
                     NodeId branch = await FindCalibrationBranchAsync(session, typeDefinition, vision, ct)
                         .ConfigureAwait(false);
                     bool intrinsic = branch == new NodeId(123u, vision);
@@ -141,6 +144,7 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(currentBranches,
                     Is.EquivalentTo(new[] { new NodeId(123u, vision), new NodeId(125u, vision) }));
             });
+        }
 
         private static ConfiguredCalibrations ConfigureCalibrations(IVisionBuildContext context)
         {
@@ -168,15 +172,18 @@ namespace Opc.Ua.Vision.Tests
                 ChildId(context.Root.Frames!, "Camera", context.Context));
         }
 
-        private static VisionIntrinsicsDataType CreateIntrinsics(uint width) => new()
+        private static VisionIntrinsicsDataType CreateIntrinsics(uint width)
         {
-            Width = width,
-            Height = 480,
-            Fx = 600,
-            Fy = 600,
-            DistortionModel = VisionDistortionModelEnum.None,
-            DistortionCoefficients = []
-        };
+            return new()
+            {
+                Width = width,
+                Height = 480,
+                Fx = 600,
+                Fy = 600,
+                DistortionModel = VisionDistortionModelEnum.None,
+                DistortionCoefficients = []
+            };
+        }
 
         private static async Task<NodeId> FindCalibrationBranchAsync(
             ManagedSession session, NodeId type, ushort vision, CancellationToken ct)
@@ -194,7 +201,7 @@ namespace Opc.Ua.Vision.Tests
                 ArrayOf<ReferenceDescription> supertypes = await browser.BrowseAsync(type, ct)
                     .ConfigureAwait(false);
                 Assert.That(supertypes.Count, Is.EqualTo(1), type.ToString());
-                NodeId supertype = ExpandedNodeId.ToNodeId(supertypes[0].NodeId, session.NamespaceUris);
+                var supertype = ExpandedNodeId.ToNodeId(supertypes[0].NodeId, session.NamespaceUris);
                 if (supertype == root)
                 {
                     return type;

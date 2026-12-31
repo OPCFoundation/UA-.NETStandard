@@ -69,9 +69,12 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                 WotOtlpBinding.Vocabulary + "OtlpHttp", endpoint.AbsoluteUri, "header", null);
             WotCredential? credential = await provider.ResolveAsync(reference, cancellationToken)
                 .ConfigureAwait(false);
-            if (credential is null || credential.Scheme != WotSecurityScheme.Bearer ||
-                credential.Headers.Count != 1 || credential.QueryParameters.Count != 0 ||
-                credential.Properties.Count != 0 || credential.ClientCertificate is not null ||
+            if (credential is null ||
+                credential.Scheme != WotSecurityScheme.Bearer ||
+                credential.Headers.Count != 1 ||
+                credential.QueryParameters.Count != 0 ||
+                credential.Properties.Count != 0 ||
+                credential.ClientCertificate is not null ||
                 !credential.TrustedCertificates.IsEmpty ||
                 !credential.Headers.TryGetValue("Authorization", out string? header) ||
                 !AuthenticationHeaderValue.TryParse(header, out AuthenticationHeaderValue? authorization) ||
@@ -145,7 +148,8 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                 return new WotOtlpResponse(status);
             }
             HttpContent? content = response.Content;
-            if (content is null || content.Headers.ContentLength > kMaxResponseBytes ||
+            if (content is null ||
+                content.Headers.ContentLength > kMaxResponseBytes ||
                 !string.Equals(content.Headers.ContentType?.MediaType, "application/json",
                     StringComparison.OrdinalIgnoreCase))
             {
@@ -214,7 +218,8 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                     !(value.ValueKind == JsonValueKind.String &&
                         int.TryParse(value.GetString(), NumberStyles.None,
                             CultureInfo.InvariantCulture, out rejected))) ||
-                rejected < 0 || rejected > count)
+                rejected < 0 ||
+                rejected > count)
             {
                 throw new JsonException();
             }

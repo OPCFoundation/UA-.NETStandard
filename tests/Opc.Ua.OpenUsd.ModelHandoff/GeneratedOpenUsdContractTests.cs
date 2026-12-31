@@ -46,7 +46,7 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
                     r.Value.StartsWith("ns=1;", StringComparison.Ordinal))
                 .Select(r => r.Value).Distinct(), Is.EquivalentTo(ids));
 
-            XElement cloud = XElement.Load(Path.Combine(
+            var cloud = XElement.Load(Path.Combine(
                 TestContext.CurrentContext.TestDirectory, "Models", "Opc.Ua.XRegistry.NodeSet2.xml"));
             XElement imported = cloud.Element(s_nodes + "Models")!.Elements(s_nodes + "Model").Single();
             foreach (string attribute in new[] { "ModelUri", "XmlSchemaUri", "ModelVersion" })
@@ -79,12 +79,12 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
             {
                 XElement declaration = type.Element(s_nodes + "References")!.Elements()
                     .Single(r => Attr(r, "ReferenceType") == "HasSubtype" && (bool?)r.Attribute("IsForward") == false);
-                NodeId expected = NodeId.Parse(declaration.Value);
+                var expected = NodeId.Parse(declaration.Value);
                 if (expected.NamespaceIndex == 0 || uris[expected.NamespaceIndex - 1] != k_cloudUri)
                 {
                     continue;
                 }
-                NodeId local = NodeId.Parse(Attr(type, "NodeId"));
+                var local = NodeId.Parse(Attr(type, "NodeId"));
                 BaseObjectTypeState actual = FindType(nodes, local.WithNamespaceIndex(
                     context.NamespaceUris.GetIndexOrAppend(uris[local.NamespaceIndex - 1])));
                 Assert.That(context.NamespaceUris.GetString(actual.SuperTypeId.NamespaceIndex),
@@ -104,7 +104,7 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
             SystemContext context = NewContext(cloudFirst: true);
             NodeStateCollection generated = new NodeStateCollection().AddOpcUaOpenUsd(context);
             XElement binding = ReadBinding();
-            Dictionary<string, XElement> declarations = binding.Elements()
+            var declarations = binding.Elements()
                 .Where(node => node.Attribute("NodeId") != null)
                 .ToDictionary(node => Attr(node, "NodeId"), StringComparer.Ordinal);
             var aliases = binding.Element(s_nodes + "Aliases")!.Elements()
@@ -157,7 +157,7 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
 
             NodeId Remap(string text)
             {
-                NodeId id = NodeId.Parse(text);
+                var id = NodeId.Parse(text);
                 return id.NamespaceIndex == 2 ? id.WithNamespaceIndex(
                     checked((ushort)context.NamespaceUris.GetIndex(k_bindingUri))) : id;
             }
@@ -235,7 +235,7 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
 
             NodeId Remap(string text)
             {
-                NodeId id = NodeId.Parse(aliases.TryGetValue(text, out string? alias) ? alias : text);
+                var id = NodeId.Parse(aliases.TryGetValue(text, out string? alias) ? alias : text);
                 return id.NamespaceIndex == 2
                     ? id.WithNamespaceIndex(checked((ushort)context.NamespaceUris.GetIndex(k_bindingUri)))
                     : id;
@@ -398,8 +398,9 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
             resource.AddVersionId(context).VersionId!.Value = "v7";
             Assert.That(Child(context, resources, Name(context, k_cloudUri, "pump-layer")), Is.SameAs(resource));
             Assert.That(Children(context, group), Does.Not.Contain(resource));
-            Assert.That(((PropertyState<string>)Child(context, resource, Name(context, k_bindingUri, "AssetIdentifier")))
-                .Value, Is.EqualTo("plant/Pump.usda"));
+            Assert.That(
+                ((PropertyState<string>)Child(context, resource, Name(context, k_bindingUri, "AssetIdentifier"))).Value,
+                Is.EqualTo("plant/Pump.usda"));
 
             OpenUsdAssetVersionsState versions = resource.CreateOrReplaceVersions(
                 context, context.CreateInstanceOfOpenUsdAssetVersionsType(
@@ -527,7 +528,7 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
                 Assert.That(instance.XmlEncodingId, Is.EqualTo(new ExpandedNodeId(xmlId, k_sceneUri)));
             }
 
-            var factory = EncodeableFactory.Create();
+            IEncodeableFactory factory = EncodeableFactory.Create();
             factory.Builder.AddEncodeableType(UsdVariantSelectionDataTypeActivator.Instance).Commit();
             var context = new ServiceMessageContext(new ProbeTelemetry(), factory);
             while (context.NamespaceUris.Count < sceneIndex)
@@ -578,14 +579,20 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
             return new SystemContext(new ProbeTelemetry()) { NamespaceUris = namespaces };
         }
 
-        private static BaseObjectTypeState FindType(NodeStateCollection nodes, NodeId id) =>
-            nodes.OfType<BaseObjectTypeState>().Single(state => state.NodeId == id);
+        private static BaseObjectTypeState FindType(NodeStateCollection nodes, NodeId id)
+        {
+            return nodes.OfType<BaseObjectTypeState>().Single(state => state.NodeId == id);
+        }
 
-        private static NodeId Id(ISystemContext context, string uri, uint id) =>
-            new(id, (ushort)context.NamespaceUris.GetIndex(uri));
+        private static NodeId Id(ISystemContext context, string uri, uint id)
+        {
+            return new(id, (ushort)context.NamespaceUris.GetIndex(uri));
+        }
 
-        private static QualifiedName Name(ISystemContext context, string uri, string name) =>
-            new(name, (ushort)context.NamespaceUris.GetIndex(uri));
+        private static QualifiedName Name(ISystemContext context, string uri, string name)
+        {
+            return new(name, (ushort)context.NamespaceUris.GetIndex(uri));
+        }
 
         private static List<BaseInstanceState> Children(ISystemContext context, NodeState state)
         {
@@ -594,8 +601,10 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
             return children;
         }
 
-        private static BaseInstanceState Child(ISystemContext context, NodeState state, QualifiedName name) =>
-            Children(context, state).Single(c => c.BrowseName == name);
+        private static BaseInstanceState Child(ISystemContext context, NodeState state, QualifiedName name)
+        {
+            return Children(context, state).Single(c => c.BrowseName == name);
+        }
 
         private static BaseInstanceState CheckCollection(ISystemContext context, NodeState owner, string key, uint id)
         {
@@ -626,11 +635,16 @@ namespace Opc.Ua.OpenUsd.ModelHandoff
             Assert.That(arguments.Select(a => a.ArrayDimensions.Count), Is.All.EqualTo(0));
         }
 
-        private static XElement ReadBinding() =>
-            XElement.Load(Path.Combine(TestContext.CurrentContext.TestDirectory, "Models", "Opc.Ua.OpenUsd.NodeSet2.xml"));
+        private static XElement ReadBinding()
+        {
+            return XElement.Load(
+                Path.Combine(TestContext.CurrentContext.TestDirectory, "Models", "Opc.Ua.OpenUsd.NodeSet2.xml"));
+        }
 
-        private static string Attr(XElement node, XName name) =>
-            (string?)node.Attribute(name) ?? throw new InvalidDataException($"Missing {name} on {node.Name}.");
+        private static string Attr(XElement node, XName name)
+        {
+            return (string?)node.Attribute(name) ?? throw new InvalidDataException($"Missing {name} on {node.Name}.");
+        }
 
         private sealed class ProbeTelemetry() : TelemetryContextBase(NullLoggerFactory.Instance);
 

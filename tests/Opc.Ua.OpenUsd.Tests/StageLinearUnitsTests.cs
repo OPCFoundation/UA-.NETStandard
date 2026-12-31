@@ -3,6 +3,7 @@
 
 using System;
 using NUnit.Framework;
+using Opc.Ua.OpenUsd.Scene;
 using Opc.Ua.OpenUsd.Scene.Conversion;
 using Opc.Ua.OpenUsd.Server.Scene;
 
@@ -28,7 +29,7 @@ namespace Opc.Ua.OpenUsd.Tests
             scene.Stage.MetersPerUnit.Value = 2.0;
             string text = UsdaWriter.Write(scene.Context.ExportUsdStage(scene.Result));
             Assert.That(text.Contains("metersPerUnit =", StringComparison.Ordinal), Is.EqualTo(authored));
-            var reopened = UsdaReader.Parse(text, "Reopened");
+            UsdStage reopened = UsdaReader.Parse(text, "Reopened");
             Assert.That(reopened.MetersPerUnit.ResolvedValue, Is.EqualTo(resolved));
             Assert.That(reopened.MetersPerUnit.AuthoredValue, Is.EqualTo(authored ? resolved : null));
         }
@@ -46,7 +47,7 @@ namespace Opc.Ua.OpenUsd.Tests
         {
             MaterializedScene scene = MaterializationHarness.Materialize(
                 UsdaReader.Parse("#usda 1.0\n(\n" + (invalid ?? "metersPerUnit = 0.125") + "\n)\n", "Source"));
-            var exported = invalid == null
+            UsdStage exported = invalid == null
                 ? scene.Context.ExportUsdStage(scene.Stage)
                 : scene.Context.ExportUsdStage(scene.Result);
             Assert.That(exported.MetersPerUnit.IsAuthorshipKnown, Is.False);

@@ -283,7 +283,8 @@ namespace Opc.Ua.RobotIntent.Server
                 HashSet<IntentEntry> confirmed = ConfirmCancellationLocked(mission.MissionId);
                 foreach (IntentEntry executing in confirmed)
                 {
-                    if (m_active.Contains(executing) && executing.State == ExecutionStateEnum.Executing &&
+                    if (m_active.Contains(executing) &&
+                        executing.State == ExecutionStateEnum.Executing &&
                         CapabilityPermitsCancelLocked(executing.Intent))
                     {
                         CancelLocked(context, executing, IntentFailureEnum.None, StopModeEnum.OnPath);

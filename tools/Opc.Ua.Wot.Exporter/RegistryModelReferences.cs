@@ -442,22 +442,32 @@ namespace Opc.Ua.Wot.Exporter
         /// </summary>
         private sealed record Model(string Id, ExpandedNodeId NativeIdentity, string? Version);
 
-        /// <summary>Stores the configured registry resource collection.</summary>
+        /// <summary>
+        /// Stores the configured registry resource collection.
+        /// </summary>
         private readonly string m_prefix = registryBaseUrl.TrimEnd('/') +
             "/thingmodelgroups/" +
             Uri.EscapeDataString(groupId) +
             "/thingmodels/";
 
-        /// <summary>Indexes native identities without keeping conversion payloads alive.</summary>
+        /// <summary>
+        /// Indexes native identities without keeping conversion payloads alive.
+        /// </summary>
         private readonly Dictionary<ExpandedNodeId, Model> m_models = [];
 
-        /// <summary>Indexes global model and native identities.</summary>
+        /// <summary>
+        /// Indexes global model and native identities.
+        /// </summary>
         private readonly Dictionary<string, Model> m_aliases = new(StringComparer.Ordinal);
 
-        /// <summary>Indexes current-source support files without assigning registry identities.</summary>
+        /// <summary>
+        /// Indexes current-source support files without assigning registry identities.
+        /// </summary>
         private readonly Dictionary<string, ExpandedNodeId> m_localIdentities = new(StringComparer.Ordinal);
 
-        /// <summary>Tracks aliases shared by distinct native types or incompatible model versions.</summary>
+        /// <summary>
+        /// Tracks aliases shared by distinct native types or incompatible model versions.
+        /// </summary>
         private readonly HashSet<string> m_ambiguous = new(StringComparer.Ordinal);
     }
 
@@ -490,10 +500,14 @@ namespace Opc.Ua.Wot.Exporter
             return m_ambiguous.Contains((id, version));
         }
 
-        /// <summary>Tracks the first native identity claiming each registry resource.</summary>
+        /// <summary>
+        /// Tracks the first native identity claiming each registry resource.
+        /// </summary>
         private readonly Dictionary<(string Id, string? Version), ExpandedNodeId> m_claims = [];
 
-        /// <summary>Tracks resources claimed by more than one native identity.</summary>
+        /// <summary>
+        /// Tracks resources claimed by more than one native identity.
+        /// </summary>
         private readonly HashSet<(string Id, string? Version)> m_ambiguous = [];
     }
 }

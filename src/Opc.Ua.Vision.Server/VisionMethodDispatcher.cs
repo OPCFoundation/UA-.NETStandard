@@ -343,7 +343,8 @@ namespace Opc.Ua.Vision.Server
                         new VisionClipRequest(clipEndpoint.NodeId, resultId, timestamp, format, requestProviderBytes),
                         ct).ConfigureAwait(false);
                     if (ServiceResult.IsGood(clipResult.ServiceResult) &&
-                        !clipResult.EndpointOut.IsNull && clipResult.EndpointOut != clipEndpoint.NodeId)
+                        !clipResult.EndpointOut.IsNull &&
+                        clipResult.EndpointOut != clipEndpoint.NodeId)
                     {
                         return new GetClipMethodStateResult
                         {
@@ -604,7 +605,8 @@ namespace Opc.Ua.Vision.Server
         private SubmitCorrectionMethodStateMethodCallHandler CreateSubmitCorrectionHandler(
             NodeId pipelineNodeId, VisionFeedbackState feedback)
         {
-            return async (context, method, objectId, resultId, purpose, detections, characteristics, reason, inlineImage, retractAll) =>
+            return async (context, method, objectId, resultId, purpose, detections,
+                characteristics, reason, inlineImage, retractAll) =>
             {
                 if (purpose != VisionFeedbackPurposeEnum.GroundTruthLabel)
                 {
@@ -704,8 +706,9 @@ namespace Opc.Ua.Vision.Server
         private static bool ExceedsInlineFeedbackLimit(
             VisionFeedbackState feedback, IServerInternal? server, ByteString image)
         {
-            return !image.IsEmpty && image.Length > BoundInlineImageSize(
-                feedback.MaxInlineFeedbackImageSize?.Value ?? 0, server?.ServerObject, server?.MessageContext);
+            return !image.IsEmpty &&
+                image.Length > BoundInlineImageSize(
+                    feedback.MaxInlineFeedbackImageSize?.Value ?? 0, server?.ServerObject, server?.MessageContext);
         }
 
         private static bool RefusesFeedbackPurpose(VisionFeedbackState feedback, VisionFeedbackPurposeEnum purpose)
@@ -843,7 +846,9 @@ namespace Opc.Ua.Vision.Server
                 {
                     continue;
                 }
-                if (selected == null || rank < selectedRank || candidate.NodeId == preferred ||
+                if (selected == null ||
+                    rank < selectedRank ||
+                    candidate.NodeId == preferred ||
                     (selected.NodeId != preferred && CompareEndpoints(candidate, selected, namespaceUris) < 0))
                 {
                     selected = candidate;

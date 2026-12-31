@@ -46,7 +46,7 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(value.StatusCode, Is.EqualTo(StatusCodes.Good));
             Assert.That(value.WrappedValue.TryGetValue(out ArrayOf<string> namespaces), Is.True);
             const string uri = "http://opcfoundation.org/UA/OpenUSD/";
-            List<string> uris = namespaces.ToList();
+            var uris = namespaces.ToList();
             Assert.That(uris.Count(entry => entry == uri), Is.EqualTo(1));
             ushort ns = checked((ushort)uris.IndexOf(uri));
             Assert.That(ns, Is.Not.Zero);
@@ -107,7 +107,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 ReferenceDescription child = references.Single(reference => reference.BrowseName == name);
                 Assert.That(child.NodeClass, Is.EqualTo(NodeClass.Object), name.ToString());
                 Assert.That(child.NodeId.ServerIndex, Is.Zero);
-                NodeId id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(child.NodeId, session.NamespaceUris);
                 Assert.That(id.IsNull, Is.False);
                 List<ReferenceDescription> types = await BrowseAsync(id, Ua.ReferenceTypeIds.HasTypeDefinition)
                     .ConfigureAwait(false);
@@ -152,7 +152,7 @@ namespace Opc.Ua.OpenUsd.Tests
             await host.StartAsync().ConfigureAwait(false);
             ISession session = host.Session;
             XElement model = ReadBinding();
-            var members = model.Elements().ToLookup(n => (string?)n.Attribute("ParentNodeId"));
+            ILookup<string?, XElement> members = model.Elements().ToLookup(n => (string?)n.Attribute("ParentNodeId"));
             var aliases = model.Element(s_nodes + "Aliases")!.Elements()
                 .ToDictionary(n => n.Attribute("Alias")!.Value, n => n.Value, StringComparer.Ordinal);
             XElement[] types = model.Elements().Where(n => n.Name == s_nodes + "UAObjectType" ||
@@ -203,7 +203,7 @@ namespace Opc.Ua.OpenUsd.Tests
                     {
                         rules.Add(ExpandedNodeId.ToNodeId(rule.NodeId, session.NamespaceUris));
                     }
-                    var expectedRules = member.Element(s_nodes + "References")!.Elements()
+                    IEnumerable<NodeId> expectedRules = member.Element(s_nodes + "References")!.Elements()
                         .Where(r => (string?)r.Attribute("ReferenceType") == "HasModellingRule")
                         .Select(r => ResolveId(session, r.Value));
                     Assert.That(rules, Is.EquivalentTo(expectedRules), name.ToString());
@@ -234,13 +234,13 @@ namespace Opc.Ua.OpenUsd.Tests
 
         private static NodeId ResolveId(ISession session, string value)
         {
-            NodeId id = NodeId.Parse(value);
+            var id = NodeId.Parse(value);
             return id.WithNamespaceIndex(ResolveIndex(session, id.NamespaceIndex));
         }
 
         private static QualifiedName ResolveName(ISession session, XElement node)
         {
-            QualifiedName name = QualifiedName.Parse(node.Attribute("BrowseName")!.Value);
+            var name = QualifiedName.Parse(node.Attribute("BrowseName")!.Value);
             return new QualifiedName(name.Name, ResolveIndex(session, name.NamespaceIndex));
         }
 

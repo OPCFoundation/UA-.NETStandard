@@ -31,8 +31,10 @@ namespace Pumps
         /// <summary>
         /// Adds the sample's Registry and hosted stage.
         /// </summary>
-        public static IOpcUaServerBuilder AddPumpOpenUsd(this IOpcUaServerBuilder builder) =>
-            Stage.Register(builder);
+        public static IOpcUaServerBuilder AddPumpOpenUsd(this IOpcUaServerBuilder builder)
+        {
+            return Stage.Register(builder);
+        }
     }
 
     /// <summary>
@@ -578,7 +580,7 @@ namespace Pumps
                 ValueRank = ValueRanks.Scalar,
                 AccessLevel = access,
                 UserAccessLevel = AccessLevels.CurrentRead,
-                Value = initialValue,
+                Value = initialValue
             };
             pump.AddChild(v);
             v.NodeId = SystemContext.NodeIdFactory.New(SystemContext, v);

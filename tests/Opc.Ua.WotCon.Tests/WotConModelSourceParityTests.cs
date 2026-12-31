@@ -209,7 +209,8 @@ namespace Opc.Ua.WotCon.Tests
                 return document.Root!
                     .Elements(UaNodeSet + "UAVariable")
                     .Single(e => e.Attribute("NodeId")?.Value == id)
-                    .Element(UaNodeSet + "Value")?.Value ?? string.Empty;
+                    .Element(UaNodeSet + "Value")?.Value ??
+                    string.Empty;
             }
 
             Assert.Multiple(() =>

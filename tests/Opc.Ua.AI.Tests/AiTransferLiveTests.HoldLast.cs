@@ -464,10 +464,15 @@ namespace Opc.Ua.AI.Tests
             public Action? BeforeCurrentTarget { get; set; }
             public Func<CancellationToken, ValueTask>? BeforeUnavailable { get; set; }
             public byte[] ResponseBytes { get; } = [0x23, 0x47];
+
             public UsageDataType Usage { get; } = new()
             {
-                UnitKind = "frames", InputUnits = 8, OutputUnits = 2, TotalUnits = 10
+                UnitKind = "frames",
+                InputUnits = 8,
+                OutputUnits = 2,
+                TotalUnits = 10
             };
+
             public SafetyAssessmentDataType[] Safety { get; } =
                 [new SafetyAssessmentDataType { Category = "fixture", Detail = new LocalizedText("en-US", "checked") }];
 
@@ -480,7 +485,10 @@ namespace Opc.Ua.AI.Tests
                 sha256.AppendData([artifact]);
                 return new InferenceAnsweringTarget(deployment, "urn:fixture:local-answer", new BackendModel
                 {
-                    Publisher = "test", Name = "loopback", Version = "1", Digest = sha256.GetHashAndReset(),
+                    Publisher = "test",
+                    Name = "loopback",
+                    Version = "1",
+                    Digest = sha256.GetHashAndReset(),
                     DigestAlgorithm = "SHA-256"
                 }, provenance);
             }

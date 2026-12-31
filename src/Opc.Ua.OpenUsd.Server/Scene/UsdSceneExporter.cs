@@ -215,7 +215,7 @@ namespace Opc.Ua.OpenUsd.Server.Scene
             Dictionary<NodeId, string> attributePaths,
             IReadOnlyDictionary<UsdAttributeState, IReadOnlyList<string>>? connectionPaths)
         {
-            NodeId connectionTypeId = ExpandedNodeId.ToNodeId(
+            var connectionTypeId = ExpandedNodeId.ToNodeId(
                 UsdSceneMaterializer.ConnectionReferenceType, context.NamespaceUris);
             var references = new List<IReference>();
             foreach ((UsdAttribute attribute, UsdAttributeState node) in pending)

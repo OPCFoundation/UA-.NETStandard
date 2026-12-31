@@ -121,8 +121,10 @@ namespace Opc.Ua.WotCon.Server.Observability
                 }
                 m_waiting.AddLast(entry);
                 m_waitingBytes += size;
-                if (m_collecting != null && m_waiting.First!.Value == m_collecting &&
-                    now < m_collecting.Ready && m_collecting.Record.CanBatchWith(record) &&
+                if (m_collecting != null &&
+                    m_waiting.First!.Value == m_collecting &&
+                    now < m_collecting.Ready &&
+                    m_collecting.Record.CanBatchWith(record) &&
                     record.AdditionalBytes <= Limits.RequestBytes - m_collectingBytes)
                 {
                     m_collectingBytes += record.AdditionalBytes;
@@ -263,7 +265,8 @@ namespace Opc.Ua.WotCon.Server.Observability
             foreach (Entry entry in m_waiting)
             {
                 int additional = bytes == 0 ? entry.Record.RequestBytes : entry.Record.AdditionalBytes;
-                if (!head.Record.CanBatchWith(entry.Record) || additional > Limits.RequestBytes - bytes ||
+                if (!head.Record.CanBatchWith(entry.Record) ||
+                    additional > Limits.RequestBytes - bytes ||
                     (entry.Attempts != 0 && entry.Ready > now && entry != head) ||
                     (entry.Attempts == 0 && entry.Admitted >= head.Ready))
                 {
@@ -432,7 +435,8 @@ namespace Opc.Ua.WotCon.Server.Observability
         {
             try
             {
-                return Publication.IsCurrent(m_registry.Current) && WotOtlpHost.Permits(Binding, m_endpoints) &&
+                return Publication.IsCurrent(m_registry.Current) &&
+                    WotOtlpHost.Permits(Binding, m_endpoints) &&
                     ReferenceEquals(m_policy.Authorize(Publication, Binding), m_credentials);
             }
             catch (Exception)
@@ -595,6 +599,7 @@ namespace Opc.Ua.WotCon.Server.Observability
             public int Attempts { get; set; }
             public bool Unknown { get; set; }
             public int Status { get; set; }
+
             public TimeSpan Deadline => FirstSend is { } first && first + m_timeout < AgeLimit
                 ? first + m_timeout : AgeLimit;
 

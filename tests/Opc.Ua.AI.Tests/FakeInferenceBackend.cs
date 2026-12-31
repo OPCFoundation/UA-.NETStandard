@@ -41,16 +41,22 @@ namespace Opc.Ua.AI.Tests
             Name = name;
         }
 
-        /// <summary>Identifies this fake in its own answers.</summary>
+        /// <summary>
+        /// Identifies this fake in its own answers.
+        /// </summary>
         public string Name { get; }
 
         /// <inheritdoc/>
         public InferenceSite Site { get; set; } = InferenceSite.OnServer;
 
-        /// <summary>Whether calls succeed.</summary>
+        /// <summary>
+        /// Whether calls succeed.
+        /// </summary>
         public bool Healthy { get; set; } = true;
 
-        /// <summary>Whether the probe reports the backend as reachable.</summary>
+        /// <summary>
+        /// Whether the probe reports the backend as reachable.
+        /// </summary>
         public bool Reachable { get; set; } = true;
 
         /// <summary>
@@ -65,10 +71,14 @@ namespace Opc.Ua.AI.Tests
         /// </summary>
         public InferenceFinish FailureKind { get; set; } = InferenceFinish.Error;
 
-        /// <summary>Models this fake offers.</summary>
+        /// <summary>
+        /// Models this fake offers.
+        /// </summary>
         public List<BackendModel> Models { get; } = [];
 
-        /// <summary>Everything this fake was asked, in order.</summary>
+        /// <summary>
+        /// Everything this fake was asked, in order.
+        /// </summary>
         public IReadOnlyList<InferenceRequest> Requests => m_requests;
 
         /// <inheritdoc/>

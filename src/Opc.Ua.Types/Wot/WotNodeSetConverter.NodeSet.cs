@@ -391,7 +391,9 @@ namespace Opc.Ua.Wot
             string? portableId = ToPortableNodeId(root.NodeId, nodeSet.NamespaceUris);
             if (portableId is null ||
                 !ExpandedNodeId.TryParse(portableId, out ExpandedNodeId identity) ||
-                identity.ServerIndex != 0 || identity.InnerNodeId.NamespaceIndex != 0 || identity.InnerNodeId.IsNull)
+                identity.ServerIndex != 0 ||
+                identity.InnerNodeId.NamespaceIndex != 0 ||
+                identity.InnerNodeId.IsNull)
             {
                 return Fail("The native type does not have a resolved portable NodeId.");
             }
@@ -512,10 +514,14 @@ namespace Opc.Ua.Wot
                 if (reader.Depth == 1)
                 {
                     inModels = reader.NodeType == XmlNodeType.Element &&
-                        reader.LocalName == "Models" && reader.NamespaceURI == ns;
+                        reader.LocalName == "Models" &&
+                        reader.NamespaceURI == ns;
                 }
-                else if (inModels && reader.Depth == 2 && reader.NodeType == XmlNodeType.Element &&
-                    reader.LocalName == "Model" && reader.NamespaceURI == ns &&
+                else if (inModels &&
+                    reader.Depth == 2 &&
+                    reader.NodeType == XmlNodeType.Element &&
+                    reader.LocalName == "Model" &&
+                    reader.NamespaceURI == ns &&
                     reader.GetAttribute("ModelUri") == owner.ModelUri)
                 {
                     return reader.GetAttribute("PublicationDate");

@@ -565,7 +565,9 @@ namespace Opc.Ua.AI.Server
 
             public bool Writing { get; }
 
-            /// <summary>The Session that opened this handle.</summary>
+            /// <summary>
+            /// The Session that opened this handle.
+            /// </summary>
             public NodeId SessionId { get; }
 
             public long Position { get; set; }

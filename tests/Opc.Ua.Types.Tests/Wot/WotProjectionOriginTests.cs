@@ -34,8 +34,8 @@ namespace Opc.Ua.Types.Tests.Wot
             const string originalLocation =
                 "https://fixture.invalid/catalog/archive/equipment/origin.td.json?edition=2";
             const string originalPointer = "/properties/line~1unit~0#%";
-            const string relativeOrigin = "../../archive/./equipment/origin.td.json?edition=2"
-                + "#/properties/line~1unit~0%23%25";
+            const string relativeOrigin = "../../archive/./equipment/origin.td.json?edition=2" +
+                "#/properties/line~1unit~0%23%25";
             const string provenance = "wot:resolvedFrom";
 
             JsonObject source = Source("https://runtime.invalid/live/");

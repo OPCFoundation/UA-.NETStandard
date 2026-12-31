@@ -256,7 +256,9 @@ namespace Opc.Ua.XRegistry.Server
                 return;
             }
             string text = nodeId.ToString();
-            if (text.Length == 0 || nodeId.ServerIndex != 0 || nodeId.NamespaceIndex != 0 ||
+            if (text.Length == 0 ||
+                nodeId.ServerIndex != 0 ||
+                nodeId.NamespaceIndex != 0 ||
                 ExpandedNodeId.Parse(text) != nodeId)
             {
                 throw new ArgumentException("A NodeId does not round-trip exactly in portable form.", nameof(nodeId));

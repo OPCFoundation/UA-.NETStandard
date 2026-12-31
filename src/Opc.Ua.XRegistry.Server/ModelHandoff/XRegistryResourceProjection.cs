@@ -25,11 +25,16 @@ namespace Opc.Ua.XRegistry.Server
             m_group = group ?? throw new ArgumentNullException(nameof(group));
             m_key = groupKey ?? throw new ArgumentNullException(nameof(groupKey));
             m_nodes = nodes ?? throw new ArgumentNullException(nameof(nodes));
-            if (context.NodeIdFactory is null || context.TypeTable is null ||
-                registryKey is null || registryKey.Role != XRegistryEntityRole.Registry ||
-                groupKey.Role != XRegistryEntityRole.Group || groupKey.Registry != registryKey ||
+            if (context.NodeIdFactory is null ||
+                context.TypeTable is null ||
+                registryKey is null ||
+                registryKey.Role != XRegistryEntityRole.Registry ||
+                groupKey.Role != XRegistryEntityRole.Group ||
+                groupKey.Registry != registryKey ||
                 registry.Xid?.Value != registryKey.Xid ||
-                group.NodeId.IsNull || registry.NodeId.IsNull || !OwnsGroup())
+                group.NodeId.IsNull ||
+                registry.NodeId.IsNull ||
+                !OwnsGroup())
             {
                 throw new ArgumentException("Expected an attached qualified Group and an instance NodeId factory.");
             }
@@ -42,7 +47,10 @@ namespace Opc.Ua.XRegistry.Server
         public ResourceCollectionState AddCollection(
             XRegistryCollectionKey key, NodeId id, QualifiedName browseName)
         {
-            if (key is null || !OwnsGroup() || key.Owner != m_key || string.IsNullOrEmpty(browseName.Name) ||
+            if (key is null ||
+                !OwnsGroup() ||
+                key.Owner != m_key ||
+                string.IsNullOrEmpty(browseName.Name) ||
                 string.IsNullOrEmpty(m_context.NamespaceUris.GetString(browseName.NamespaceIndex)))
             {
                 throw new ArgumentException("Expected a qualified collection of the admitted Group.", nameof(key));
@@ -124,9 +132,13 @@ namespace Opc.Ua.XRegistry.Server
             Func<ResourceState, ResourceVersionsState>? createVersions = null,
             Func<ResourceVersionsState, ResourceState>? createVersion = null)
         {
-            if (placement is null || key is null || collection is null || logical is null ||
+            if (placement is null ||
+                key is null ||
+                collection is null ||
+                logical is null ||
                 placement.LogicalRole != XRegistryEntityRole.LogicalResource ||
-                key.OwningCollection != placement.Collection || exactVersions.IsEmpty)
+                key.OwningCollection != placement.Collection ||
+                exactVersions.IsEmpty)
             {
                 throw new ArgumentException("Expected a private local payload under its admitted collection.");
             }
@@ -141,7 +153,8 @@ namespace Opc.Ua.XRegistry.Server
             var admittedKeys = new HashSet<XRegistryEntityKey>();
             foreach (VersionPlacement row in exactVersions)
             {
-                if (row?.Key is not { Role: XRegistryEntityRole.ExactVersion } exact || exact.Parent != key ||
+                if (row?.Key is not { Role: XRegistryEntityRole.ExactVersion } exact ||
+                    exact.Parent != key ||
                     !admittedKeys.Add(exact))
                 {
                     throw new ArgumentException("Every Version must be unique and owned by this exact Resource.");
@@ -159,7 +172,8 @@ namespace Opc.Ua.XRegistry.Server
             ResourceVersionsState folder = createVersions is null
                 ? logical.AddVersions(m_context, versionsId).Versions!
                 : createVersions(logical);
-            if (!ReferenceEquals(folder.Parent, logical) || !ReferenceEquals(logical.Versions, folder) ||
+            if (!ReferenceEquals(folder.Parent, logical) ||
+                !ReferenceEquals(logical.Versions, folder) ||
                 (createVersions is not null && folder.TypeDefinitionId != versionsType))
             {
                 throw new ArgumentException("Expected the modeled Versions folder owned by the logical Resource.");
@@ -173,10 +187,13 @@ namespace Opc.Ua.XRegistry.Server
                 ResourceState version = createVersion is null
                     ? m_context.CreateInstanceOfResourceType(folder)
                     : createVersion(folder);
-                if (!ReferenceEquals(version.Parent, folder) || version.Versions is not null ||
-                    version.VersionId is not null || (createVersion is not null && version.TypeDefinitionId != type))
+                if (!ReferenceEquals(version.Parent, folder) ||
+                    version.Versions is not null ||
+                    version.VersionId is not null ||
+                    (createVersion is not null && version.TypeDefinitionId != type))
                 {
-                    throw new ArgumentException("Expected a concrete exact Version without a default or nested Versions.");
+                    throw new ArgumentException(
+                        "Expected a concrete exact Version without a default or nested Versions.");
                 }
                 version.TypeDefinitionId = type;
                 PrepareChild(version, row.NodeId, EntityName(row.Key), ReferenceTypeIds.Organizes);
@@ -196,12 +213,17 @@ namespace Opc.Ua.XRegistry.Server
             XRegistryEntityKey key, ResourceCollectionState collection, ResourceState logical,
             NodeId type, QualifiedName browseName)
         {
-            if (!OwnsGroup() || key.Role != XRegistryEntityRole.LogicalResource ||
-                key.OwningCollection is not { } owner || owner.Owner != m_key ||
+            if (!OwnsGroup() ||
+                key.Role != XRegistryEntityRole.LogicalResource ||
+                key.OwningCollection is not { } owner ||
+                owner.Owner != m_key ||
                 collection.CollectionName?.Value != owner.Name ||
                 !Owns(m_group, collection, ReferenceTypeIds.Organizes) ||
-                !ReferenceEquals(logical.Parent, collection) || logical.Versions is not null ||
-                logical.VersionId is not null || logical.TypeDefinitionId != type || logical.Xid is not { } xid)
+                !ReferenceEquals(logical.Parent, collection) ||
+                logical.Versions is not null ||
+                logical.VersionId is not null ||
+                logical.TypeDefinitionId != type ||
+                logical.Xid is not { } xid)
             {
                 throw new ArgumentException("Expected a private logical Resource under its admitted collection.",
                     nameof(logical));
@@ -213,31 +235,37 @@ namespace Opc.Ua.XRegistry.Server
             return xid;
         }
 
-        private bool OwnsGroup() =>
-            m_group.Parent is GroupCollectionState collection &&
-            Owns(m_registry, collection, ReferenceTypeIds.Organizes) &&
-            Owns(collection, m_group, ReferenceTypeIds.Organizes) &&
-            collection.CollectionName?.Value == m_key.OwningCollection!.Name &&
-            m_group.Xid?.Value == m_key.Xid &&
-            m_key.MatchesBrowseName(m_group.BrowseName, m_context.NamespaceUris);
+        private bool OwnsGroup()
+        {
+            return m_group.Parent is GroupCollectionState collection &&
+                Owns(m_registry, collection, ReferenceTypeIds.Organizes) &&
+                Owns(collection, m_group, ReferenceTypeIds.Organizes) &&
+                collection.CollectionName?.Value == m_key.OwningCollection!.Name &&
+                m_group.Xid?.Value == m_key.Xid &&
+                m_key.MatchesBrowseName(m_group.BrowseName, m_context.NamespaceUris);
+        }
 
         private bool Owns(NodeState parent, BaseInstanceState child, NodeId reference)
         {
-            return ReferenceEquals(child.Parent, parent) && child.ReferenceTypeId == reference &&
+            return ReferenceEquals(child.Parent, parent) &&
+                child.ReferenceTypeId == reference &&
                 ReferenceEquals(parent.FindChildWithQualifiedName(m_context, child.BrowseName), child);
         }
 
         private NodeId RequireConcrete(ExpandedNodeId concrete, ExpandedNodeId basis)
         {
-            NodeId type = ExpandedNodeId.ToNodeId(concrete, m_context.NamespaceUris);
-            NodeId baseType = ExpandedNodeId.ToNodeId(basis, m_context.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(concrete, m_context.NamespaceUris);
+            var baseType = ExpandedNodeId.ToNodeId(basis, m_context.NamespaceUris);
             return !type.IsNull && !baseType.IsNull && type != baseType && m_context.TypeTable.IsTypeOf(type, baseType)
                 ? type
                 : throw new ArgumentException("The admitted type must be a strict subtype.", nameof(concrete));
         }
 
-        private QualifiedName EntityName(XRegistryEntityKey key) =>
-            new(key.Identifier, (ushort)m_context.NamespaceUris.GetIndex(XRegistryWellKnown.XRegistryNamespaceUri));
+        private QualifiedName EntityName(XRegistryEntityKey key)
+        {
+            return new(
+                key.Identifier, (ushort)m_context.NamespaceUris.GetIndex(XRegistryWellKnown.XRegistryNamespaceUri));
+        }
 
         private void PrepareChild(BaseInstanceState child, NodeId id, QualifiedName name, NodeId reference)
         {
@@ -251,8 +279,10 @@ namespace Opc.Ua.XRegistry.Server
 
         private void RequireNewId(NodeId id, HashSet<NodeId>? pending = null)
         {
-            if (id.IsNull || string.IsNullOrEmpty(m_context.NamespaceUris.GetString(id.NamespaceIndex)) ||
-                m_nodes.ContainsKey(id) || pending?.Add(id) == false)
+            if (id.IsNull ||
+                string.IsNullOrEmpty(m_context.NamespaceUris.GetString(id.NamespaceIndex)) ||
+                m_nodes.ContainsKey(id) ||
+                pending?.Add(id) == false)
             {
                 throw new ArgumentException("A distinct assigned instance NodeId is required.", nameof(id));
             }
@@ -281,7 +311,8 @@ namespace Opc.Ua.XRegistry.Server
                 }
                 version = null;
                 XRegistryEntityKey? wanted = selection.SelectsDefault ? designatedDefault : selection.Target;
-                if (wanted is null || wanted.Parent != key ||
+                if (wanted is null ||
+                    wanted.Parent != key ||
                     selection.ResolveExisting(wanted, out _) != StatusCodes.Good ||
                     !ReferenceEquals(logical.Versions, folder) ||
                     !versions.TryGetValue(wanted, out ResourceState? candidate) ||

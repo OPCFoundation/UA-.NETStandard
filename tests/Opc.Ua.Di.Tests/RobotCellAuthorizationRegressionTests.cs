@@ -268,8 +268,9 @@ namespace Opc.Ua.Di.Tests
             private async ValueTask<(NodeHandle? Handle, IAsyncNodeManager? Owner)> ResolveRegistryNodeAsync(
                 NodeId id, CancellationToken ct)
             {
-                if (m_registry is { } registry && await registry.GetManagerHandleAsync(id, ct)
-                    .ConfigureAwait(false) is { } handle)
+                if (m_registry is { } registry &&
+                    await registry.GetManagerHandleAsync(id, ct)
+                        .ConfigureAwait(false) is { } handle)
                 {
                     return (handle, registry);
                 }
@@ -304,13 +305,19 @@ namespace Opc.Ua.Di.Tests
                 throw new InvalidOperationException($"Missing {parent.BrowseName}/{browseName}.");
             }
 
-            /// <summary>The real address-space owner.</summary>
+            /// <summary>
+            /// The real address-space owner.
+            /// </summary>
             private readonly RoboticsNodeManager m_manager;
 
-            /// <summary>The offline owner of the real OPC UA base model.</summary>
+            /// <summary>
+            /// The offline owner of the real OPC UA base model.
+            /// </summary>
             private readonly BaseModelNodeManager m_core;
 
-            /// <summary>The real sample configurator.</summary>
+            /// <summary>
+            /// The real sample configurator.
+            /// </summary>
             private global::Robotics.RobotCell? m_cell;
 
             private readonly ITelemetryContext m_telemetry;
@@ -319,7 +326,9 @@ namespace Opc.Ua.Di.Tests
             private StagedOpenUsdHost? m_mount;
             private XRegistryRegistrationNodeManager? m_registry;
 
-            /// <summary>The test-owned monitored-item queue factory.</summary>
+            /// <summary>
+            /// The test-owned monitored-item queue factory.
+            /// </summary>
             private readonly MonitoredItemQueueFactory m_queues;
         }
 

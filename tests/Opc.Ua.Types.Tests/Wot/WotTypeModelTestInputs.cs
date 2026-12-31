@@ -32,9 +32,14 @@ namespace Opc.Ua.Types.Tests.Wot
             };
         }
 
-        /// <summary>The unrelated model namespace.</summary>
+        /// <summary>
+        /// The unrelated model namespace.
+        /// </summary>
         internal const string Other = "urn:example:other";
-        /// <summary>The direct owner namespace.</summary>
+
+        /// <summary>
+        /// The direct owner namespace.
+        /// </summary>
         internal const string Pump = "urn:example:pump";
     }
 }

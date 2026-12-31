@@ -111,7 +111,7 @@ namespace Opc.Ua.OpenUsd.Tests
                 _ = RespondAsync(secure, id, request);
             });
             m_channel.Attach(1, remote);
-            var connection = Mock.Of<ITransportWaitingConnection>(c =>
+            ITransportWaitingConnection connection = Mock.Of<ITransportWaitingConnection>(c =>
                 c.EndpointUrl == url && c.ServerUri == endpoint.Server!.ApplicationUri && c.Handle == local);
             ClientSession session = await m_client.SessionFactory.CreateAsync(m_client.Config, connection,
                 new ConfiguredEndpoint(null!, endpoint), false, false, "Stage", m_client.SessionTimeout,
@@ -153,8 +153,10 @@ namespace Opc.Ua.OpenUsd.Tests
         private readonly ITelemetryContext m_telemetry = NUnitTelemetryContext.Create();
         private readonly ClientFixture m_client = new(NUnitTelemetryContext.Create());
         private readonly string m_listenerId = Guid.NewGuid().ToString("N");
+
         private readonly DirectoryInfo m_directory = Directory.CreateDirectory(
             Path.Combine(Path.GetTempPath(), "usd-pki-" + Guid.NewGuid().ToString("N")));
+
         private TransportListenerSettings m_settings = null!;
         private ITransportListenerCallback m_callback = null!;
         private TcpServerChannel? m_channel;

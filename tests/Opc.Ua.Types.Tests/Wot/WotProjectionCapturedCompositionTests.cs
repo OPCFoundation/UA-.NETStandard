@@ -201,7 +201,9 @@ namespace Opc.Ua.Types.Tests.Wot
             JsonObject unused = ScalarThing("urn:fixture:unused");
             unused["links"] = new JsonArray(new JsonObject
             {
-                ["rel"] = "wot:resolvedSource", ["href"] = "./unavailable.json", ["wot:sourceDigest"] = replayDigest
+                ["rel"] = "wot:resolvedSource",
+                ["href"] = "./unavailable.json",
+                ["wot:sourceDigest"] = replayDigest
             });
             captures.Add(Capture(unusedUri, unused, out string unusedDigest));
             const string cycleHref = "./selected.json";
@@ -243,7 +245,8 @@ namespace Opc.Ua.Types.Tests.Wot
             var resolver = new WotProjectionResolver(sources.Object,
                 new WotNodeSetConverterOptions
                 {
-                    ProjectionFormProvider = forms.Object, MaxResolverDepth = scenario == "limitedDepth" ? 1 : 16
+                    ProjectionFormProvider = forms.Object,
+                    MaxResolverDepth = scenario == "limitedDepth" ? 1 : 16
                 });
 
             WotConversionResult<WotDocument> result = await resolver
@@ -326,9 +329,13 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             return new JsonObject
             {
-                ["@context"] = Context(), ["@type"] = "Thing", ["id"] = id, ["title"] = "Captured sensor",
+                ["@context"] = Context(),
+                ["@type"] = "Thing",
+                ["id"] = id,
+                ["title"] = "Captured sensor",
                 ["version"] = new JsonObject { ["instance"] = "7" },
-                ["security"] = "anonymous", ["securityDefinitions"] = Security(),
+                ["security"] = "anonymous",
+                ["securityDefinitions"] = Security(),
                 ["properties"] = new JsonObject
                 {
                     ["reading"] = new JsonObject { ["type"] = "string", ["const"] = reading }
@@ -340,7 +347,9 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             var entry = new JsonObject
             {
-                ["wot:sourceName"] = alias, ["href"] = href, ["type"] = "application/td+json",
+                ["wot:sourceName"] = alias,
+                ["href"] = href,
+                ["type"] = "application/td+json",
                 ["wot:compatibilityLine"] = CaptureLine
             };
             if (digest is not null)
@@ -355,7 +364,7 @@ namespace Opc.Ua.Types.Tests.Wot
             bool differentRevision = false)
         {
             byte[] bytes = Encoding.UTF8.GetBytes(source.ToJsonString() + "\t");
-            ByteString hash = ByteString.From(Hash(bytes).AsSpan());
+            var hash = ByteString.From(Hash(bytes).AsSpan());
             digest = "sha-256:" + hash.ToHexString().ToLowerInvariant();
             string id = source["id"]!.GetValue<string>();
             var pin = new WotCapturedThingPin(id + ":authority", id, "7", WotSourceVersionProfile.Incremental,

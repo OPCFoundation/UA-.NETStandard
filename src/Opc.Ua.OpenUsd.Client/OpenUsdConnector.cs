@@ -380,8 +380,9 @@ namespace Opc.Ua.OpenUsd.Client
                     info.Bindings.Add(await ReadLiveBindingAsync(info, childId, bp, intent, ct).ConfigureAwait(false));
                 }
                 else if (typeDef == m_componentTypeId ||
-                    (!typeDef.IsNull && await m_session.NodeCache.IsTypeOfAsync(typeDef, m_componentTypeId, ct)
-                        .ConfigureAwait(false)))
+                    (!typeDef.IsNull &&
+                        await m_session.NodeCache.IsTypeOfAsync(typeDef, m_componentTypeId, ct)
+                            .ConfigureAwait(false)))
                 {
                     Dictionary<string, NodeId> cp = await ChildrenByNameAsync(childId, ct)
                         .ConfigureAwait(false);
@@ -403,7 +404,8 @@ namespace Opc.Ua.OpenUsd.Client
                         BindingDefinitionId = await ReadGuidAsync(cp, "BindingDefinitionId", ct)
                             .ConfigureAwait(false)
                     };
-                    if (cp.ContainsKey("ComponentServerUri") || cp.ContainsKey("ComponentEndpointUrl") ||
+                    if (cp.ContainsKey("ComponentServerUri") ||
+                        cp.ContainsKey("ComponentEndpointUrl") ||
                         cp.ContainsKey("ComponentExpandedNodeId"))
                     {
                         await ReadRemoteComponentAsync(c, ct).ConfigureAwait(false);
@@ -493,9 +495,11 @@ namespace Opc.Ua.OpenUsd.Client
                     else
                     {
                         binding.SourceEngineeringUnits =
-                            await ReadEuInformationAsync(properties, "SourceEngineeringUnits", ct).ConfigureAwait(false);
+                            await ReadEuInformationAsync(properties, "SourceEngineeringUnits", ct)
+                                .ConfigureAwait(false);
                         binding.TargetEngineeringUnits =
-                            await ReadEuInformationAsync(properties, "TargetEngineeringUnits", ct).ConfigureAwait(false);
+                            await ReadEuInformationAsync(properties, "TargetEngineeringUnits", ct)
+                                .ConfigureAwait(false);
                     }
                     await ReadQualifiedLiveMetadataAsync(binding, telemetryProperties, ct).ConfigureAwait(false);
                 }
@@ -640,7 +644,7 @@ namespace Opc.Ua.OpenUsd.Client
                 {
                     continue;
                 }
-                var id = ExpandedNodeId.ToNodeId(t.TargetId, m_session.NamespaceUris);
+                NodeId id = ExpandedNodeId.ToNodeId(t.TargetId, m_session.NamespaceUris);
                 if (!id.IsNull && await IsVariableAsync(id, ct).ConfigureAwait(false))
                 {
                     matches.Add(id);

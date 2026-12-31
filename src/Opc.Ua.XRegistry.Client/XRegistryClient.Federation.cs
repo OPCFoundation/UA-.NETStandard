@@ -362,8 +362,10 @@ namespace Opc.Ua.XRegistry.Client
                     StatusCodes.BadBrowseNameDuplicated, "Collection ownership is ambiguous.");
             }
             ReferenceDescription reference = references[0];
-            if (reference.IsForward || reference.ReferenceTypeId != ReferenceTypeIds.Organizes ||
-                reference.NodeClass != NodeClass.Object || reference.NodeId.ServerIndex != 0)
+            if (reference.IsForward ||
+                reference.ReferenceTypeId != ReferenceTypeIds.Organizes ||
+                reference.NodeClass != NodeClass.Object ||
+                reference.NodeId.ServerIndex != 0)
             {
                 throw new ServiceResultException(
                     StatusCodes.BadNodeClassInvalid, "The collection owner has an invalid role or application.");
@@ -403,9 +405,10 @@ namespace Opc.Ua.XRegistry.Client
                     StatusCodes.BadTypeMismatch,
                     "The federation Object does not have the required xRegistry/FileType role.");
             }
-            if (concrete && await session.ReadNodeAsync(
+            if (concrete &&
+                await session.ReadNodeAsync(
                     ResolveFederationNode(session, types[0].NodeId), cancellationToken).ConfigureAwait(false)
-                is not ObjectTypeNode { IsAbstract: false })
+                    is not ObjectTypeNode { IsAbstract: false })
             {
                 throw new ServiceResultException(
                     StatusCodes.BadTypeMismatch, "The federation Object requires a concrete TypeDefinition.");
@@ -440,7 +443,8 @@ namespace Opc.Ua.XRegistry.Client
                 {
                     continue;
                 }
-                if (reference.NodeClass != nodeClass || reference.NodeId.ServerIndex != 0 ||
+                if (reference.NodeClass != nodeClass ||
+                    reference.NodeId.ServerIndex != 0 ||
                     (!includeSubtypes && (!reference.IsForward || reference.ReferenceTypeId != referenceType)))
                 {
                     throw new ServiceResultException(

@@ -72,7 +72,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                         session, parent, ReferenceTypeIds.Organizes, ct).ConfigureAwait(false);
                     Assert.That(groups.Count, Is.EqualTo(1));
                     Assert.That(groups[0].BrowseName, Is.EqualTo(sharedName));
-                    NodeId group = ExpandedNodeId.ToNodeId(groups[0].NodeId, session.NamespaceUris);
+                    var group = ExpandedNodeId.ToNodeId(groups[0].NodeId, session.NamespaceUris);
                     ArrayOf<ReferenceDescription> properties = await BrowseAssetWireAsync(
                         session, group, ReferenceTypeIds.HasProperty, ct).ConfigureAwait(false);
                     ReferenceDescription xid = properties.ToList()
@@ -145,7 +145,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                     .Single(item => item.BrowseName == new QualifiedName(name, model));
                 Assert.That(ExpandedNodeId.ToNodeId(document.TypeDefinition, session.NamespaceUris),
                     Is.EqualTo(Ua.ObjectTypeIds.FileType));
-                NodeId id = ExpandedNodeId.ToNodeId(document.NodeId, session.NamespaceUris);
+                var id = ExpandedNodeId.ToNodeId(document.NodeId, session.NamespaceUris);
                 ArrayOf<ReferenceDescription> properties = await BrowseAssetWireAsync(
                     session, id, ReferenceTypeIds.HasProperty, ct).ConfigureAwait(false);
                 ArrayOf<ReferenceDescription> methods = await BrowseAssetWireAsync(
@@ -175,7 +175,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                 Assert.That(size, Is.GreaterThan(7ul));
                 var file = new FileTypeClient(session, id, telemetry);
                 byte[] before = await DownloadAsync().ConfigureAwait(false);
-                using JsonDocument parsed = JsonDocument.Parse(before);
+                using var parsed = JsonDocument.Parse(before);
                 JsonElement root = parsed.RootElement;
                 Assert.That(root.ValueKind, Is.EqualTo(JsonValueKind.Object));
                 if (name == "Model")

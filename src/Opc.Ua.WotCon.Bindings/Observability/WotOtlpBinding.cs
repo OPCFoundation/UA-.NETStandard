@@ -80,13 +80,15 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                 using var validation = new HttpRequestMessage();
                 foreach (KeyValuePair<string, string> header in headers)
                 {
-                    if (string.IsNullOrEmpty(header.Key) || header.Value == null ||
+                    if (string.IsNullOrEmpty(header.Key) ||
+                        header.Value == null ||
                         header.Key.Equals("Authorization", StringComparison.OrdinalIgnoreCase) ||
                         header.Key.Equals("Proxy-Authorization", StringComparison.OrdinalIgnoreCase) ||
                         header.Key.Equals("Cookie", StringComparison.OrdinalIgnoreCase) ||
                         header.Key.Equals("Host", StringComparison.OrdinalIgnoreCase) ||
                         header.Key.Equals("Transfer-Encoding", StringComparison.OrdinalIgnoreCase) ||
-                        header.Value.IndexOfAny(['\r', '\n', '\0']) >= 0 || captured.ContainsKey(header.Key))
+                        header.Value.IndexOfAny(['\r', '\n', '\0']) >= 0 ||
+                        captured.ContainsKey(header.Key))
                     {
                         throw new FormatException($"Invalid additional request header on receiver '{Name}'.");
                     }
@@ -205,8 +207,10 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                 throw new FormatException("Expected the Export scenario and root obs:mode 'delivery'.");
             }
             JsonElement exports = Get(root, "exports");
-            if (exports.ValueKind != JsonValueKind.Array || exports.GetArrayLength() != 1 ||
-                root.ContainsKey("record") || root.ContainsKey("replay"))
+            if (exports.ValueKind != JsonValueKind.Array ||
+                exports.GetArrayLength() != 1 ||
+                root.ContainsKey("record") ||
+                root.ContainsKey("replay"))
             {
                 throw new FormatException("Expected one obs:exports entry and no recording or replay.");
             }
@@ -251,8 +255,10 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
                 url.IndexOfAny(['?', '#', '{', '}', '\\']) >= 0 ||
                 !Uri.TryCreate(url, UriKind.Absolute, out Uri? uri) ||
-                !uri.IsWellFormedOriginalString() || uri.Scheme != Uri.UriSchemeHttps ||
-                uri.Authority.Length == 0 || uri.UserInfo.Length != 0 ||
+                !uri.IsWellFormedOriginalString() ||
+                uri.Scheme != Uri.UriSchemeHttps ||
+                uri.Authority.Length == 0 ||
+                uri.UserInfo.Length != 0 ||
                 url.StartsWith("https://@", StringComparison.OrdinalIgnoreCase))
             {
                 throw new FormatException("Expected an HTTPS address without user information or parameters.");
@@ -262,8 +268,9 @@ namespace Opc.Ua.WotCon.Bindings.Observability
                 : new Dictionary<string, JsonElement>(StringComparer.Ordinal);
             foreach (string key in settings.Keys)
             {
-                if (!IsDeliveryLimit(key) && key is not ("maxDepth" or "maxSelections" or "snapshotValidityMs" or
-                    "maxPending" or "maxIdentifiers" or "pendingTimeoutMs" or "replayWindowMs"))
+                if (!IsDeliveryLimit(key) &&
+                    key is not ("maxDepth" or "maxSelections" or "snapshotValidityMs" or
+                        "maxPending" or "maxIdentifiers" or "pendingTimeoutMs" or "replayWindowMs"))
                 {
                     throw new FormatException("Unknown observability setting.");
                 }
@@ -420,7 +427,8 @@ namespace Opc.Ua.WotCon.Bindings.Observability
             {
                 return fallback;
             }
-            return node.ValueKind == JsonValueKind.Number && node.TryGetInt32(out int value) &&
+            return node.ValueKind == JsonValueKind.Number &&
+                node.TryGetInt32(out int value) &&
                 (key == "maxRetries" ? value is >= 0 and < int.MaxValue : value > 0)
                 ? value
                 : throw new FormatException($"Unsupported value for '{key}'.");

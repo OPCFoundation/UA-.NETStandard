@@ -136,8 +136,8 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(provider.GetRequiredService<IVisionModelProvider>(), Is.SameAs(family.Object));
                 Assert.That(manager.FindPredefinedNode<NodeState>(new NodeId(
                     "NeutralProvider",
-                    manager.SystemContext.NamespaceUris.GetIndexOrAppend(RecordingDiProvider.NamespaceUri)))
-                    ?.SymbolicName, Is.EqualTo(ownsDi ? "NeutralProvider" : null));
+                    manager.SystemContext.NamespaceUris.GetIndexOrAppend(RecordingDiProvider.NamespaceUri)))?
+                    .SymbolicName, Is.EqualTo(ownsDi ? "NeutralProvider" : null));
             });
             family.Verify(model => model.AddPredefinedNodes(
                 It.IsAny<NodeStateCollection>(), It.IsAny<ISystemContext>()), Times.Once);
@@ -573,7 +573,6 @@ namespace Opc.Ua.Vision.Tests
             {
                 return new ValueTask<ServiceResult>(ServiceResult.Good);
             }
-
 
             public ValueTask<ServiceResult> SubmitCorrectionAsync(
                 VisionSubmitCorrectionRequest request, CancellationToken cancellationToken)

@@ -440,13 +440,13 @@ namespace Opc.Ua.Vision.Tests
                 };
                 if (!sensorNodeId.IsNull)
                 {
-                    var sensor = PropertyState<NodeId>.With<VariantBuilder>(pipeline);
+                    PropertyState<NodeId> sensor = PropertyState<NodeId>.With<VariantBuilder>(pipeline);
                     sensor.Value = sensorNodeId;
                     pipeline.Sensor = sensor;
                 }
                 if (!deploymentNodeId.IsNull)
                 {
-                    var deployment = PropertyState<NodeId>.With<VariantBuilder>(pipeline);
+                    PropertyState<NodeId> deployment = PropertyState<NodeId>.With<VariantBuilder>(pipeline);
                     deployment.Value = deploymentNodeId;
                     pipeline.Deployment = deployment;
                 }

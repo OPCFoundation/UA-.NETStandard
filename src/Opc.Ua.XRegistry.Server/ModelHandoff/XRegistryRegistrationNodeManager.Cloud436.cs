@@ -43,18 +43,22 @@ namespace Opc.Ua.XRegistry.Server
 
         private GroupCollectionState? FindMountedGroupCollection(XRegistryCollectionKey key)
         {
-            return m_mountedGroups is { } mounted && mounted.TryGetValue(key, out NodeId id) &&
+            return m_mountedGroups is { } mounted &&
+                mounted.TryGetValue(key, out NodeId id) &&
                 Find(id) is GroupCollectionState { Parent: RegistryState registry } collection &&
-                ReferenceEquals(registry, m_registry) && collection.ReferenceTypeId == ReferenceTypeIds.Organizes &&
+                ReferenceEquals(registry, m_registry) &&
+                collection.ReferenceTypeId == ReferenceTypeIds.Organizes &&
                 collection.BrowseName == new QualifiedName(key.Name, registry.BrowseName.NamespaceIndex) &&
                 collection.CollectionName?.Value == key.Name
                     ? collection
                     : null;
         }
 
-        private NodeId MountedEntityNodeId(XRegistryEntityKey key, string suffix = "") =>
-            new("xregistry-local/" + Uri.EscapeDataString(m_registryId) + key.Xid + suffix,
+        private NodeId MountedEntityNodeId(XRegistryEntityKey key, string suffix = "")
+        {
+            return new("xregistry-local/" + Uri.EscapeDataString(m_registryId) + key.Xid + suffix,
                 m_registry!.NodeId.NamespaceIndex);
+        }
 
         private static string[] RegistrationNamespaces(XRegistryServerOptions? options)
         {
@@ -76,7 +80,8 @@ namespace Opc.Ua.XRegistry.Server
         private static void ValidateMountedInstance(RegistryState registry)
         {
             if (registry.GetType() == typeof(RegistryState) ||
-                registry.Parent is not BaseObjectState || registry.ReferenceTypeId != ReferenceTypeIds.HasComponent)
+                registry.Parent is not BaseObjectState ||
+                registry.ReferenceTypeId != ReferenceTypeIds.HasComponent)
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
                     "The mounted Registry must be a generated concrete facility component.");
@@ -86,9 +91,11 @@ namespace Opc.Ua.XRegistry.Server
         private void BindMountedRegistry(XRegistryRegistrationMount mount, ushort namespaceIndex)
         {
             NodeId type = RequireRegistrationType(mount.RegistryType, ObjectTypeIds.RegistryType);
-            NodeId id = ExpandedNodeId.ToNodeId(mount.RegistryNodeId, SystemContext.NamespaceUris);
-            if (id.IsNull || Find(id) is not RegistryState registry ||
-                id.NamespaceIndex != namespaceIndex || registry.BrowseName.NamespaceIndex != namespaceIndex ||
+            var id = ExpandedNodeId.ToNodeId(mount.RegistryNodeId, SystemContext.NamespaceUris);
+            if (id.IsNull ||
+                Find(id) is not RegistryState registry ||
+                id.NamespaceIndex != namespaceIndex ||
+                registry.BrowseName.NamespaceIndex != namespaceIndex ||
                 registry.TypeDefinitionId != type ||
                 registry.Parent is not BaseObjectState facility ||
                 !ReferenceEquals(Find(facility.NodeId), facility) ||
@@ -97,9 +104,12 @@ namespace Opc.Ua.XRegistry.Server
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
                     "The mounted Registry must be the configured concrete component of an owned facility.");
             }
-            if (registry.RegistryId?.Value != m_registryId || registry.Xid?.Value != m_registryKey.Xid ||
-                registry.SpecVersion?.Value != m_specVersion || registry.Epoch is null ||
-                registry.Capabilities is null || registry.Model is null)
+            if (registry.RegistryId?.Value != m_registryId ||
+                registry.Xid?.Value != m_registryKey.Xid ||
+                registry.SpecVersion?.Value != m_specVersion ||
+                registry.Epoch is null ||
+                registry.Capabilities is null ||
+                registry.Model is null)
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
                     "The mounted Registry must supply its committed identity, edition, Epoch and Registry files.");
@@ -122,9 +132,11 @@ namespace Opc.Ua.XRegistry.Server
                 var browseName = new QualifiedName(name, namespaceIndex);
                 if (registry.FindChild(SystemContext, browseName) is not GroupCollectionState collection ||
                     !ReferenceEquals(collection.Parent, registry) ||
-                    collection.BrowseName != browseName || collection.CollectionName?.Value != key.Name ||
+                    collection.BrowseName != browseName ||
+                    collection.CollectionName?.Value != key.Name ||
                     collection.ReferenceTypeId != ReferenceTypeIds.Organizes ||
-                    collection.NodeId.IsNull || !ReferenceEquals(Find(collection.NodeId), collection) ||
+                    collection.NodeId.IsNull ||
+                    !ReferenceEquals(Find(collection.NodeId), collection) ||
                     !groups.TryAdd(key, collection.NodeId))
                 {
                     throw new ServiceResultException(StatusCodes.BadConfigurationError,
@@ -146,14 +158,17 @@ namespace Opc.Ua.XRegistry.Server
 
         private NodeId RequireRegistrationType(ExpandedNodeId declaration, ExpandedNodeId basis)
         {
-            NodeId type = ExpandedNodeId.ToNodeId(declaration, SystemContext.NamespaceUris);
-            NodeId baseType = ExpandedNodeId.ToNodeId(basis, SystemContext.NamespaceUris);
-            if (type.IsNull || baseType.IsNull || type == baseType ||
+            var type = ExpandedNodeId.ToNodeId(declaration, SystemContext.NamespaceUris);
+            var baseType = ExpandedNodeId.ToNodeId(basis, SystemContext.NamespaceUris);
+            if (type.IsNull ||
+                baseType.IsNull ||
+                type == baseType ||
                 Find(type) is not BaseObjectTypeState { IsAbstract: false } ||
                 !SystemContext.TypeTable.IsTypeOf(type, baseType))
             {
                 throw new ServiceResultException(
-                    StatusCodes.BadConfigurationError, $"Registration requires an owned concrete subtype of '{basis}'.");
+                    StatusCodes.BadConfigurationError,
+                        $"Registration requires an owned concrete subtype of '{basis}'.");
             }
             return type;
         }
@@ -171,8 +186,10 @@ namespace Opc.Ua.XRegistry.Server
             }
         }
 
-        private NodeId NextInstanceId() =>
-            new(m_nextInstanceId++, (ushort)SystemContext.NamespaceUris.GetIndex(m_namespaceUri));
+        private NodeId NextInstanceId()
+        {
+            return new(m_nextInstanceId++, (ushort)SystemContext.NamespaceUris.GetIndex(m_namespaceUri));
+        }
 
         private void AttachRegistrationGroup(string groupId, GroupState group)
         {
@@ -223,7 +240,8 @@ namespace Opc.Ua.XRegistry.Server
                 placement, key, collection, logical, NextInstanceId(), NextInstanceId(),
                 [new(exactKey, NextInstanceId())], designatedDefault: null);
             if (result.ResolveExisting(XRegistryVersionSelection.ForExact(key, versionId), out ResourceState? exact) !=
-                StatusCodes.Good || exact is null)
+                StatusCodes.Good ||
+                exact is null)
             {
                 collection.RemoveChild(logical);
                 throw new InvalidOperationException("The exact Version did not attach to its native Versions folder.");

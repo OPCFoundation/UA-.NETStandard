@@ -457,7 +457,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
 
                     // Clear and publish again: nothing should be enqueued.
                     while (received.TryDequeue(out _))
-                    { }
+                    {
+                    }
 
                     IWotBindingChannel publisher2 = await registry.OpenChannelAsync(write).ConfigureAwait(false);
                     await using (publisher2.ConfigureAwait(false))

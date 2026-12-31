@@ -66,7 +66,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                 ReferenceDescription collection = collections.Single(reference => reference.BrowseName == name);
                 Assert.That(collection.TypeDefinition,
                     Is.EqualTo(new ExpandedNodeId(new NodeId(collectionType, binding))));
-                XRegistryCollectionKey key = XRegistryCollectionKey.ForGroups(scope, family);
+                var key = XRegistryCollectionKey.ForGroups(scope, family);
                 NodeId selected = await manager.FindGroupCollectionIdAsync(key).ConfigureAwait(false);
                 Assert.That(collection.NodeId, Is.EqualTo(new ExpandedNodeId(selected)));
                 ReferenceDescription group = (await BrowseMountedAsync(
@@ -155,12 +155,15 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
         }
 
         private static GroupCollectionState GetFixtureCollection(
-            OpenUsdArtifactRegistryState registry, ISystemContext context, string name) =>
-            AllChildren(context, registry).OfType<GroupCollectionState>()
+            OpenUsdArtifactRegistryState registry, ISystemContext context, string name)
+        {
+            return AllChildren(context, registry).OfType<GroupCollectionState>()
                 .Single(collection => collection.CollectionName!.Value == name);
+        }
 
-        private static XRegistryServerOptions FixtureMountOptions(NodeSource nodes) =>
-            new()
+        private static XRegistryServerOptions FixtureMountOptions(NodeSource nodes)
+        {
+            return new()
             {
                 RegistryNamespaceUri = OpenUsd.Namespaces.OpenUSD,
                 RegistryId = kOpenUsdRegistry,
@@ -171,6 +174,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                     new ExpandedNodeId(97u, OpenUsd.Namespaces.OpenUSD),
                     [kAssetGroups, kPluginGroups])
             };
+        }
 
         private static NodeStateCollection BuildFixtureFacility(
             ISystemContext context,

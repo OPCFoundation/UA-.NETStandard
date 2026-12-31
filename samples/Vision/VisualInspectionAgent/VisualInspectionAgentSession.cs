@@ -3,6 +3,7 @@
 
 using System;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Logging;
@@ -129,8 +130,8 @@ namespace Vision.VisualInspectionAgent
 
         public async ValueTask DisposeAsync()
         {
-            await using var application = m_application.ConfigureAwait(false);
-            await using var session = Session.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable application = m_application.ConfigureAwait(false);
+            await using ConfiguredAsyncDisposable session = Session.ConfigureAwait(false);
             await Streaming.DisposeAsync().ConfigureAwait(false);
             await Session.CloseAsync(CancellationToken.None).ConfigureAwait(false);
         }

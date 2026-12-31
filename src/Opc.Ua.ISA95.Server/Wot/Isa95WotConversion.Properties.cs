@@ -131,7 +131,8 @@ namespace Opc.Ua.ISA95.Server.Wot
                 !payload.TryGetTypeBinding(string.Empty, out WotPayloadTypeBinding? binding) ||
                 binding.TypeInfo.ValueRank != ValueRanks.Scalar ||
                 schema.TryGetProperty("uav:arrayDimensions", out _) ||
-                schema.TryGetProperty("properties", out _) || Resolve(binding.DataTypeId).IsNull)
+                schema.TryGetProperty("properties", out _) ||
+                Resolve(binding.DataTypeId).IsNull)
             {
                 throw new FormatException("A concrete scalar DataType and compatible rank are required.");
             }

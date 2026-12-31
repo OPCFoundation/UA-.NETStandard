@@ -152,7 +152,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
                 }
                 """;
 
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "resource-one", WoTDocumentKindEnum.ThingDescription, Encoding.UTF8.GetBytes(document));
 
             Assert.That(request.ProjectedAffordances.Count, Is.EqualTo(1));

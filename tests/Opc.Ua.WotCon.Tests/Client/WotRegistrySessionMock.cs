@@ -374,7 +374,7 @@ namespace Opc.Ua.WotCon.Tests.Client
                 AddEdge(registry, groups, Ua.ReferenceTypeIds.Organizes);
                 foreach (GroupState group in m_groups.Values)
                 {
-                    if ((group.Kind == WoTDocumentKindEnum.ThingModel) != model)
+                    if (group.Kind == WoTDocumentKindEnum.ThingModel != model)
                     {
                         continue;
                     }

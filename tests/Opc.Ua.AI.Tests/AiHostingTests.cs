@@ -381,7 +381,7 @@ namespace Opc.Ua.AI.Tests
         {
             OpcUaServerNodeManagerRegistration registration = provider.GetServices<OpcUaServerNodeManagerRegistration>()
                 .Single(item => item.AsyncFactory is AINodeManagerFactory);
-            var server = AIServerTestHarness.CreateServer();
+            Mock<IServerInternal> server = AIServerTestHarness.CreateServer();
             var manager = (AINodeManager)await registration.AsyncFactory!
                 .CreateAsync(server.Object.AsNodeProviderContext(), null!).ConfigureAwait(false);
             await manager.CreateAddressSpaceAsync(new Dictionary<NodeId, IList<IReference>>()).ConfigureAwait(false);

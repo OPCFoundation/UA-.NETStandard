@@ -188,8 +188,10 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
         private static XRegistryLocalGroupRequest FixtureGroupRequest =>
             new(XRegistryCollectionKey.ForGroups(AssetRegistry, kAssetGroups), kSharedGroup);
 
-        private static string FixtureGroupManifestEntry(XRegistryLocalGroupRequest request, XRegistryEntityKey group) =>
-            $"group\t{group.Xid}\t{request.SourceIdentity}";
+        private static string FixtureGroupManifestEntry(XRegistryLocalGroupRequest request, XRegistryEntityKey group)
+        {
+            return $"group\t{group.Xid}\t{request.SourceIdentity}";
+        }
 
         private sealed class FixtureGroupDomain(bool revoke = false) : IXRegistryLocalGroupDomain
         {
@@ -202,25 +204,33 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             {
                 AuthorizationChecks++;
                 return new ValueTask<XRegistryLocalGroupGrant?>(
-                    revision.Registry == AssetRegistry && request == FixtureGroupRequest &&
-                        (!revoke || AuthorizationChecks == 1)
+                    revision.Registry == AssetRegistry &&
+                    request == FixtureGroupRequest &&
+                    (!revoke || AuthorizationChecks == 1)
                         ? new XRegistryLocalGroupGrant(kFixtureGroupAuthority, "fixture-create-asset-container")
                         : null);
             }
 
             public ByteString ComposeManifest(
-                XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group) =>
-                ByteString.From(Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(current.Manifest.Span.ToArray()) +
-                    "\n" + FixtureGroupManifestEntry(request, group)));
+                XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group)
+            {
+                return ByteString.From(Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(current.Manifest.Span.ToArray()) +
+                    "\n" +
+                    FixtureGroupManifestEntry(request, group)));
+            }
 
             public bool MatchesManifest(
-                XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group) =>
-                Encoding.UTF8.GetString(current.Manifest.Span.ToArray()).Split('\n')
+                XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group)
+            {
+                return Encoding.UTF8.GetString(current.Manifest.Span.ToArray()).Split('\n')
                     .Contains(FixtureGroupManifestEntry(request, group), StringComparer.Ordinal);
+            }
 
-            public XRegistryLocalGroupPlacement GetPlacement(XRegistryCollectionKey groups) =>
-                new(Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdAssetGroupType,
+            public XRegistryLocalGroupPlacement GetPlacement(XRegistryCollectionKey groups)
+            {
+                return new(Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdAssetGroupType,
                     [("usdassets", Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdAssetCollectionType)]);
+            }
 
             public GroupState CreateGroup(
                 ISystemContext context, GroupCollectionState parent, XRegistryLocalGroupRequest request)

@@ -4,6 +4,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Opc.Ua.Export;
@@ -221,7 +223,7 @@ namespace Opc.Ua.Types.Tests.Wot
                 // Public export assigns all header residue to partition zero. Enter the real assembly
                 // step with both verified documents so neither claim is lost before conflict checking.
                 const string method = "AssembleTypeModelDocuments";
-                var assemble = typeof(WotNodeSetConverter).GetMethod(method,
+                MethodInfo assemble = typeof(WotNodeSetConverter).GetMethod(method,
                     System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
                     ?? throw new MissingMethodException(nameof(WotNodeSetConverter), method);
                 return (WotConversionResult<WotDocumentSet>)assemble.Invoke(null,
@@ -233,7 +235,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
             static WotDocumentSetEntry WithClaim(WotDocumentSetEntry entry, string id, string revision)
             {
-                var root = System.Text.Json.Nodes.JsonNode.Parse(entry.Document.Utf8Json.Span)!.AsObject();
+                JsonObject root = System.Text.Json.Nodes.JsonNode.Parse(entry.Document.Utf8Json.Span)!.AsObject();
                 root["id"] = id;
                 root["version"] = new System.Text.Json.Nodes.JsonObject { ["model"] = revision };
                 return new WotDocumentSetEntry(entry.Href, WotDocument.Parse(WotTestData.Utf8(root.ToJsonString())));
@@ -316,6 +318,7 @@ namespace Opc.Ua.Types.Tests.Wot
         private const string PumpType = "nsu=" + Pump + ";i=1001";
         private const string OtherId = "urn:opcua:wot:model:urn%3Aexample%3Aother:i=1001";
         private static readonly string[] s_documentHrefs = ["main", "main-device", "main-pump", "main-pump-part"];
+
         private static readonly string?[] s_documentIds =
             ["urn:opcua:wot:model:urn%3Aexample%3Apump:i=1001", OtherId, null, null];
     }

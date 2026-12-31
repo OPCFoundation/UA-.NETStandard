@@ -64,7 +64,7 @@ namespace Opc.Ua.AI.Tests
             foreach ((string property, uint typeId, string expected) in s_deploymentEnums)
             {
                 NodeId id = fields[property];
-                NodeId type = new NodeId(typeId, ns);
+                var type = new NodeId(typeId, ns);
                 Assert.That(await ReadAsync(id, Attributes.DataType).ConfigureAwait(false),
                     Is.EqualTo(Variant.From(type)), property);
                 Variant number = await ReadAsync(id).ConfigureAwait(false);

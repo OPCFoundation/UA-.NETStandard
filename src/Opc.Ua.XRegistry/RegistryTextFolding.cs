@@ -189,7 +189,7 @@ namespace Opc.Ua.XRegistry
             ReadOnlySpan<int> table = s_unicodeMappings;
             const int width = 4;
             int first = 0;
-            int last = table.Length / width - 1;
+            int last = (table.Length / width) - 1;
             while (first <= last)
             {
                 int middle = first + ((last - first) / 2);
@@ -230,7 +230,8 @@ namespace Opc.Ua.XRegistry
             public bool Equals(string? x, string? y)
             {
                 return ReferenceEquals(x, y) ||
-                    (x is not null && y is not null &&
+                    (x is not null &&
+                        y is not null &&
                         string.Equals(FoldUnicode(x), FoldUnicode(y), StringComparison.Ordinal));
             }
 

@@ -273,7 +273,8 @@ namespace Opc.Ua.Client.Tests
             session.Verify(s => s.CreateMonitoredItemsAsync(
                 It.IsAny<RequestHeader>(), 9, It.IsAny<TimestampsToReturn>(),
                 It.Is<ArrayOf<MonitoredItemCreateRequest>>(requests =>
-                    requests.Count == 1 && requests[0].ItemToMonitor.NodeId == new NodeId("Target", 1) &&
+                    requests.Count == 1 &&
+                    requests[0].ItemToMonitor.NodeId == new NodeId("Target", 1) &&
                     requests[0].RequestedParameters.SamplingInterval == 0.5),
                 It.IsAny<CancellationToken>()), Times.Exactly(2));
             session.Verify(s => s.ModifyMonitoredItemsAsync(

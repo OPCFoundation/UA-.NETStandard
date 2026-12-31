@@ -18,8 +18,10 @@ namespace Opc.Ua.OpenUsd.Client
         {
             binding.Scale = await ReadTelemetryCoefficientAsync(properties, "Scale", 1.0, ct).ConfigureAwait(false);
             binding.Offset = await ReadTelemetryCoefficientAsync(properties, "Offset", 0.0, ct).ConfigureAwait(false);
-            (_, Variant direct) = await ReadTelemetryPropertyAsync(properties, "SourceNodeId", ct).ConfigureAwait(false);
-            (_, Variant path) = await ReadTelemetryPropertyAsync(properties, "SourceBrowsePath", ct).ConfigureAwait(false);
+            (_, Variant direct) = await ReadTelemetryPropertyAsync(properties, "SourceNodeId", ct)
+                .ConfigureAwait(false);
+            (_, Variant path) = await ReadTelemetryPropertyAsync(properties, "SourceBrowsePath", ct)
+                .ConfigureAwait(false);
             (_, Variant semantic) = await ReadTelemetryPropertyAsync(properties, "SourceSemanticId", ct)
                 .ConfigureAwait(false);
 
@@ -28,12 +30,14 @@ namespace Opc.Ua.OpenUsd.Client
             string? semanticId = null;
             if ((!direct.IsNull && (!IsScalarOfType(direct, BuiltInType.NodeId) || !direct.TryGetValue(out node))) ||
                 (!path.IsNull && !path.TryGetStructure<RelativePath>(m_session.MessageContext, out browsePath)) ||
-                (!semantic.IsNull && (!IsScalarOfType(semantic, BuiltInType.String) ||
-                    !semantic.TryGetValue(out semanticId))))
+                (!semantic.IsNull &&
+                    (!IsScalarOfType(semantic, BuiltInType.String) ||
+                        !semantic.TryGetValue(out semanticId))))
             {
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch);
             }
-            if ((node.IsNull ? 0 : 1) + (browsePath is { Elements.Count: > 0 } ? 1 : 0) +
+            if ((node.IsNull ? 0 : 1) +
+                (browsePath is { Elements.Count: > 0 } ? 1 : 0) +
                 (string.IsNullOrEmpty(semanticId) ? 0 : 1) != 1)
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError);
@@ -114,11 +118,14 @@ namespace Opc.Ua.OpenUsd.Client
         /// <summary>
         /// Limits qualified scalar units to scalar-input conversion routes, never transform Scale.
         /// </summary>
-        private static bool UsesQualifiedScalarUnits(BindingInfo binding) =>
-            binding.Kind is OpenUsdRenderTargetKind.Custom or OpenUsdRenderTargetKind.Opacity or
+        private static bool UsesQualifiedScalarUnits(BindingInfo binding)
+        {
+            return binding.Kind is OpenUsdRenderTargetKind.Custom or OpenUsdRenderTargetKind.Opacity or
                 OpenUsdRenderTargetKind.DisplayColor or OpenUsdRenderTargetKind.EmissiveColor ||
-            (binding.Kind == OpenUsdRenderTargetKind.Scale && binding.PropertyName is { Length: > 0 } property &&
-                !property.StartsWith("xformOp:", StringComparison.Ordinal));
+                (binding.Kind == OpenUsdRenderTargetKind.Scale &&
+                binding.PropertyName is { Length: > 0 } property &&
+                    !property.StartsWith("xformOp:", StringComparison.Ordinal));
+        }
 
         /// <summary>
         /// Validates both declared scalar units before resolving a source.
@@ -181,7 +188,8 @@ namespace Opc.Ua.OpenUsd.Client
                 packed = (packed << 8) | character;
             }
             return unit.NamespaceUri == "http://www.opcfoundation.org/UA/units/un/cefact" &&
-                code.Length is >= 1 and <= 3 && packed == unit.UnitId ? code :
+                code.Length is >= 1 and <= 3 &&
+                packed == unit.UnitId ? code :
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
                     "A telemetry unit must declare its packed code in the official UNECE namespace.");
         }
@@ -205,7 +213,8 @@ namespace Opc.Ua.OpenUsd.Client
             }
             if (!IsCanonicalTelemetryPath(path))
             {
-                throw new ServiceResultException(StatusCodes.BadConfigurationError, "Invalid telemetry TargetPrimPath.");
+                throw new ServiceResultException(
+                    StatusCodes.BadConfigurationError, "Invalid telemetry TargetPrimPath.");
             }
             string property = await ReadTelemetryTargetStringAsync(properties, "TargetPropertyName", ct)
                 .ConfigureAwait(false);
@@ -221,9 +230,15 @@ namespace Opc.Ua.OpenUsd.Client
         /// <summary>
         /// Requires a canonical absolute path before using the sink's identifier and bounds checks.
         /// </summary>
-        private static bool IsCanonicalTelemetryPath(string path) =>
-            path.Length > 1 && path.Length <= UsdFileSink.MaxPrimPathLength && path[0] == '/' && path[^1] != '/' &&
-            path.IndexOf("//", StringComparison.Ordinal) < 0 && UsdFileSink.IsValidPrimPath(path);
+        private static bool IsCanonicalTelemetryPath(string path)
+        {
+            return path.Length > 1 &&
+                path.Length <= UsdFileSink.MaxPrimPathLength &&
+                path[0] == '/' &&
+                path[^1] != '/' &&
+                path.IndexOf("//", StringComparison.Ordinal) < 0 &&
+                UsdFileSink.IsValidPrimPath(path);
+        }
 
         /// <summary>
         /// Reads an exact non-null scalar String, including a declared empty String.
@@ -237,14 +252,17 @@ namespace Opc.Ua.OpenUsd.Client
                 throw new ServiceResultException(StatusCodes.BadConfigurationError, $"{name} is required.");
             }
             return IsScalarOfType(value, BuiltInType.String) &&
-                value.TryGetValue(out string? text) && text is not null ? text :
+                value.TryGetValue(out string? text) &&
+                text is not null ? text :
                 throw new ServiceResultException(StatusCodes.BadTypeMismatch, $"{name} is not a scalar String.");
         }
 
         /// <summary>
         /// Checks the declared Variant kind before a conversion-capable accessor.
         /// </summary>
-        private static bool IsScalarOfType(Variant value, BuiltInType type) =>
-            value.TypeInfo.IsScalar && value.TypeInfo.BuiltInType == type;
+        private static bool IsScalarOfType(Variant value, BuiltInType type)
+        {
+            return value.TypeInfo.IsScalar && value.TypeInfo.BuiltInType == type;
+        }
     }
 }

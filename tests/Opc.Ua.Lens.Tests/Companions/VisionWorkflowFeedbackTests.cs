@@ -570,9 +570,9 @@ namespace UaLens.Tests.Companions
             var result = new NodeId("published-detection", fixture.Fixture.NamespaceIndex);
             fixture.SetType(result, Opc.Ua.Vision.Perception.ObjectTypeIds.DetectionResultType);
             fixture.AddChild(folder, "DifferentBrowseName", result);
-            var detectionType = ExpandedNodeId.ToNodeId(
+            NodeId detectionType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Vision.Perception.ObjectTypeIds.DetectionResultType, fixture.Fixture.NamespaceUris);
-            var resultType = ExpandedNodeId.ToNodeId(
+            NodeId resultType = ExpandedNodeId.ToNodeId(
                 Opc.Ua.Vision.Perception.ObjectTypeIds.VisionResultType, fixture.Fixture.NamespaceUris);
             fixture.Fixture.Browses[detectionType] =
             [

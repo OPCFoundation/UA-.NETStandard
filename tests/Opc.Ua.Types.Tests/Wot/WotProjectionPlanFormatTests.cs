@@ -248,7 +248,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             JsonObject root = Plan("ThingModel");
             root["wot:projects"]![0]!["type"] = mediaType;
-            JsonObject fetched = (JsonObject)JsonNode.Parse(SourceJson)!;
+            var fetched = (JsonObject)JsonNode.Parse(SourceJson)!;
             fetched["@type"] = new JsonArray(role);
             fetched["id"] = "urn:plan:source";
             var source = new Mock<IWotThingResolver>(MockBehavior.Strict);

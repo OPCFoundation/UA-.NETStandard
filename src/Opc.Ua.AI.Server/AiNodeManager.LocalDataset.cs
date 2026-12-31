@@ -95,17 +95,18 @@ namespace Opc.Ua.AI.Server
             // Both identities must still name the same authenticated user. The effective identity can change
             // independently of the token used to activate the Session.
             return context is ServerSystemContext
+            {
+                OperationContext:
                 {
-                    OperationContext:
-                    {
-                        Session: { } session,
-                        ChannelContext.EndpointDescription.SecurityMode: MessageSecurityMode.SignAndEncrypt
-                    } operation
-                } &&
+                    Session: { } session,
+                    ChannelContext.EndpointDescription.SecurityMode: MessageSecurityMode.SignAndEncrypt
+                } operation
+            } &&
                 ReferenceEquals(operation.UserIdentity, session.EffectiveIdentity) &&
                 session.IdentityToken is { Token: UserNameIdentityToken user } &&
                 string.Equals(publication.OwnerUserName, user.UserName, StringComparison.Ordinal) &&
-                TryGetCaller(context, out _, out string? callerKey) && callerKey is not null &&
+                TryGetCaller(context, out _, out string? callerKey) &&
+                callerKey is not null &&
                 operation.UserIdentity.TokenHandler is { } effectiveToken &&
                 ClientUserIdResolver.TryResolveContinuityKey(
                     effectiveToken, operation.UserIdentity, out string? effectiveKey) &&

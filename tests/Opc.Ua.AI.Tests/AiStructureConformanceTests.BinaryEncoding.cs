@@ -34,7 +34,7 @@ namespace Opc.Ua.AI.Tests
             Assert.That(profiles[0], Is.EqualTo("http://opcfoundation.org/UA-Profile/Server/StandardUA2017"));
             Shape[] shapes = LoadFrozen(root, namespaces, resolve);
             XNamespace ns = root.Name.Namespace;
-            Dictionary<ModelId, XElement> nodes = root.Elements().Where(node => node.Attribute("NodeId") != null)
+            var nodes = root.Elements().Where(node => node.Attribute("NodeId") != null)
                 .ToDictionary(node => resolve(Required(node, "NodeId")));
             var expected = shapes.ToDictionary(shape => shape.Id, _ => new HashSet<ModelId>());
             foreach ((ModelId owner, XElement node) in nodes)
@@ -66,14 +66,15 @@ namespace Opc.Ua.AI.Tests
                 EncodingEdge[] xml = expected[shape.Id].Select(id =>
                 {
                     XElement target = nodes[id];
-                    QualifiedName name = QualifiedName.Parse(Required(target, "BrowseName"));
+                    var name = QualifiedName.Parse(Required(target, "BrowseName"));
                     string uri = namespaces.GetString(name.NamespaceIndex)
                         ?? throw new AssertionException($"Unmapped encoding BrowseName: {name}.");
                     NodeClass kind = Enum.Parse<NodeClass>(target.Name.LocalName[2..]);
                     return new EncodingEdge(id, uri, name.Name, kind);
                 }).ToArray();
                 Assert.That(xml.Count(edge => edge.BrowseUri == Ua.Namespaces.OpcUa &&
-                    edge.BrowseName == defaultBinary.Name && edge.Kind == NodeClass.Object), Is.EqualTo(1), shape.Name);
+                    edge.BrowseName == defaultBinary.Name &&
+                    edge.Kind == NodeClass.Object), Is.EqualTo(1), shape.Name);
 
                 NodeId type = shape.Id.Id.WithNamespaceIndex((ushort)aiIndex);
                 BrowseResponse response = await session.BrowseAsync(null, new ViewDescription(), 1,
@@ -100,7 +101,7 @@ namespace Opc.Ua.AI.Tests
                             Assert.That(edge.ReferenceTypeId, Is.EqualTo(Ua.ReferenceTypeIds.HasEncoding));
                             Assert.That(edge.IsForward, Is.True);
                             Assert.That(edge.NodeId.ServerIndex, Is.Zero);
-                            NodeId id = ExpandedNodeId.ToNodeId(edge.NodeId, session.NamespaceUris);
+                            var id = ExpandedNodeId.ToNodeId(edge.NodeId, session.NamespaceUris);
                             Assert.That(id.IsNull, Is.False);
                             string uri = session.NamespaceUris.GetString(edge.BrowseName.NamespaceIndex)
                                 ?? throw new AssertionException($"Unmapped wire BrowseName: {edge.BrowseName}.");
@@ -139,7 +140,8 @@ namespace Opc.Ua.AI.Tests
                 if (shape.Name == "EvaluationMetricDataType")
                 {
                     EncodingEdge binary = observed.Single(edge => edge.BrowseUri == Ua.Namespaces.OpcUa &&
-                        edge.BrowseName == defaultBinary.Name && edge.Kind == NodeClass.Object);
+                        edge.BrowseName == defaultBinary.Name &&
+                        edge.Kind == NodeClass.Object);
                     Assert.That(binary.Id.NamespaceUri, Is.EqualTo(kAiUri));
                     metricType = type;
                     metricEncoding = binary.Id.Id.WithNamespaceIndex((ushort)aiIndex);

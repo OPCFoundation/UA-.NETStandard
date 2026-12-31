@@ -1036,7 +1036,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
                 """;
             var selection = new WotBindingSelectionContext(
                 [], [], WotBindingProcessingMode.PublishedOneZero);
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "published-component-of",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document),
@@ -1279,7 +1279,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         private static WotBindingPlan Prepare(string document)
         {
             var registry = new WotProtocolBinderRegistry([new OpcUaBindingPlanner()]);
-            var request = WotBindingPlanRequest.FromDocument(
+            WotBindingPlanRequest request = WotBindingPlanRequest.FromDocument(
                 "call-receiver-tests",
                 WoTDocumentKindEnum.ThingDescription,
                 Encoding.UTF8.GetBytes(document));

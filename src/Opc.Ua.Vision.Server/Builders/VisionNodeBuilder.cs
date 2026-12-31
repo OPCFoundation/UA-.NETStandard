@@ -554,7 +554,8 @@ namespace Opc.Ua.Vision.Server.Builders
                 calibration.RegisterDeferredFrames();
             }
             NodeId mountNodeId = m_mountNodeId;
-            if (mountNodeId.IsNull && !string.IsNullOrEmpty(m_frameId) &&
+            if (mountNodeId.IsNull &&
+                !string.IsNullOrEmpty(m_frameId) &&
                 Registry.TryGetFrameByFrameId(m_frameId, out FrameRegistration? mountFrame) &&
                 mountFrame != null)
             {
@@ -708,7 +709,6 @@ namespace Opc.Ua.Vision.Server.Builders
         }
 
         private new ImageSensorState Sensor => base.Sensor!;
-
     }
 
     internal sealed class VisionDepth3DSensorBuilder :
@@ -1283,7 +1283,7 @@ namespace Opc.Ua.Vision.Server.Builders
                     context, context.CreateVisionFeedbackType_SubmitCorrection(feedback, forInstance: true));
                 feedback.CreateOrReplaceSubmitImageReference(
                     context, context.CreateVisionFeedbackType_SubmitImageReference(feedback, forInstance: true));
-                IVisionInspectionReconciliationSink? reconciliationSink =
+                var reconciliationSink =
                     m_feedbackSink as IVisionInspectionReconciliationSink;
                 uint capacity = reconciliationSink?.MaxRetainedReconciliations ?? 0;
                 if (reconciliationSink != null && capacity > 0)

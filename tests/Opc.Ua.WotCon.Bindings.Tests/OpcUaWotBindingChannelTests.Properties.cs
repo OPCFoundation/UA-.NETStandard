@@ -234,7 +234,7 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             var sourceTime = new DateTimeUtc(2026, 6, 1, 12, 0, 0);
             var serverTime = new DateTimeUtc(2026, 6, 1, 12, 0, 1);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            Channel<DataValue> delivered = Channel.CreateUnbounded<DataValue>();
+            var delivered = Channel.CreateUnbounded<DataValue>();
 
             try
             {
@@ -403,7 +403,8 @@ namespace Opc.Ua.WotCon.Bindings.Tests
             string revision = bindingRevision is null
                 ? string.Empty
                 : "\"uav:bindingVersion\": " +
-                    System.Text.Json.Nodes.JsonValue.Create(bindingRevision)!.ToJsonString() + ",";
+                    System.Text.Json.Nodes.JsonValue.Create(bindingRevision)!.ToJsonString() +
+                    ",";
             string operations = readOnly
                 ? "\"readproperty\""
                 : """[ "readproperty", "writeproperty", "observeproperty" ]""";

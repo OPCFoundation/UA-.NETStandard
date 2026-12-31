@@ -156,7 +156,9 @@ namespace Opc.Ua.XRegistry.Server
         /// </summary>
         public NodeId NodeId { get; }
 
-        internal static XRegistryGroupAdmissionResult Denied(StatusCode statusCode) =>
-            new(XRegistryProxyAdmissionStatus.Denied, statusCode);
+        internal static XRegistryGroupAdmissionResult Denied(StatusCode statusCode)
+        {
+            return new(XRegistryProxyAdmissionStatus.Denied, statusCode);
+        }
     }
 }

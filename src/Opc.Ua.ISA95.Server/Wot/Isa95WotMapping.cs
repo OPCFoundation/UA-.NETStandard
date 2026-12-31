@@ -220,8 +220,10 @@ namespace Opc.Ua.ISA95.Server.Wot
                 foreach (KeyValuePair<string, Isa95WotAssignment> pair in next.m_assignments)
                 {
                     if (m_assignments.TryGetValue(pair.Key, out Isa95WotAssignment previous) &&
-                        previous.Asset != pair.Value.Asset && previous.Start != null &&
-                        pair.Value.Start is { } start && start.Precedes(previous.Start))
+                        previous.Asset != pair.Value.Asset &&
+                        previous.Start != null &&
+                        pair.Value.Start is { } start &&
+                        start.Precedes(previous.Start))
                     {
                         throw new FormatException($"{pair.Key}: replacement assignment starts earlier.");
                     }
@@ -259,7 +261,8 @@ namespace Opc.Ua.ISA95.Server.Wot
             {
                 throw new ArgumentNullException(nameof(other));
             }
-            if (m_objects.Count != other.m_objects.Count || !m_references.SetEquals(other.m_references) ||
+            if (m_objects.Count != other.m_objects.Count ||
+                !m_references.SetEquals(other.m_references) ||
                 !m_associations.SetEquals(other.m_associations))
             {
                 return false;
@@ -310,10 +313,14 @@ namespace Opc.Ua.ISA95.Server.Wot
             {
                 return false;
             }
-            if (first is BaseVariableState a && (second is not BaseVariableState b ||
-                NodeId.ToExpandedNodeId(a.DataType, left) != NodeId.ToExpandedNodeId(b.DataType, right) ||
-                a.ValueRank != b.ValueRank || a.AccessLevel != b.AccessLevel || !a.Value.Equals(b.Value) ||
-                a.DisplayName != b.DisplayName || a.Description != b.Description))
+            if (first is BaseVariableState a &&
+                (second is not BaseVariableState b ||
+                    NodeId.ToExpandedNodeId(a.DataType, left) != NodeId.ToExpandedNodeId(b.DataType, right) ||
+                    a.ValueRank != b.ValueRank ||
+                a.AccessLevel != b.AccessLevel ||
+                !a.Value.Equals(b.Value) ||
+                    a.DisplayName != b.DisplayName ||
+                a.Description != b.Description))
             {
                 return false;
             }

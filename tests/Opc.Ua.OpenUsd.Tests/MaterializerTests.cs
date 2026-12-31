@@ -16,7 +16,6 @@ namespace Opc.Ua.OpenUsd.Tests
     [TestFixture]
     public class MaterializerTests
     {
-        // ---- Scene structure (§5, §7.1) ------------------------------------------------
 
         [Test]
         [TestCase("Plant.usda", "Plant")]
@@ -114,7 +113,6 @@ namespace Opc.Ua.OpenUsd.Tests
                 Is.True);
         }
 
-        // ---- Typed prims (§5.3) --------------------------------------------------------
 
         [Test]
         [TestCase("Xform", Opc.Ua.OpenUsd.Scene.ObjectTypes.UsdGeomXformType)]
@@ -160,7 +158,6 @@ namespace Opc.Ua.OpenUsd.Tests
                 Opc.Ua.OpenUsd.Scene.ObjectTypes.UsdShadeShaderType);
         }
 
-        // ---- Attributes and the §6.2 mapping -------------------------------------------
 
         [Test]
         public void Mapping_DoubleScalar()
@@ -270,7 +267,6 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(a.Custom, Is.Null);
         }
 
-        // ---- Relationships (§5.5) ------------------------------------------------------
 
         [Test]
         public void Relationship_ResolvableTarget_KeepsPath_AndAddsReference()
@@ -339,7 +335,6 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(CountReferences(node, ms.Context, RelationshipTargetType(ms)), Is.Zero);
         }
 
-        // ---- Live attributes (§9 Mode A) -----------------------------------------------
 
         [Test]
         public void LiveAttribute_WithHistorize_IsWritable_AndHistorizing()
@@ -365,7 +360,6 @@ namespace Opc.Ua.OpenUsd.Tests
             Assert.That(a.AccessLevel & Opc.Ua.AccessLevels.HistoryRead, Is.Zero);
         }
 
-        // ---- helpers -------------------------------------------------------------------
 
         private static UsdStage LiveStage()
         {

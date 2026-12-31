@@ -35,8 +35,9 @@ namespace Opc.Ua.Vision.Tests
         [TestCase(true, "short-covariance")]
         [TestCase(false, "long-covariance")]
         [TestCase(true, "long-covariance")]
-        public Task MalformedPoseIsRefusedBeforeFrameOrSensorPublication(bool extrinsic, string fault) =>
-            WithSessionAsync(ConfigureFixture, async (session, nodes, ct) =>
+        public Task MalformedPoseIsRefusedBeforeFrameOrSensorPublication(bool extrinsic, string fault)
+        {
+            return WithSessionAsync(ConfigureFixture, async (session, nodes, ct) =>
             {
                 var invalid = VisionCoordinateFrameMath.Identity("parent");
                 switch (fault)
@@ -79,13 +80,15 @@ namespace Opc.Ua.Vision.Tests
                 Assert.That(children.ToArray()!.Select(child => child.BrowseName.Name),
                     Does.Not.Contain("PublishedPose"));
             });
+        }
 
         [TestCase(false, true)]
         [TestCase(true, true)]
         [TestCase(false, false)]
         [TestCase(true, false)]
-        public Task SignedPoseKeepsAdmittedValuesAfterCallerMutatesBuffers(bool extrinsic, bool hasCovariance) =>
-            WithSessionAsync(ConfigureFixture, async (session, nodes, ct) =>
+        public Task SignedPoseKeepsAdmittedValuesAfterCallerMutatesBuffers(bool extrinsic, bool hasCovariance)
+        {
+            return WithSessionAsync(ConfigureFixture, async (session, nodes, ct) =>
             {
                 double[] position = [0.125, -0.5, 0.75];
                 double orientationY = hasCovariance ? 0.6 : 0.6000003;
@@ -133,6 +136,7 @@ namespace Opc.Ua.Vision.Tests
                     }
                 });
             });
+        }
 
         private static ConfiguredServer ConfigureFixture(IVisionBuildContext context)
         {
@@ -175,7 +179,7 @@ namespace Opc.Ua.Vision.Tests
             ArrayOf<ReferenceDescription> children = await browser.BrowseAsync(owner, ct).ConfigureAwait(false);
             var name = new QualifiedName("Transform", VisionNamespaceIndex(session));
             ReferenceDescription transform = children.ToArray()!.Single(reference => reference.BrowseName == name);
-            NodeId transformId = ExpandedNodeId.ToNodeId(transform.NodeId, session.NamespaceUris);
+            var transformId = ExpandedNodeId.ToNodeId(transform.NodeId, session.NamespaceUris);
             DataValue value = await session.ReadValueAsync(transformId, ct).ConfigureAwait(false);
             Assert.That(StatusCode.IsGood(value.StatusCode), Is.True);
             Assert.That(value.WrappedValue.TryGetStructure<VisionPose3DDataType>(out VisionPose3DDataType? pose),

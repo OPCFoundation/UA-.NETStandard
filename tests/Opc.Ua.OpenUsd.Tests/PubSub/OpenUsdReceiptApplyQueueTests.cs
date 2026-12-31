@@ -7,9 +7,9 @@ using System.Globalization;
 using NUnit.Framework;
 using Opc.Ua.OpenUsd.Client;
 using Opc.Ua.OpenUsd.Client.PubSub;
-using DecodedFrame = Opc.Ua.OpenUsd.Client.PubSub.OpenUsdReceiveLedger.Frame;
 using static Opc.Ua.OpenUsd.Client.PubSub.OpenUsdReceiptApplyQueue;
 using static Opc.Ua.OpenUsd.Client.PubSub.OpenUsdReceiveLedger;
+using DecodedFrame = Opc.Ua.OpenUsd.Client.PubSub.OpenUsdReceiveLedger.Frame;
 
 namespace Opc.Ua.OpenUsd.Tests.PubSub
 {
@@ -184,7 +184,8 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
             var admission = new Admission(s_publisher, k_writer, 4, new EventSelection(domain, eventType, 0, 1, 2));
             fixture.Install(admission, "r1", Target(3, BuiltInType.Boolean, timeout: 0));
             DecodedFrame incoming = Key(10, new Variant(new ByteString(new byte[] { 17 }.AsMemory())),
-                new Variant(eventType), Variant.Null, true) with { Kind = FrameKind.Event };
+                new Variant(eventType), Variant.Null, true) with
+            { Kind = FrameKind.Event };
             Receipt accepted = QueueFrame(fixture, admission, incoming);
             Assert.That(accepted.Occurrence!.Value.Identity.Domain, Is.EqualTo(domain));
             Assert.That(accepted.Occurrence.Value.SourceNode.IsNull, Is.True);
@@ -318,8 +319,10 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
             private bool IsAuthorized(TargetRequest request)
             {
                 Authorizations.Add(request);
-                bool allowed = request.Stage == Stage && request.CompositionRevision == m_revision &&
-                    ReferenceEquals(m_admission, request.Admission) && request.Target.PrimPath == k_prim &&
+                bool allowed = request.Stage == Stage &&
+                    request.CompositionRevision == m_revision &&
+                    ReferenceEquals(m_admission, request.Admission) &&
+                    request.Target.PrimPath == k_prim &&
                     Allowed.TryGetValue(request.Target.Attribute, out BuiltInType type) &&
                     type == request.Target.ScalarType;
                 AfterLookup?.Invoke(request);
@@ -368,7 +371,9 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
             DecodedFrame next = Event(9, 18, "not numeric", 4.5);
             Receipt receipt = QueueFrame(fixture, admission, next);
             Assert.That(receipt.Gap, Is.True);
-            Assert.That(receipt.Occurrence!.Value.Identity, Is.EqualTo(new OccurrenceIdentity(domain, ByteString.From(18))));
+            Assert.That(
+                receipt.Occurrence!.Value.Identity,
+                Is.EqualTo(new OccurrenceIdentity(domain, ByteString.From(18))));
             Assert.That(fixture.Sink.TotalWrites, Is.EqualTo(2));
             Expect(fixture.Queue.ApplyNextAtEditBoundary(),
                 new FieldResult(3, FieldOutcome.ConversionRejected), new FieldResult(4, FieldOutcome.Applied));
@@ -388,7 +393,8 @@ namespace Opc.Ua.OpenUsd.Tests.PubSub
 
             DecodedFrame Event(uint sequence, byte id, Variant first, double second) =>
                 Key(sequence, Variant.From(ByteString.From(id)), Variant.From(eventType), Variant.Null, first, second)
-                    with { Kind = FrameKind.Event };
+                    with
+                { Kind = FrameKind.Event };
         }
     }
 }

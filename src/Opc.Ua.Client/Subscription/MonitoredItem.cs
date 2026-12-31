@@ -1358,9 +1358,14 @@ namespace Opc.Ua.Client.Subscriptions.MonitoredItems
 #pragma warning disable CA2213 // Disposed in DisposeAsync(bool)
         private IDisposable? m_changeTracking;
 #pragma warning restore CA2213
-        /// <summary>Pending changes, null while empty, guarded by <see cref="m_pendingChangesLock"/>.</summary>
+        /// <summary>
+        /// Pending changes, null while empty, guarded by <see cref="m_pendingChangesLock"/>.
+        /// </summary>
         private Queue<Change>? m_pendingChanges;
-        /// <summary>Guards the pending change queue; orders option-change enqueueing with transfer-refresh validation and enqueueing.</summary>
+        /// <summary>
+        /// Guards the pending change queue; orders option-change enqueueing with transfer-refresh validation and
+        /// enqueueing.
+        /// </summary>
         private readonly Lock m_pendingChangesLock = new();
         private readonly ILogger m_logger;
         internal static uint GlobalClientHandleUint;

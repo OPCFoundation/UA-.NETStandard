@@ -163,15 +163,18 @@ namespace Opc.Ua.WotCon.Bindings.Tests
         {
             var product = new ReadValueId
             {
-                NodeId = Ua.VariableIds.Server_ServerStatus_BuildInfo_ProductName, AttributeId = Attributes.Value
+                NodeId = Ua.VariableIds.Server_ServerStatus_BuildInfo_ProductName,
+                AttributeId = Attributes.Value
             };
             var manufacturer = new ReadValueId
             {
-                NodeId = Ua.VariableIds.Server_ServerStatus_BuildInfo_ManufacturerName, AttributeId = Attributes.Value
+                NodeId = Ua.VariableIds.Server_ServerStatus_BuildInfo_ManufacturerName,
+                AttributeId = Attributes.Value
             };
             var version = new ReadValueId
             {
-                NodeId = Ua.VariableIds.Server_ServerStatus_BuildInfo_SoftwareVersion, AttributeId = Attributes.Value
+                NodeId = Ua.VariableIds.Server_ServerStatus_BuildInfo_SoftwareVersion,
+                AttributeId = Attributes.Value
             };
             return rotate ? [version, product, manufacturer] : [product, manufacturer, version];
         }

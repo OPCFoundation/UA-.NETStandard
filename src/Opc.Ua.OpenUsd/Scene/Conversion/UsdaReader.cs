@@ -1428,17 +1428,22 @@ namespace Opc.Ua.OpenUsd.Scene.Conversion
                     bool exactKey = entry[..equals].Trim().SequenceEqual(key.AsSpan());
                     if (key == "upAxis")
                     {
-                        axis = exactKey && axis.IsAuthorshipKnown && axis.AuthoredToken == null &&
+                        axis = exactKey &&
+                            axis.IsAuthorshipKnown &&
+                            axis.AuthoredToken == null &&
                             (token.SequenceEqual("\"Y\"".AsSpan()) || token.SequenceEqual("\"Z\"".AsSpan()))
                             ? UsdStageUpAxis.Authored(token[1] == 'Y' ? "Y" : "Z")
                             : default;
                     }
                     else
                     {
-                        units = exactKey && units.IsAuthorshipKnown && units.AuthoredValue == null &&
+                        units = exactKey &&
+                            units.IsAuthorshipKnown &&
+                            units.AuthoredValue == null &&
                             token.IndexOf('\0') < 0 &&
                             double.TryParse(token.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture,
-                                out double scale) && UsdStageLinearUnits.IsValid(scale)
+                                out double scale) &&
+                            UsdStageLinearUnits.IsValid(scale)
                             ? UsdStageLinearUnits.Authored(scale)
                             : default;
                     }

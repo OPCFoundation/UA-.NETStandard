@@ -126,7 +126,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             JsonElement capture = Managed("capture");
             WotRawReplayPin retained = RawPin(Pin(capture, "incremental")!);
             WotRawReplayPin newer = RawPin(Pin(capture, "higher")!);
-            WotResolverResult acquired = WotResolverResult.FromBytes(Received(capture), Text(capture, "contentType"));
+            var acquired = WotResolverResult.FromBytes(Received(capture), Text(capture, "contentType"));
 
             AssertTerminal(WotResolverResult.AdmitRawExactReplay(retained, newer, acquired, authorized: true),
                 WotDiagnosticCode.ResolverNotFound, "Raw exact replay could not verify an authorized source revision");
@@ -195,9 +195,9 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             Assert.That(schema.Diagnostics, Is.Empty);
             Assert.That(schema.TryGetTypeBinding(string.Empty, out WotPayloadTypeBinding? type), Is.True);
             var dataTypeId = new ExpandedNodeId(mapping.GetProperty("dataTypeId").GetUInt32());
-            var builtInType = ParseEnum<BuiltInType>(Text(mapping, "builtInType"));
+            BuiltInType builtInType = ParseEnum<BuiltInType>(Text(mapping, "builtInType"));
             Assert.That(type!.DataTypeId, Is.EqualTo(dataTypeId));
-            TypeInfo expected = TypeInfo.Create(builtInType, mapping.GetProperty("valueRank").GetInt32());
+            var expected = TypeInfo.Create(builtInType, mapping.GetProperty("valueRank").GetInt32());
             Assert.That(type.TypeInfo, Is.EqualTo(expected));
             Assert.That(type.ResolvedBrowseName, Is.EqualTo(Text(mapping, "expandedBrowseName")));
             Assert.That(() => WotNodeSetConverter.CapturePayloadSchema(
@@ -217,7 +217,7 @@ namespace Opc.Ua.WotCon.Tests.Materialization
             string sourceHref = Text(capture, "thingId");
             string received = Text(capture, "received");
             string representation = changedBytes ? received + Text(vector, "transformedSourceSuffix") : received;
-            WotResolverResult source = WotResolverResult.FromBytes(
+            var source = WotResolverResult.FromBytes(
                 Encoding.UTF8.GetBytes(representation), Text(capture, "contentType"));
             var sources = new Mock<IWotThingResolver>(MockBehavior.Strict);
             sources.Setup(r => r.ResolveThingAsync(
@@ -245,11 +245,12 @@ namespace Opc.Ua.WotCon.Tests.Materialization
 
             if (changedBytes)
             {
-                var code = ParseEnum<WotDiagnosticCode>(Text(vector, "mismatchCode"));
+                WotDiagnosticCode code = ParseEnum<WotDiagnosticCode>(Text(vector, "mismatchCode"));
                 Assert.That(result.Success, Is.False);
                 Assert.That(view, Is.Null);
                 Assert.That(result.Diagnostics, Has.Some.Matches<WotDiagnostic>(d => d is not null &&
-                    d.Code == code && d.Message?.Contains(
+                    d.Code == code &&
+                    d.Message?.Contains(
                         "'" + Text(vector, "sourceName") + "'", StringComparison.Ordinal) == true));
             }
             else

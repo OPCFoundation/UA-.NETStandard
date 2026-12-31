@@ -45,7 +45,7 @@ namespace Opc.Ua.Vision.Tests
         public async Task GetStreamEndpointForwardsLeaseFromProviderOnSuccess()
         {
             var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
-            DateTimeUtc expiry = DateTimeUtc.From(clock.GetUtcNow().AddTicks(1));
+            var expiry = DateTimeUtc.From(clock.GetUtcNow().AddTicks(1));
             var lease = new VisionStreamLease(
                 ServiceResult.Good,
                 new VisionStreamSessionDataType
@@ -179,7 +179,7 @@ namespace Opc.Ua.Vision.Tests
         {
             var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
             var harness = new StreamHarness(provider.Object);
-            ByteString token = ByteString.From([42]);
+            var token = ByteString.From([42]);
             provider.Setup(p => p.GetStreamAsync(It.IsAny<VisionStreamRequest>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new VisionStreamLease(ServiceResult.Good, new VisionStreamSessionDataType
                 {
@@ -210,14 +210,15 @@ namespace Opc.Ua.Vision.Tests
             var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
             var provider = new Mock<IVisionMediaProvider>(MockBehavior.Strict);
             var harness = new StreamHarness(provider.Object, clock);
-            ByteString token = ByteString.From([42]);
+            var token = ByteString.From([42]);
             provider.Setup(p => p.GetStreamAsync(It.IsAny<VisionStreamRequest>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new VisionStreamLease(ServiceResult.Good, new VisionStreamSessionDataType
                 {
                     Protocol = VisionStreamProtocolEnum.Rtsp,
                     SessionToken = token,
                     Uri = "rtsp://example.test/stream",
-                    ExpiresAt = expiryOffset is int ticks ? DateTimeUtc.From(clock.GetUtcNow().AddTicks(ticks)) : default
+                    ExpiresAt = expiryOffset is int ticks
+                        ? DateTimeUtc.From(clock.GetUtcNow().AddTicks(ticks)) : default
                 }, harness.EndpointNodeId));
             provider.Setup(p => p.ReleaseStreamAsync(token, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(ServiceResult.Good);
@@ -670,8 +671,10 @@ namespace Opc.Ua.Vision.Tests
             private readonly VisionRegistry m_registry;
             private readonly NodeCallbackContext m_context;
             private readonly SensorRegistration m_registration;
+
             private static readonly NamespaceTable s_namespaces =
                 new([Namespaces.OpcUa, "urn:test:1", "urn:test:2", "urn:test:3", "urn:test:4"]);
+
             private readonly GetStreamEndpointMethodStateMethodCallHandler? m_getStream;
             private readonly ReleaseStreamEndpointMethodStateMethodCallHandler? m_releaseStream;
             private readonly ConfigureStreamEndpointMethodStateMethodCallHandler? m_configureStream;

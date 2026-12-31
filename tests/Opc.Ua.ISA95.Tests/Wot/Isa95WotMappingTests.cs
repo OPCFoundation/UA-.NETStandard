@@ -377,10 +377,12 @@ namespace Opc.Ua.ISA95.Tests.Wot
             using WotDocument first = Equipment("line2", "Line2");
             using WotDocument second = Equipment("line3", "Line3");
             const string identity = "\"uav:id\":\"nsu=urn:test:isa95:instance;i=72\"";
-            using WotDocument position = Equipment("p07", "P-07", identity + """
+            using WotDocument position = Equipment("p07", "P-07", identity +
+                """
                 ,"isa95:partOf":"urn:plant:line2","isa95:path":[{"@id":"urn:plant:line2"}]
                 """);
-            using WotDocument moved = Equipment("p07", "P-07", identity + """
+            using WotDocument moved = Equipment("p07", "P-07", identity +
+                """
                 ,"isa95:partOf":"urn:plant:line3","isa95:path":[{"@id":"urn:plant:line3"}]
                 """);
             using WotDocument unplaced = Equipment("p07", "P-07", identity);
@@ -415,10 +417,12 @@ namespace Opc.Ua.ISA95.Tests.Wot
             using WotDocument maintenance = Equipment("maintenance", "Maintenance", """
                 "links":[{"rel":"ua:Organizes","href":"urn:plant:p07"}]
                 """);
-            using WotDocument position = Equipment("p07", "P-07", identity + """
+            using WotDocument position = Equipment("p07", "P-07", identity +
+                """
                 ,"isa95:partOf":"urn:plant:line2","isa95:path":[{"isa95:id":"Line2"}]
                 """);
-            using WotDocument moved = Equipment("p07", "P-07", identity + """
+            using WotDocument moved = Equipment("p07", "P-07", identity +
+                """
                 ,"isa95:partOf":"urn:plant:line3","isa95:path":[{"isa95:id":"Line3"}]
                 """);
             using WotDocument unplaced = Equipment("p07", "P-07", identity);
@@ -688,7 +692,7 @@ namespace Opc.Ua.ISA95.Tests.Wot
             var secondStart = new DateTime(2026, 11, 2, 6, 0, 0, DateTimeKind.Utc);
             var before = new DataValue(Variant.From(42), StatusCodes.Good, secondStart);
             var at = new DataValue(Variant.From(42), StatusCodes.Good, secondStart.AddTicks(1));
-            var after = at.WithSourcePicoseconds(1);
+            DataValue after = at.WithSourcePicoseconds(1);
             Assert.That(next.TryGetAssignedAsset("urn:plant:station", before, out string? absent), Is.False);
             Assert.That(absent, Is.Null);
             Assert.That(next.TryGetAssignedAsset("urn:plant:station", at, out string? asset), Is.True);

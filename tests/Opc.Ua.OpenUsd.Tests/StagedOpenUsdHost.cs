@@ -99,7 +99,8 @@ namespace Opc.Ua.OpenUsd.Tests
                     server.AddNodeManager(sample);
                 }
                 return server;
-            }) { AutoAccept = false, SecurityNone = false, ReuseCachedCertificates = true };
+            })
+            { AutoAccept = false, SecurityNone = false, ReuseCachedCertificates = true };
             m_host.StartupCancellationToken = ct;
             await m_host.StartAsync(m_directory.FullName).ConfigureAwait(false);
             m_client.UseSubscriptionEngineFactory(ClassicSubscriptionEngineFactory.Instance);
@@ -158,8 +159,10 @@ namespace Opc.Ua.OpenUsd.Tests
         }
 
         /// <inheritdoc/>
-        public OpenUsdHostedStageMount? FindMount(string scope) =>
-            m_sampleScope is not null && m_sampleScope == scope ? Mount(0) : null;
+        public OpenUsdHostedStageMount? FindMount(string scope)
+        {
+            return m_sampleScope is not null && m_sampleScope == scope ? Mount(0) : null;
+        }
 
         /// <inheritdoc/>
         public ValueTask<IAsyncNodeManager> CreateAsync(
@@ -185,9 +188,11 @@ namespace Opc.Ua.OpenUsd.Tests
 
         /// <inheritdoc/>
         public ValueTask<XRegistryLocalGroupGrant?> AuthorizeAsync(
-            XRegistryStateRevision revision, XRegistryLocalGroupRequest request, CancellationToken ct) =>
-            new(revision.Registry == s_registry && request.Collection == s_groups && GroupIndex(request) >= 0
+            XRegistryStateRevision revision, XRegistryLocalGroupRequest request, CancellationToken ct)
+        {
+            return new(revision.Registry == s_registry && request.Collection == s_groups && GroupIndex(request) >= 0
                 ? new XRegistryLocalGroupGrant(request.SourceIdentity, kRegistryId) : null);
+        }
 
         /// <inheritdoc/>
         public ValueTask<XRegistryLocalPayloadGrant?> AuthorizeAsync(
@@ -199,8 +204,10 @@ namespace Opc.Ua.OpenUsd.Tests
                 {
                     foreach (ServedAsset asset in m_definitions[i].Assets)
                     {
-                        if (asset.Identifier == request.SourceIdentity && asset.MediaType == request.ContentType &&
-                            (int)asset.Kind == request.DomainKind && request.Content == asset.Bytes)
+                        if (asset.Identifier == request.SourceIdentity &&
+                            asset.MediaType == request.ContentType &&
+                            (int)asset.Kind == request.DomainKind &&
+                            request.Content == asset.Bytes)
                         {
                             return new(new XRegistryLocalPayloadGrant(asset.Identifier, kRegistryId));
                         }
@@ -212,34 +219,46 @@ namespace Opc.Ua.OpenUsd.Tests
 
         /// <inheritdoc/>
         public ByteString ComposeManifest(
-            XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group) =>
-            AddRecord(current, GroupRecord(group));
+            XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group)
+        {
+            return AddRecord(current, GroupRecord(group));
+        }
 
         /// <inheritdoc/>
         public ByteString ComposeManifest(
             XRegistryStateCheckpoint current, XRegistryLocalPayloadRequest request,
-            XRegistryPayloadReference payload) =>
-            AddRecord(current, PayloadRecord(payload));
+            XRegistryPayloadReference payload)
+        {
+            return AddRecord(current, PayloadRecord(payload));
+        }
 
         /// <inheritdoc/>
         public bool MatchesManifest(
-            XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group) =>
-            Records(current).Contains(GroupRecord(group), StringComparer.Ordinal);
+            XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group)
+        {
+            return Records(current).Contains(GroupRecord(group), StringComparer.Ordinal);
+        }
 
         /// <inheritdoc/>
         public bool MatchesManifest(
             XRegistryStateCheckpoint current, XRegistryLocalPayloadRequest request,
-            XRegistryPayloadReference payload) =>
-            Records(current).Contains(PayloadRecord(payload), StringComparer.Ordinal);
+            XRegistryPayloadReference payload)
+        {
+            return Records(current).Contains(PayloadRecord(payload), StringComparer.Ordinal);
+        }
 
         /// <inheritdoc/>
-        XRegistryLocalGroupPlacement IXRegistryLocalGroupDomain.GetPlacement(XRegistryCollectionKey groups) =>
-            new(ObjectTypeIds.OpenUsdAssetGroupType, [("usdassets", ObjectTypeIds.OpenUsdAssetCollectionType)]);
+        XRegistryLocalGroupPlacement IXRegistryLocalGroupDomain.GetPlacement(XRegistryCollectionKey groups)
+        {
+            return new(ObjectTypeIds.OpenUsdAssetGroupType, [("usdassets", ObjectTypeIds.OpenUsdAssetCollectionType)]);
+        }
 
         /// <inheritdoc/>
-        XRegistryResourcePlacement IXRegistryLocalPayloadDomain.GetPlacement(XRegistryCollectionKey collection) =>
-            XRegistryResourcePlacement.ForPayload(
+        XRegistryResourcePlacement IXRegistryLocalPayloadDomain.GetPlacement(XRegistryCollectionKey collection)
+        {
+            return XRegistryResourcePlacement.ForPayload(
                 collection, ObjectTypeIds.OpenUsdAssetType, ObjectTypeIds.OpenUsdAssetVersionsType);
+        }
 
         /// <inheritdoc/>
         public GroupState CreateGroup(
@@ -409,29 +428,48 @@ namespace Opc.Ua.OpenUsd.Tests
             return -1;
         }
 
-        private OpenUsdHostedStageMount Mount(int index) =>
-            new(Owner, Stages[index], new XRegistryLocalGroupRequest(s_groups, GroupName(index)));
+        private OpenUsdHostedStageMount Mount(int index)
+        {
+            return new(Owner, Stages[index], new XRegistryLocalGroupRequest(s_groups, GroupName(index)));
+        }
 
-        private string GroupName(int index) =>
-            index == 0 && m_sampleScope is not null
+        private string GroupName(int index)
+        {
+            return index == 0 && m_sampleScope is not null
                 ? m_sampleScope
                 : "fixture-" + index.ToString(CultureInfo.InvariantCulture);
+        }
 
-        private XRegistryCollectionKey Resources(int index) =>
-                XRegistryCollectionKey.ForResources(
+        private XRegistryCollectionKey Resources(int index)
+        {
+            return XRegistryCollectionKey.ForResources(
                     XRegistryEntityKey.CreateGroup(s_groups, GroupName(index)), "usdassets");
+        }
 
-        private static string GroupRecord(XRegistryEntityKey group) => "group\t" + group.Xid;
+        private static string GroupRecord(XRegistryEntityKey group)
+        {
+            return "group\t" + group.Xid;
+        }
 
-        private static string PayloadRecord(XRegistryPayloadReference payload) => "payload\t" + payload.Version.Xid;
+        private static string PayloadRecord(XRegistryPayloadReference payload)
+        {
+            return "payload\t" + payload.Version.Xid;
+        }
 
-        private static ByteString EncodeManifest(string text) => ByteString.From(Encoding.UTF8.GetBytes(text));
+        private static ByteString EncodeManifest(string text)
+        {
+            return ByteString.From(Encoding.UTF8.GetBytes(text));
+        }
 
-        private static string[] Records(XRegistryStateCheckpoint checkpoint) =>
-            Encoding.UTF8.GetString(checkpoint.Manifest.Span.ToArray()).Split('\n');
+        private static string[] Records(XRegistryStateCheckpoint checkpoint)
+        {
+            return Encoding.UTF8.GetString(checkpoint.Manifest.Span.ToArray()).Split('\n');
+        }
 
-        private static ByteString AddRecord(XRegistryStateCheckpoint checkpoint, string record) =>
-            EncodeManifest(string.Join("\n", Records(checkpoint)) + "\n" + record);
+        private static ByteString AddRecord(XRegistryStateCheckpoint checkpoint, string record)
+        {
+            return EncodeManifest(string.Join("\n", Records(checkpoint)) + "\n" + record);
+        }
 
         private sealed class FixtureOwner(
             INodeProviderContext server, ApplicationConfiguration configuration,
@@ -443,7 +481,8 @@ namespace Opc.Ua.OpenUsd.Tests
                 TimestampsToReturn timestampsToReturn, bool releaseContinuationPoints,
                 HistoryReadValueId nodeToRead, HistoryReadResult result, out ServiceResult status)
             {
-                if (!releaseContinuationPoints && details is ReadRawModifiedDetails { IsReadModified: false } range &&
+                if (!releaseContinuationPoints &&
+                    details is ReadRawModifiedDetails { IsReadModified: false } range &&
                     samples.TryGetValue(source.NodeId, out DataValue sample))
                 {
                     result.HistoryData = new ExtensionObject(new HistoryData
@@ -465,8 +504,10 @@ namespace Opc.Ua.OpenUsd.Tests
         private const string kManifestHeader = "fixture/1";
         private const string kEdition = "1.0.0";
         private static readonly XRegistryEntityKey s_registry = XRegistryEntityKey.CreateRegistry(kRegistryId);
+
         private static readonly XRegistryCollectionKey s_groups = XRegistryCollectionKey.ForGroups(s_registry,
             "usdassetgroups");
+
         private readonly ITelemetryContext m_telemetry = NUnitTelemetryContext.Create();
         private readonly ClientFixture m_client = new(NUnitTelemetryContext.Create());
         private ServerFixture<StandardServer>? m_host;

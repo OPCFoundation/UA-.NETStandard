@@ -244,10 +244,16 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             public NodeId ChildRepresentation { get; }
             public RecordedLogRecord[] Errors => m_logs.Records.Where(r => r.LogLevel == LogLevel.Error).ToArray();
 
-            public void AddProperty(string name, Variant value) => Space.AddVariable(
+            public void AddProperty(string name, Variant value)
+            {
+                Space.AddVariable(
                 m_descriptor, name, value, ReferenceTypeIds.HasProperty, Space.OpenUsdNamespaceIndex);
+            }
 
-            public Task StartAsync() => m_connector.StartAsync(CancellationToken.None);
+            public Task StartAsync()
+            {
+                return m_connector.StartAsync(CancellationToken.None);
+            }
 
             public void SelectContainers(NodeId container, NodeId other, int count)
             {

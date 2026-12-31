@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -37,11 +38,12 @@ namespace Opc.Ua.XRegistry.Server
             {
                 IXRegistryStateRevisionLease lease = await store.CaptureAsync(m_registryKey, cancellationToken)
                     .ConfigureAwait(false);
-                await using var releaseLease = lease.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable releaseLease = lease.ConfigureAwait(false);
                 XRegistryStateCheckpoint current = lease.Checkpoint;
                 XRegistryLocalGroupGrant? grant = await domain.AuthorizeAsync(current.Revision, request,
                     cancellationToken).ConfigureAwait(false);
-                if (grant is null || string.IsNullOrEmpty(grant.SourceAuthorityKey) ||
+                if (grant is null ||
+                    string.IsNullOrEmpty(grant.SourceAuthorityKey) ||
                     string.IsNullOrEmpty(grant.ViewKey))
                 {
                     return new(StatusCodes.BadUserAccessDenied);
@@ -153,7 +155,7 @@ namespace Opc.Ua.XRegistry.Server
                     {
                         IXRegistryStateRevisionLease selected = await store.CaptureAsync(m_registryKey,
                             cancellationToken).ConfigureAwait(false);
-                        await using var releaseSelected = selected.ConfigureAwait(false);
+                        await using ConfiguredAsyncDisposable releaseSelected = selected.ConfigureAwait(false);
                         if (decision.CommittedCheckpoint is not { } committed ||
                             !committed.Matches(selected.Checkpoint))
                         {
@@ -193,8 +195,10 @@ namespace Opc.Ua.XRegistry.Server
             NodeId id = MountedEntityNodeId(key);
             if (m_mountedGroupSelections.TryGetValue(key, out XRegistryLocalGroupSelection? existing))
             {
-                if (Find(id) is GroupState existingGroup && ReferenceEquals(existingGroup.Parent, groups) &&
-                    existingGroup.TypeDefinitionId == groupType && existingGroup.Xid?.Value == key.Xid &&
+                if (Find(id) is GroupState existingGroup &&
+                    ReferenceEquals(existingGroup.Parent, groups) &&
+                    existingGroup.TypeDefinitionId == groupType &&
+                    existingGroup.Xid?.Value == key.Xid &&
                     existing.ResourceCollections.Span.SequenceEqual(resources.Span))
                 {
                     foreach (XRegistryCollectionKey resourceCollection in resources)
@@ -217,7 +221,8 @@ namespace Opc.Ua.XRegistry.Server
                     "The committed Group identity is already in use.");
             }
             GroupState group = domain.CreateGroup(SystemContext, groups, request);
-            if (group.GetType() == typeof(GroupState) || group.TypeDefinitionId != groupType ||
+            if (group.GetType() == typeof(GroupState) ||
+                group.TypeDefinitionId != groupType ||
                 (!group.NodeId.IsNull && ReferenceEquals(Find(group.NodeId), group)))
             {
                 throw new ServiceResultException(StatusCodes.BadConfigurationError,
@@ -245,7 +250,8 @@ namespace Opc.Ua.XRegistry.Server
                 if (group.FindChild(SystemContext, browseName) is not ResourceCollectionState resource ||
                     !ReferenceEquals(resource.Parent, group) ||
                     resource.ReferenceTypeId != ReferenceTypeIds.Organizes ||
-                    resource.BrowseName != browseName || resource.CollectionName?.Value != name ||
+                    resource.BrowseName != browseName ||
+                    resource.CollectionName?.Value != name ||
                     resource.TypeDefinitionId != expectedType)
                 {
                     throw new ServiceResultException(StatusCodes.BadConfigurationError,

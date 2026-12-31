@@ -43,7 +43,8 @@ namespace Opc.Ua.OpenUsd.Client
                     total += bytes.Length;
                     if (files.TryGetValue(asset.Identifier, out var previous))
                     {
-                        if (previous.Asset.Identifier != asset.Identifier || previous.Asset.Kind != asset.Kind ||
+                        if (previous.Asset.Identifier != asset.Identifier ||
+                            previous.Asset.Kind != asset.Kind ||
                             !bytes.AsSpan().SequenceEqual(previous.Bytes))
                         {
                             throw ConfigurationError(
@@ -93,9 +94,11 @@ namespace Opc.Ua.OpenUsd.Client
             return bytes;
         }
 
-        private RemotePeer AdmitClosurePeer() =>
-            RemotePeer.Admit(m_session, m_session.ConfiguredEndpoint?.Description?.Server?.ApplicationUri ??
+        private RemotePeer AdmitClosurePeer()
+        {
+            return RemotePeer.Admit(m_session, m_session.ConfiguredEndpoint?.Description?.Server?.ApplicationUri ??
                 throw Unresolved("A staged closure requires an authenticated Server identity."));
+        }
 
         private async Task<HashSet<NodeId>> FindClosureStagesAsync(RemotePeer peer, CancellationToken ct)
         {
@@ -175,8 +178,9 @@ namespace Opc.Ua.OpenUsd.Client
             for (int i = 0; i < entries.Count; i++)
             {
                 ReferenceDescription entry = entries[i];
-                if (entry.BrowseName.NamespaceIndex != m_ns || LocalRemoteId(entry.TypeDefinition) !=
-                    LocalRemoteId(BindingTypes.OpenUsdClosureEntryType))
+                if (entry.BrowseName.NamespaceIndex != m_ns ||
+                    LocalRemoteId(entry.TypeDefinition) !=
+                        LocalRemoteId(BindingTypes.OpenUsdClosureEntryType))
                 {
                     throw ConfigurationError("The ClosureManifest has an untyped or unqualified entry.");
                 }
@@ -214,8 +218,9 @@ namespace Opc.Ua.OpenUsd.Client
             {
                 throw ConfigurationError("The advertised staged closure has no qualified Assets folder.");
             }
-            if (manifest is null || LocalRemoteId(manifest.TypeDefinition) !=
-                LocalRemoteId(BindingTypes.OpenUsdClosureManifestType))
+            if (manifest is null ||
+                LocalRemoteId(manifest.TypeDefinition) !=
+                    LocalRemoteId(BindingTypes.OpenUsdClosureManifestType))
             {
                 throw ConfigurationError("The advertised staged Assets view has no typed ClosureManifest.");
             }
@@ -225,10 +230,11 @@ namespace Opc.Ua.OpenUsd.Client
                 new QualifiedName(BindingNames.RootLayerIdentifier, m_ns), ReadNonemptyString, ct)
                 .ConfigureAwait(false);
             var sessionLayerName = new QualifiedName(BindingNames.SessionLayerIdentifier, m_ns);
-            if (!IsClosurePath(root) || (properties.ContainsKey(sessionLayerName) &&
-                !string.IsNullOrEmpty(await ClosureValueAsync<string?>(
-                    peer, properties, sessionLayerName, ReadString, ct)
-                    .ConfigureAwait(false))))
+            if (!IsClosurePath(root) ||
+                (properties.ContainsKey(sessionLayerName) &&
+                    !string.IsNullOrEmpty(await ClosureValueAsync<string?>(
+                        peer, properties, sessionLayerName, ReadString, ct)
+                        .ConfigureAwait(false))))
             {
                 throw ConfigurationError("The staged reader requires a hosted relative root without a session layer.");
             }
@@ -317,7 +323,7 @@ namespace Opc.Ua.OpenUsd.Client
 
             XRegistryEntityKey resource = await ReadLogicalOwnerAsync(peer, logical, target.BrowseName,
                 registry, scope, cloud, ct).ConfigureAwait(false);
-            XRegistryEntityKey exact = XRegistryEntityKey.CreateVersion(resource, versionId);
+            var exact = XRegistryEntityKey.CreateVersion(resource, versionId);
             Dictionary<QualifiedName, NodeId> logicalFields = await ClosurePropertiesAsync(peer, logical, ct)
                 .ConfigureAwait(false);
             await RequireClosureXidAsync(peer, logicalFields, resource, cloud, ct).ConfigureAwait(false);
@@ -326,8 +332,9 @@ namespace Opc.Ua.OpenUsd.Client
                 ReferenceTypeIds.HasComponent, BrowseDirection.Forward, NodeClass.Object, ct).ConfigureAwait(false);
             ReferenceDescription? versions = FindClosureChild(
                 components, new QualifiedName(CloudNames.Versions, cloud));
-            if (versions is null || LocalRemoteId(versions.TypeDefinition) !=
-                LocalRemoteId(BindingTypes.OpenUsdAssetVersionsType))
+            if (versions is null ||
+                LocalRemoteId(versions.TypeDefinition) !=
+                    LocalRemoteId(BindingTypes.OpenUsdAssetVersionsType))
             {
                 throw ConfigurationError("The logical Asset has no native Versions component.");
             }
@@ -354,7 +361,8 @@ namespace Opc.Ua.OpenUsd.Client
             await RequireClosureXidAsync(peer, exactFields, exact, cloud, ct).ConfigureAwait(false);
             int kind = await ClosureValueAsync<int>(peer, exactFields, new QualifiedName(BindingNames.AssetKind, m_ns),
                 static (Variant value, out int result) => value.TryGetValue(out result), ct).ConfigureAwait(false);
-            if (!IsClosurePath(identifier) || !Enum.IsDefined(typeof(BindingAssetKind), kind) ||
+            if (!IsClosurePath(identifier) ||
+                !Enum.IsDefined(typeof(BindingAssetKind), kind) ||
                 exactFields.ContainsKey(new QualifiedName(CloudNames.VersionId, cloud)) ||
                 await ReadAssetIdentifierAsync(peer, exactFields, ct).ConfigureAwait(false) != identifier ||
                 await ReadClosureAlgorithmAsync(peer, exactFields, ct).ConfigureAwait(false) != algorithm ||
@@ -391,10 +399,13 @@ namespace Opc.Ua.OpenUsd.Client
                 ReferenceTypeIds.Organizes,
                 r => LocalRemoteId(r.TypeDefinition) == LocalRemoteId(BindingTypes.OpenUsdArtifactRegistryType), ct)
                 .ConfigureAwait(false);
-            if (RequiredLocal(owner.NodeId) != registry || family.BrowseName != new QualifiedName(familyName, m_ns) ||
+            if (RequiredLocal(owner.NodeId) != registry ||
+                family.BrowseName != new QualifiedName(familyName, m_ns) ||
                 resources.BrowseName != new QualifiedName("usdassets", m_ns) ||
-                group.BrowseName.NamespaceIndex != cloud || assetName.NamespaceIndex != cloud ||
-                string.IsNullOrEmpty(group.BrowseName.Name) || string.IsNullOrEmpty(assetName.Name))
+                group.BrowseName.NamespaceIndex != cloud ||
+                assetName.NamespaceIndex != cloud ||
+                string.IsNullOrEmpty(group.BrowseName.Name) ||
+                string.IsNullOrEmpty(assetName.Name))
             {
                 throw ConfigurationError("The logical Asset has the wrong qualified Registry ownership.");
             }
@@ -434,14 +445,18 @@ namespace Opc.Ua.OpenUsd.Client
         }
 
         private Task<string> ReadAssetIdentifierAsync(
-            RemotePeer peer, Dictionary<QualifiedName, NodeId> fields, CancellationToken ct) =>
-            ClosureValueAsync<string>(
+            RemotePeer peer, Dictionary<QualifiedName, NodeId> fields, CancellationToken ct)
+        {
+            return ClosureValueAsync<string>(
                 peer, fields, new QualifiedName(BindingNames.AssetIdentifier, m_ns), ReadNonemptyString, ct);
+        }
 
         private Task<ByteString> ReadClosureDigestAsync(
-            RemotePeer peer, Dictionary<QualifiedName, NodeId> fields, CancellationToken ct) =>
-            ClosureValueAsync<ByteString>(peer, fields, new QualifiedName(BindingNames.Digest, m_ns),
+            RemotePeer peer, Dictionary<QualifiedName, NodeId> fields, CancellationToken ct)
+        {
+            return ClosureValueAsync<ByteString>(peer, fields, new QualifiedName(BindingNames.Digest, m_ns),
                 static (Variant value, out ByteString digest) => value.TryGetValue(out digest) && !digest.IsNull, ct);
+        }
 
         private async Task<OpenUsdDigestAlgorithm> ReadClosureAlgorithmAsync(
             RemotePeer peer, Dictionary<QualifiedName, NodeId> fields, CancellationToken ct)
@@ -457,13 +472,16 @@ namespace Opc.Ua.OpenUsd.Client
             };
         }
 
-        private static int DigestLength(OpenUsdDigestAlgorithm algorithm) => algorithm switch
+        private static int DigestLength(OpenUsdDigestAlgorithm algorithm)
         {
-            OpenUsdDigestAlgorithm.Sha256 => 32,
-            OpenUsdDigestAlgorithm.Sha384 => 48,
-            OpenUsdDigestAlgorithm.Sha512 => 64,
-            _ => 0
-        };
+            return algorithm switch
+            {
+                OpenUsdDigestAlgorithm.Sha256 => 32,
+                OpenUsdDigestAlgorithm.Sha384 => 48,
+                OpenUsdDigestAlgorithm.Sha512 => 64,
+                _ => 0
+            };
+        }
 
         private static void ValidateDependencyInventory(Dictionary<NodeId, ClosureAsset> assets, NodeId root)
         {
@@ -498,7 +516,8 @@ namespace Opc.Ua.OpenUsd.Client
 
         private static bool IsClosurePath(string path)
         {
-            if (string.IsNullOrEmpty(path) || path[0] == '/' ||
+            if (string.IsNullOrEmpty(path) ||
+                path[0] == '/' ||
                 SanitizeRelativePath(path) != path.Replace('/', Path.DirectorySeparatorChar))
             {
                 return false;
@@ -526,8 +545,9 @@ namespace Opc.Ua.OpenUsd.Client
             int extension = part.AsSpan().IndexOf('.');
             string stem = (extension < 0 ? part : part[..extension]).TrimEnd().ToUpperInvariant();
             return stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
-                (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) ||
-                    stem.StartsWith("LPT", StringComparison.Ordinal)) &&
+                (stem.Length == 4 &&
+                    (stem.StartsWith("COM", StringComparison.Ordinal) ||
+                        stem.StartsWith("LPT", StringComparison.Ordinal)) &&
                     (stem[3] is >= '1' and <= '9' or '\u00B9' or '\u00B2' or '\u00B3'));
         }
 
@@ -536,7 +556,8 @@ namespace Opc.Ua.OpenUsd.Client
             Dictionary<NodeId, ReferenceDescription> targets = await ReadClosureTargetsAsync(
                 peer, snapshot.Header.Assets, ct).ConfigureAwait(false);
             ClosureHeader? latest = await ReadClosureHeaderAsync(peer, snapshot.Header.Stage, ct).ConfigureAwait(false);
-            if (latest != snapshot.Header || targets.Count != snapshot.Assets.Count ||
+            if (latest != snapshot.Header ||
+                targets.Count != snapshot.Assets.Count ||
                 !new HashSet<NodeId>(targets.Keys).SetEquals(snapshot.Assets.Keys))
             {
                 throw Unresolved("The Stage's asset closure changed during the read.");
@@ -640,7 +661,8 @@ namespace Opc.Ua.OpenUsd.Client
             ReadResponse response = await m_session.ReadAsync(null, 0, TimestampsToReturn.Neither,
                 [new ReadValueId { NodeId = property, AttributeId = Attributes.Value }], ct).ConfigureAwait(false);
             peer.RequireCurrent();
-            if (response.Results.Count != 1 || StatusCode.IsNotGood(response.Results[0].StatusCode) ||
+            if (response.Results.Count != 1 ||
+                StatusCode.IsNotGood(response.Results[0].StatusCode) ||
                 !tryRead(response.Results[0].WrappedValue, out T result))
             {
                 throw ConfigurationError($"Closure Property '{name}' did not return a Good typed value.");
@@ -669,7 +691,8 @@ namespace Opc.Ua.OpenUsd.Client
             }
             for (int i = 0; i < result.Count; i++)
             {
-                if (result[i].ReferenceTypeId != reference || result[i].NodeClass != classes ||
+                if (result[i].ReferenceTypeId != reference ||
+                    result[i].NodeClass != classes ||
                     result[i].IsForward != (direction == BrowseDirection.Forward))
                 {
                     throw ConfigurationError("A closure Browse returned an unexpected reference.");

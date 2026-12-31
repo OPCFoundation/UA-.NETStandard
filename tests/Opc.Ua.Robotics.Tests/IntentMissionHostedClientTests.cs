@@ -94,8 +94,10 @@ namespace Opc.Ua.Robotics.Tests
                 "hosted mission terminal completion").ConfigureAwait(false);
             Assert.That(activeMissionArray,
                 Has.One.Matches<MissionSnapshot>(snapshot =>
-                    snapshot is not null && snapshot.MissionNode == admission.Operation &&
-                    snapshot.ActiveStepIds.Count == 1 && snapshot.ActiveStepIds[0] == "gated"));
+                    snapshot is not null &&
+                    snapshot.MissionNode == admission.Operation &&
+                    snapshot.ActiveStepIds.Count == 1 &&
+                    snapshot.ActiveStepIds[0] == "gated"));
 
             ArrayOf<MissionSnapshot> terminalMissions = await controller.ListMissionsAsync().ConfigureAwait(false);
             MissionSnapshot[] terminalMissionArray = terminalMissions.ToArray()!;
@@ -405,7 +407,8 @@ namespace Opc.Ua.Robotics.Tests
                 MissionSnapshot observed = await controller.Transport.ReadMissionSnapshotAsync(admission.Operation)
                     .ConfigureAwait(false);
                 return observed.Mission.Steps[1].Status == ExecutionStateEnum.Succeeded &&
-                    observed.ActiveStepIds.Count == 1 && observed.CurrentStepId == "right";
+                    observed.ActiveStepIds.Count == 1 &&
+                    observed.CurrentStepId == "right";
             }, "only the right predecessor running").ConfigureAwait(false);
             Assert.That(join.Started.IsCompleted, Is.False);
             right.Release();
@@ -651,6 +654,7 @@ namespace Opc.Ua.Robotics.Tests
 
             private readonly TaskCompletionSource<bool> m_started = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly TaskCompletionSource<bool> m_release = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
         }
@@ -1007,7 +1011,10 @@ namespace Opc.Ua.Robotics.Tests
                     return outcome;
                 }
 
-                public bool CanCancel(IntentExecution execution) => inner.CanCancel(execution);
+                public bool CanCancel(IntentExecution execution)
+                {
+                    return inner.CanCancel(execution);
+                }
             }
 
             public async Task<HostedMissionClient> OpenSignedAsync(MissionLoopback link)
@@ -1231,6 +1238,7 @@ namespace Opc.Ua.Robotics.Tests
 
             private readonly TaskCompletionSource<EndpointDescription> m_endpoint = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly ConcurrentQueue<TcpServerChannel> m_channels = new();
             private readonly ConcurrentQueue<Exception> m_failures = new();
             private readonly ConcurrentQueue<(StatusCode Service, StatusCode Method)> m_calls = new();
@@ -1245,14 +1253,31 @@ namespace Opc.Ua.Robotics.Tests
                 public EndPoint? RemoteEndpoint => peer.RemoteEndpoint;
                 public TransportChannelFeatures Features => peer.Features;
                 public string Implementation => peer.Implementation;
-                public ValueTask ConnectAsync(Uri url, CancellationToken ct) => ValueTask.CompletedTask;
-                public ValueTask SendChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct) =>
-                    peer.SendChunkAsync(chunk, ct);
-                public ValueTask SendChunkAsync(BufferCollection buffers, CancellationToken ct) =>
-                    peer.SendChunkAsync(buffers, ct);
-                public ValueTask<ArraySegment<byte>> ReceiveChunkAsync(CancellationToken ct) =>
-                    peer.ReceiveChunkAsync(ct);
-                public void Close() => peer.Close();
+
+                public ValueTask ConnectAsync(Uri url, CancellationToken ct)
+                {
+                    return ValueTask.CompletedTask;
+                }
+
+                public ValueTask SendChunkAsync(ReadOnlyMemory<byte> chunk, CancellationToken ct)
+                {
+                    return peer.SendChunkAsync(chunk, ct);
+                }
+
+                public ValueTask SendChunkAsync(BufferCollection buffers, CancellationToken ct)
+                {
+                    return peer.SendChunkAsync(buffers, ct);
+                }
+
+                public ValueTask<ArraySegment<byte>> ReceiveChunkAsync(CancellationToken ct)
+                {
+                    return peer.ReceiveChunkAsync(ct);
+                }
+
+                public void Close()
+                {
+                    peer.Close();
+                }
             }
         }
 
@@ -1585,7 +1610,8 @@ namespace Opc.Ua.Robotics.Tests
                 snapshot = await controller.Transport.ReadMissionSnapshotAsync(node, timeout.Token)
                     .ConfigureAwait(false);
             }
-            while (!stable && snapshot.ExecutionState != expected &&
+            while (!stable &&
+                snapshot.ExecutionState != expected &&
                 !RobotIntentRules.IsTerminal(snapshot.ExecutionState));
             Assert.That(snapshot.ExecutionState, Is.EqualTo(expected), snapshot.FailureMessage.Text);
             bool completed = expected is ExecutionStateEnum.Succeeded or ExecutionStateEnum.Failed;
@@ -1964,7 +1990,10 @@ namespace Opc.Ua.Robotics.Tests
                 step.Operation = other;
                 var mission = new MissionDataType
                 {
-                    MissionId = "owned-observations", MissionUpdateId = 31, Steps = [step], Transitions = []
+                    MissionId = "owned-observations",
+                    MissionUpdateId = 31,
+                    Steps = [step],
+                    Transitions = []
                 };
                 NodeId node = await SubmitAsync(controller, mission).ConfigureAwait(false);
                 await child.Started.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
@@ -2004,7 +2033,7 @@ namespace Opc.Ua.Robotics.Tests
                         null, null, [operation], 0, BrowseDirection.Forward,
                         global::Opc.Ua.ReferenceTypeIds.HasTypeDefinition, includeSubtypes: false,
                         (uint)NodeClass.ObjectType, CancellationToken.None).ConfigureAwait(false);
-                    NodeId type = ExpandedNodeId.ToNodeId(results[0].ToList().Single().NodeId,
+                    var type = ExpandedNodeId.ToNodeId(results[0].ToList().Single().NodeId,
                         client.Session.NamespaceUris);
                     Assert.That(type, Is.EqualTo(ExpandedNodeId.ToNodeId(
                         Opc.Ua.RobotIntent.ObjectTypeIds.IntentOperationType, client.Session.NamespaceUris)));

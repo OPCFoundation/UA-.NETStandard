@@ -307,7 +307,7 @@ namespace Opc.Ua.XRegistry.Tests
                 new NodeCallbackContext(owner), file.Open, file.NodeId, kWriteMode | kEraseExistingMode)
                 .ConfigureAwait(false);
             Assert.That(opened.ServiceResult.StatusCode, Is.EqualTo(StatusCodes.Good));
-            ByteString staged = ByteString.From("replacement"u8);
+            var staged = ByteString.From("replacement"u8);
             WriteMethodStateResult written = await file.Write!.OnCall!(
                 new NodeCallbackContext(owner), file.Write, file.NodeId, opened.FileHandle, staged)
                 .ConfigureAwait(false);
@@ -1267,7 +1267,9 @@ namespace Opc.Ua.XRegistry.Tests
         private const byte kEraseExistingMode = 4;
         private static uint s_sessionCounter;
 
-        /// <summary>The document bytes used for the content-addressed read policy regressions.</summary>
+        /// <summary>
+        /// The document bytes used for the content-addressed read policy regressions.
+        /// </summary>
         private static readonly ByteString s_confidentialDocument = ByteString.From([0x11, 0x22, 0x33]);
 
         /// <summary>

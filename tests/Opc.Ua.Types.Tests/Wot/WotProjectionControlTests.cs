@@ -550,6 +550,7 @@ namespace Opc.Ua.Types.Tests.Wot
         private static readonly string[] s_expectedTypes = ["urn:Sensor", "urn:Calibrated"];
         private static readonly string[] s_scalarOrderNames = ["p\uE000", "p\U00010000"];
         private static readonly string[] s_frozenTitleKeys = ["\u019Btail", "\u00DFeta", "e\u0301tat", "istanbul"];
+
         private static readonly string[] s_frozenPrefixedTitleKeys =
             ["p\u019Btail", "pSSeta", "pE\u0301tat", "pIstanbul"];
 
@@ -737,7 +738,7 @@ namespace Opc.Ua.Types.Tests.Wot
                     .ReturnsAsync(WotResolverResult.FromBytes(Encoding.UTF8.GetBytes(source.ToJsonString())));
             }
             var requests = new List<string>();
-            using JsonDocument form = JsonDocument.Parse("""{"href":"https://host.test/bulk"}""");
+            using var form = JsonDocument.Parse("""{"href":"https://host.test/bulk"}""");
             var provider = new Mock<IWotProjectionFormProvider>(MockBehavior.Strict);
             provider.Setup(host => host.GetFormsAsync(
                     It.IsAny<WotProjectionFormContext>(), It.IsAny<CancellationToken>()))

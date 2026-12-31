@@ -213,6 +213,7 @@ namespace Opc.Ua.XRegistry.Server
                     $"The Registry owner did not admit the federation proxy ({result.Status}).");
             }
         }
+
         private static string[] GetNamespaceUris(XRegistryServerOptions? options)
         {
             string registryNamespace = options?.RegistryNamespaceUri ?? XRegistryWellKnown.XRegistryNamespaceUri;

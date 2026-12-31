@@ -44,7 +44,7 @@ namespace Opc.Ua.AI.Tests
             var alternate = nm.FindPredefinedNode<DeploymentState>(nm.FallbackDeploymentId);
             alternate.Invoke!.UserExecutable = permitted;
             var endpoint = new EndpointDescription { SecurityMode = MessageSecurityMode.SignAndEncrypt };
-            var session = TestSessions.Create(nm.SystemContext.Server, new UserIdentity("operator", []),
+            Session session = TestSessions.Create(nm.SystemContext.Server, new UserIdentity("operator", []),
                 endpoint: endpoint);
             var channel = new SecureChannelContext(session.SecureChannelId, endpoint, RequestEncoding.Binary);
             using var operation = new OperationContext(
@@ -257,7 +257,7 @@ namespace Opc.Ua.AI.Tests
             var references = new System.Collections.Generic.List<IReference>();
             deployment.GetReferences(nm.SystemContext, references);
 
-            var usesModel = ExpandedNodeId.ToNodeId(
+            NodeId usesModel = ExpandedNodeId.ToNodeId(
                 Opc.Ua.AI.ReferenceTypeIds.UsesModel,
                 nm.SystemContext.NamespaceUris);
 

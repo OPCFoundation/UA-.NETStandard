@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -64,7 +65,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             using ILoggerFactory loggers = LoggerFactory.Create(builder => builder.AddProvider(logs));
             var sink = new MockUsdSink();
             string path = Path.Combine(directory, "telemetry-enabled.usda");
-            await using var connector = CreateConnector(session, sink, path, loggers);
+            await using OpenUsdConnector connector = CreateConnector(session, sink, path, loggers);
 
             var representations = await connector.DiscoverAllRepresentationsAsync(ct);
             var bindings = representations.Single().Bindings.ToDictionary(binding => binding.DescriptorNodeId);

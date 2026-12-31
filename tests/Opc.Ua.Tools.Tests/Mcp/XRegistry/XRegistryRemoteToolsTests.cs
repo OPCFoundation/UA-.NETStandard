@@ -829,7 +829,8 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             NodeId owner = fixture.Id(groups ? "registry" : "group");
             NodeId member = fixture.Id(groups ? "group" : "resource");
             ExpandedNodeId memberType = groups ? RegistryTypes.GroupType : RegistryTypes.ResourceType;
-            ExpandedNodeId collectionType = groups ? RegistryTypes.GroupCollectionType : RegistryTypes.ResourceCollectionType;
+            ExpandedNodeId collectionType = groups
+                ? RegistryTypes.GroupCollectionType : RegistryTypes.ResourceCollectionType;
             NodeId vendorType = fixture.Id("vendor-collection-type");
             fixture.Subtype(vendorType, collectionType);
             NodeId declared = fixture.Id("declared");
@@ -845,7 +846,8 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             fixture.Browse(unrelated, ReferenceTypeIds.Organizes,
                 [fixture.Reference(fixture.Id("not-owned"), memberType)]);
 
-            CallToolResult result = await fixture.Registry.ListAsync(owner.ToString(), collection, sessionName: "selected")
+            CallToolResult result = await fixture.Registry.ListAsync(
+                owner.ToString(), collection, sessionName: "selected")
                 .ConfigureAwait(false);
             JsonElement page = RemoteModelTestSession.Payload(result);
 
@@ -1139,7 +1141,8 @@ namespace Opc.Ua.Tools.Tests.McpCompanion
             Assert.That(items[1].GetProperty("expandedNodeId").GetString(), Is.EqualTo(remote.NodeId.ToString()));
             Assert.That(items[1].GetProperty("local").GetBoolean(), Is.False);
             Assert.That(items[1].GetProperty("remote").GetBoolean(), Is.True);
-            Assert.That(fixture.Browses.Where(browse => browse.ReferenceTypeId == ReferenceTypeIds.HierarchicalReferences)
+            Assert.That(fixture.Browses
+                .Where(browse => browse.ReferenceTypeId == ReferenceTypeIds.HierarchicalReferences)
                 .Select(browse => browse.NodeId),
                 Is.EqualTo(new[] { fixture.Id("registry"), fixture.Id("group-collection") }));
             Assert.That(fixture.Calls, Is.Empty);

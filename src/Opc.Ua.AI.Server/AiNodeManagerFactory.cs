@@ -19,7 +19,9 @@ namespace Opc.Ua.AI.Server
     /// </remarks>
     public sealed class AINodeManagerFactory : IAsyncNodeManagerFactory
     {
-        /// <summary>Names the fallback backend's configuration section.</summary>
+        /// <summary>
+        /// Names the fallback backend's configuration section.
+        /// </summary>
         public const string FallbackOptionsName = "fallback";
 
         /// <summary>

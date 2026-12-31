@@ -2497,29 +2497,34 @@ namespace Opc.Ua.Robotics.Intent.Tests
         private sealed class DeterministicExecutor : IIntentExecutor, RiServer.IRobotIntentCapabilityProvider
         {
             public int ExecutionCount => Volatile.Read(ref m_executionCount);
+
             public ValueTask<RiServer.RobotIntentProviderCapabilities> GetCapabilitiesAsync(
                 string controllerName, CancellationToken cancellationToken)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                return new ValueTask<RiServer.RobotIntentProviderCapabilities>(new RiServer.RobotIntentProviderCapabilities
-                {
-                    Intents =
-                    [
-                        FixtureCapability(RiRobotIntent.DataTypeIds.LinearMoveIntentDataType),
-                        FixtureCapability(RiRobotIntent.DataTypeIds.WaitIntentDataType) with { RetrySupported = true },
-                        FixtureCapability(RiRobotIntent.DataTypeIds.SetOutputIntentDataType),
-                        FixtureCapability(RiRobotIntent.DataTypeIds.CallProgramIntentDataType) with
-                        {
-                            CancelSupported = false
-                        },
-                        FixtureCapability(RiRobotIntent.DataTypeIds.GraspIntentDataType)
-                    ],
-                    Facets =
-                    [
-                        "RI-Base", "RI-Motion-Linear", "RI-Output", "RI-Program", "RI-Wait", "RI-Queue",
-                        "RI-Mission", "RI-Mission-Horizon", "RI-Mission-Branching", "RI-Pause", "RI-Retry"
-                    ]
-                });
+                return new ValueTask<RiServer.RobotIntentProviderCapabilities>(
+                    new RiServer.RobotIntentProviderCapabilities
+                    {
+                        Intents =
+                        [
+                            FixtureCapability(RiRobotIntent.DataTypeIds.LinearMoveIntentDataType),
+                            FixtureCapability(RiRobotIntent.DataTypeIds.WaitIntentDataType) with
+                            {
+                                RetrySupported = true
+                            },
+                            FixtureCapability(RiRobotIntent.DataTypeIds.SetOutputIntentDataType),
+                            FixtureCapability(RiRobotIntent.DataTypeIds.CallProgramIntentDataType) with
+                            {
+                                CancelSupported = false
+                            },
+                            FixtureCapability(RiRobotIntent.DataTypeIds.GraspIntentDataType)
+                        ],
+                        Facets =
+                        [
+                            "RI-Base", "RI-Motion-Linear", "RI-Output", "RI-Program", "RI-Wait", "RI-Queue",
+                            "RI-Mission", "RI-Mission-Horizon", "RI-Mission-Branching", "RI-Pause", "RI-Retry"
+                        ]
+                    });
             }
 
             private static RiServer.DeclaredCapability FixtureCapability(ExpandedNodeId type)
@@ -2720,10 +2725,8 @@ namespace Opc.Ua.Robotics.Intent.Tests
             private readonly Dictionary<string, TaskCompletionSource<bool>> m_completionGates = [];
             private readonly Dictionary<string, TaskCompletionSource<bool>> m_cancellationGates = [];
 
-
             private TaskCompletionSource<bool> m_completionChanged = new(
                 TaskCreationOptions.RunContinuationsAsynchronously);
-
 
             private int m_completionVersion;
             private int m_executionCount;

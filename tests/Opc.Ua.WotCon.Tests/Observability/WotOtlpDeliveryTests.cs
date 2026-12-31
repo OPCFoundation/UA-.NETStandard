@@ -210,7 +210,8 @@ namespace Opc.Ua.WotCon.Tests.Observability
             route.TryEnqueue(Point(2));
             route.TryEnqueue(Point(3));
             await fixture.Clock.FireAsync(1000);
-            await UntilAsync(() => route.Inspect().Accepted + route.Inspect().ReceiverRejected +
+            await UntilAsync(() => route.Inspect().Accepted +
+                route.Inspect().ReceiverRejected +
                 route.Inspect().LocalDiscards == 3);
             WotOtlpDiagnostics state = route.Inspect();
             Assert.That(state.Accepted, Is.EqualTo(accepted));
@@ -682,7 +683,7 @@ namespace Opc.Ua.WotCon.Tests.Observability
                   }{{{extraExport}}}]
                 }
                 """;
-            using WotDocument view = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
+            using var view = WotDocument.Parse(Encoding.UTF8.GetBytes(json));
             return WotOtlpBinding.FromView(view, name, receivers);
         }
 
@@ -762,8 +763,10 @@ namespace Opc.Ua.WotCon.Tests.Observability
             public WotEndpointPolicy Endpoints { get; } = new();
             public TestClock Clock { get; } = new();
             public ConcurrentQueue<Call> Calls { get; } = new();
+
             public Func<Call, CancellationToken, Task<HttpResponseMessage>> Respond { get; set; } =
                 (_, _) => Task.FromResult(Reply());
+
             public bool Authorized { get; set; } = true;
             public bool ApprovedOwnerOnly { get; set; }
             public string ApprovedRevision { get; set; } = "r1";
@@ -792,8 +795,11 @@ namespace Opc.Ua.WotCon.Tests.Observability
 
             public IWotCredentialProvider? Authorize(WotOtlpPublication publication, WotOtlpBinding binding)
             {
-                return Authorized && publication.Generation == 7 && publication.ViewRevision == "view-1" &&
-                    binding.Receiver.Revision == ApprovedRevision && (!ApprovedOwnerOnly || publication == Owner)
+                return Authorized &&
+                    publication.Generation == 7 &&
+                    publication.ViewRevision == "view-1" &&
+                    binding.Receiver.Revision == ApprovedRevision &&
+                    (!ApprovedOwnerOnly || publication == Owner)
                     ? this : null;
             }
 

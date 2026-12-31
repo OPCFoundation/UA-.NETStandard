@@ -263,7 +263,6 @@ namespace Vision.VisualInspectionCell
             return StableSampleId(pipeline, resultId, "ground-truth");
         }
 
-
         private static string FrameKey(VisionImageReferenceDataType frame, string fallback)
         {
             return string.IsNullOrEmpty(frame?.Uri) ? fallback : frame.Uri;
@@ -313,7 +312,6 @@ namespace Vision.VisualInspectionCell
         private readonly Lock m_lock = new();
         private readonly Dictionary<string, VisionImageReferenceDataType> m_imageReferences = [];
         private VisualInspectionTarget? m_target;
-
     }
 
     internal static partial class VisualInspectionFeedbackSinkLog
@@ -322,7 +320,6 @@ namespace Vision.VisualInspectionCell
             Level = LogLevel.Information,
             Message = "Visual inspection feedback sink attached to pipeline {PipelineNodeId}.")]
         public static partial void FeedbackAttached(this ILogger<VisualInspectionFeedbackSink> logger, string pipelineNodeId);
-
 
         [LoggerMessage(EventId = VisualInspectionCellEventIds.Feedback + 3,
             Level = LogLevel.Information,

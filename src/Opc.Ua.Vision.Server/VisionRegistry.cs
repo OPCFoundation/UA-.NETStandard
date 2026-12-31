@@ -108,7 +108,6 @@ namespace Opc.Ua.Vision.Server
 
         public IReadOnlyDictionary<string, FrameRegistration> FramesByFrameId => m_framesByFrameId;
 
-
         public void AddSensor(SensorRegistration registration)
         {
             if (registration == null)

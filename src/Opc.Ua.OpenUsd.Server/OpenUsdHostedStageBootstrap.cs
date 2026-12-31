@@ -71,10 +71,12 @@ namespace Opc.Ua.OpenUsd.Server
             }
             OpenUsdStageState stage = mount.Stage;
             XRegistryRegistrationNodeManager owner = mount.Owner;
-            if (string.IsNullOrEmpty(rootIdentifier) || stage.RootLayerIdentifier?.Value != rootIdentifier ||
+            if (string.IsNullOrEmpty(rootIdentifier) ||
+                stage.RootLayerIdentifier?.Value != rootIdentifier ||
                 stage.Parent is not FolderState { Parent: OpenUsdRootState facility } stages ||
                 !ReferenceEquals(facility.Stages, stages) ||
-                facility.Artifacts is not { } registry || facility.Representations is not { } representations ||
+                facility.Artifacts is not { } registry ||
+                facility.Representations is not { } representations ||
                 !ReferenceEquals(owner.Find(stage.NodeId), stage) ||
                 !ReferenceEquals(owner.Find(registry.NodeId), registry) ||
                 !ReferenceEquals(owner.Find(representations.NodeId), representations) ||
@@ -147,9 +149,11 @@ namespace Opc.Ua.OpenUsd.Server
         }
 
         private static ServiceResultException AdmissionFailure(
-            StatusCode status, XRegistryStateDecision? decision, string message) =>
-            new(StatusCode.IsBad(status) ? status : StatusCodes.BadInvalidState,
+            StatusCode status, XRegistryStateDecision? decision, string message)
+        {
+            return new(StatusCode.IsBad(status) ? status : StatusCodes.BadInvalidState,
                 decision is null ? message :
                     $"{message} Registry decision {decision.AttemptedRevision.DecisionId}: {decision.Disposition}.");
+        }
     }
 }

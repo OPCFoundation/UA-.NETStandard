@@ -507,8 +507,11 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             AddTelemetryProperty(binding, "SourceBrowsePath", Variant.FromStructure(path));
         }
 
-        private NodeId AddTelemetryProperty(NodeId binding, string name, Variant value) =>
-            m_space.AddVariable(binding, name, value, ReferenceTypeIds.HasProperty, m_space.OpenUsdNamespaceIndex);
+        private NodeId AddTelemetryProperty(NodeId binding, string name, Variant value)
+        {
+            return m_space.AddVariable(
+                binding, name, value, ReferenceTypeIds.HasProperty, m_space.OpenUsdNamespaceIndex);
+        }
 
         private void AddTelemetryTargets(NodeId binding, string path = "")
         {

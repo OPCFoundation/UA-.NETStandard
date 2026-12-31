@@ -49,7 +49,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                 XRegistryLocalPayloadResult invalid = await UsdAssetDelivery.AttachStageAssetAsync(
                     factory.Manager, stage, AssetCollection, missingPayload, ct).ConfigureAwait(false);
                 Assert.That(invalid.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadInvalidArgument));
-                ByteString buffer = ByteString.Combine(ByteString.From("prefix"u8), AssetRequest.Content);
+                var buffer = ByteString.Combine(ByteString.From("prefix"u8), AssetRequest.Content);
                 var layer = new ServedAsset("./" + AssetRequest.SourceIdentity, OpenUsdAssetKindEnum.RootLayer,
                     buffer.Slice("prefix"u8.Length), AssetRequest.ContentType);
                 var deniedLayer = new ServedAsset(layer.Identifier, OpenUsdAssetKindEnum.Reference,
@@ -58,7 +58,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                     factory.Manager, stage, AssetCollection, deniedLayer, ct).ConfigureAwait(false);
                 Assert.That(denied.StatusCode, Is.EqualTo((StatusCode)StatusCodes.BadUserAccessDenied));
                 Assert.That(denied.Selection, Is.Null);
-                XRegistryCollectionKey missing = XRegistryCollectionKey.ForResources(
+                var missing = XRegistryCollectionKey.ForResources(
                     XRegistryEntityKey.CreateGroup(AssetCollection.Owner.OwningCollection!, "NotAdmitted"),
                     AssetCollection.Name);
                 XRegistryLocalPayloadResult missingGroup = await UsdAssetDelivery.AttachStageAssetAsync(
@@ -161,7 +161,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                 NodeId groupCollectionType = ExpandedNodeId.ToNodeId(
                     Opc.Ua.OpenUsd.ObjectTypeIds.OpenUsdAssetGroupCollectionType, session.NamespaceUris);
                 Assert.That(collection.TypeDefinition, Is.EqualTo(new ExpandedNodeId(groupCollectionType)));
-                NodeId groups = ExpandedNodeId.ToNodeId(collection.NodeId, session.NamespaceUris);
+                var groups = ExpandedNodeId.ToNodeId(collection.NodeId, session.NamespaceUris);
                 Assert.That((await BrowseAssetWireAsync(session, groups, ReferenceTypeIds.Organizes, ct)
                     .ConfigureAwait(false)).IsEmpty, Is.True);
                 XRegistryLocalGroupResult admittedGroup = await factory.Manager.AdmitLocalGroupAsync(
@@ -246,7 +246,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                 var targets = new Dictionary<string, NodeId>(StringComparer.Ordinal);
                 for (int i = 0; i < view.Count; i++)
                 {
-                    NodeId target = ExpandedNodeId.ToNodeId(view[i].NodeId, session.NamespaceUris);
+                    var target = ExpandedNodeId.ToNodeId(view[i].NodeId, session.NamespaceUris);
                     NodeId identifier = await FindChildAsync(target, ReferenceTypeIds.HasProperty, "AssetIdentifier")
                         .ConfigureAwait(false);
                     Assert.That((await ReadAssetValueAsync(session, identifier, ct).ConfigureAwait(false))
@@ -257,7 +257,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                 var matched = new HashSet<NodeId>();
                 for (int i = 0; i < entries.Count; i++)
                 {
-                    NodeId entry = ExpandedNodeId.ToNodeId(entries[i].NodeId, session.NamespaceUris);
+                    var entry = ExpandedNodeId.ToNodeId(entries[i].NodeId, session.NamespaceUris);
                     Assert.That((await ReadEntryAsync(entry, "AssetNodeId").ConfigureAwait(false))
                         .TryGetValue(out NodeId logical), Is.True);
                     Assert.That(matched.Add(logical), Is.True);
@@ -279,7 +279,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                     var state = (OpenUsdAssetState)factory.Manager.Find(logical)!;
                     ArrayOf<ReferenceDescription> versions = await BrowseAssetWireAsync(
                         session, state.Versions!.NodeId, ReferenceTypeIds.Organizes, ct).ConfigureAwait(false);
-                    NodeId exact = ExpandedNodeId.ToNodeId(
+                    var exact = ExpandedNodeId.ToNodeId(
                         versions.ToList().Single(reference => reference.BrowseName.Name == version).NodeId,
                         session.NamespaceUris);
                     Assert.That(exact, Is.Not.EqualTo(logical));
@@ -405,7 +405,7 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
                 Assert.That(selected.StatusCode, Is.EqualTo((StatusCode)StatusCodes.Good));
                 var file = (OpenUsdAssetState)factory.Manager.Find(selected.Selection!.VersionNodeId)!;
                 var read = (MethodState)file.Read!;
-                var original = read.OnCall!;
+                MethodCallHandler original = read.OnCall!;
                 bool changed = false;
                 read.OnCall = async (context, call) =>
                 {
@@ -614,10 +614,12 @@ namespace Opc.Ua.XRegistry.RegistrationHandoff.Tests
             public OpenUsdArtifactRegistryState Registry { get; private set; } = null!;
             public OpenUsdStageState Stage { get; private set; } = null!;
 
-            public OpenUsdHostedStageMount? FindMount(string requestedScope) =>
-                groupDomain is not null && requestedScope == scope
+            public OpenUsdHostedStageMount? FindMount(string requestedScope)
+            {
+                return groupDomain is not null && requestedScope == scope
                     ? new OpenUsdHostedStageMount(Manager, Stage, FixtureGroupRequest)
                     : null;
+            }
 
             public ValueTask<IAsyncNodeManager> CreateAsync(
                 INodeProviderContext server, ApplicationConfiguration configuration,

@@ -45,7 +45,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         public async Task HostedExactAssetStreamsAndClosesAsync(int commentLength)
         {
             ServedAsset asset = Layer("layers/robot.usda", "# " + new string('a', commentLength));
-            await using var host = await PublishOneAsync(asset);
+            await using StagedOpenUsdHost host = await PublishOneAsync(asset);
             OpenUsdAssetState exact = await host.FindAssetAsync(0, asset);
             OpenUsdAssetState logical = await host.FindAssetAsync(0, asset, logical: true);
             logical.Open!.Executable = false;
@@ -108,7 +108,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         public async Task HostedClosureRefusesNoncanonicalAssetIdentifiersAsync(string identifier)
         {
             ServedAsset asset = Layer("robot.usda");
-            await using var host = await PublishOneAsync(asset);
+            await using StagedOpenUsdHost host = await PublishOneAsync(asset);
             (await host.FindAssetAsync(0, asset)).AssetIdentifier!.Value = identifier;
             (await host.FindAssetAsync(0, asset, logical: true)).AssetIdentifier!.Value = identifier;
             await using var connector = new OpenUsdConnector(host.Session, new MockUsdSink());
@@ -122,7 +122,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         public async Task HostedClosureRefusesAnUnlistedForeignAssetsTargetAsync()
         {
             ServedAsset asset = Layer("robot.usda");
-            await using var host = await PublishOneAsync(asset);
+            await using StagedOpenUsdHost host = await PublishOneAsync(asset);
             OpenUsdStageState stage = host.Stages[0];
             await host.Owner.AddressSpace.AddReferenceAsync(stage.Assets!.NodeId, ReferenceTypeIds.Organizes,
                 false, stage.NodeId);
@@ -137,7 +137,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         public async Task HostedClosureRejectsBytesThatDoNotMatchTheDeclaredDigestAsync()
         {
             ServedAsset asset = Layer("robot.usda");
-            await using var host = await PublishOneAsync(asset);
+            await using StagedOpenUsdHost host = await PublishOneAsync(asset);
             OpenUsdAssetState file = await host.FindAssetAsync(0, asset);
             CorruptDelivery(file);
             await using var connector = new OpenUsdConnector(host.Session, new MockUsdSink());
@@ -153,12 +153,13 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         internal static void CorruptDelivery(OpenUsdAssetState file)
         {
             var read = (MethodState)file.Read!;
-            var original = read.OnCall!;
+            MethodCallHandler original = read.OnCall!;
             read.OnCall = async (context, call) =>
             {
                 ServiceResult status = await original(context, call).ConfigureAwait(false);
                 if (ServiceResult.IsGood(status) &&
-                    call.OutputArguments[0].TryGetValue(out ByteString bytes) && !bytes.IsEmpty)
+                    call.OutputArguments[0].TryGetValue(out ByteString bytes) &&
+                    !bytes.IsEmpty)
                 {
                     call.OutputArguments[0] = Variant.From(ByteString.From(42));
                 }
@@ -173,7 +174,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         public async Task HostedClosureRejectsAMissingDigestAsync()
         {
             ServedAsset asset = Layer("robot.usda");
-            await using var host = await PublishOneAsync(asset);
+            await using StagedOpenUsdHost host = await PublishOneAsync(asset);
             (await host.FindAssetAsync(0, asset)).Digest!.Value = default;
             await using var connector = new OpenUsdConnector(host.Session, new MockUsdSink());
             await AssertConfigurationRefusalAsync(connector, "Digest");
@@ -187,7 +188,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         public async Task HostedClosureRejectsOversizeExactFilesAndClosesThemAsync(bool totalLimit)
         {
             ServedAsset asset = Layer("robot.usda");
-            await using var host = await PublishOneAsync(asset);
+            await using StagedOpenUsdHost host = await PublishOneAsync(asset);
             Func<int> count = TrackCloses(await host.FindAssetAsync(0, asset));
             var options = new OpenUsdConnectorOptions();
             if (totalLimit)
@@ -212,7 +213,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         public async Task HostedClosureRefusesAnUnavailableOrInvalidFileHandleAsync(string response)
         {
             ServedAsset asset = Layer("robot.usda");
-            await using var host = await PublishOneAsync(asset);
+            await using StagedOpenUsdHost host = await PublishOneAsync(asset);
             OpenUsdAssetState file = await host.FindAssetAsync(0, asset);
             var open = (MethodState)file.Open!;
             if (response == "disabled")
@@ -253,7 +254,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         public async Task HostedRootReadUsesTheExactManifestEntryAsync(OpenUsdAssetKindEnum kind)
         {
             ServedAsset asset = Layer("robot.usda", kind: kind);
-            await using var host = await PublishOneAsync(asset);
+            await using StagedOpenUsdHost host = await PublishOneAsync(asset);
             (await host.FindAssetAsync(0, asset, logical: true)).Open!.Executable = false;
             await using var connector = new OpenUsdConnector(host.Session, new MockUsdSink());
             OpenUsdConnector.RepresentationInfo rep =
@@ -269,7 +270,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         public async Task HostedRootReadRefusesAStageIdentifierMissingFromTheClosureAsync()
         {
             ServedAsset asset = Layer("robot.usda");
-            await using var host = await PublishOneAsync(asset);
+            await using StagedOpenUsdHost host = await PublishOneAsync(asset);
             host.Stages[0].RootLayerIdentifier!.Value = "different.usda";
             await using var connector = new OpenUsdConnector(host.Session, new MockUsdSink());
             OpenUsdConnector.RepresentationInfo rep =
@@ -299,7 +300,7 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         {
             int closes = 0;
             var close = (MethodState)asset.Close!;
-            var original = close.OnCall!;
+            MethodCallHandler original = close.OnCall!;
             close.OnCall = (context, call) =>
             {
                 Interlocked.Increment(ref closes);
@@ -309,9 +310,11 @@ namespace Opc.Ua.OpenUsd.Client.Tests
         }
 
         private static ServedAsset Layer(
-            string identifier, string comment = "", OpenUsdAssetKindEnum kind = OpenUsdAssetKindEnum.RootLayer) =>
-            new(identifier, kind, ByteString.From(
+            string identifier, string comment = "", OpenUsdAssetKindEnum kind = OpenUsdAssetKindEnum.RootLayer)
+        {
+            return new(identifier, kind, ByteString.From(
                 Encoding.UTF8.GetBytes("#usda 1.0\n" + comment + "\ndef Xform \"Robot\" {}\n")));
+        }
 
         private static async Task<StagedOpenUsdHost> PublishOneAsync(ServedAsset asset)
         {

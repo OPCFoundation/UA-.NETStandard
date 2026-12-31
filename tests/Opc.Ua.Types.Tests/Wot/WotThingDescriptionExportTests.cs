@@ -33,8 +33,8 @@ namespace Opc.Ua.Types.Tests.Wot
             table.Append(reversed ? auxiliary : model);
             table.Append(reversed ? model : auxiliary);
             ushort index = table.GetIndexOrAppend(model);
-            ExpandedNodeId propertyId = NodeId.ToExpandedNodeId(new NodeId(42, index), table);
-            using JsonDocument draft = JsonDocument.Parse(
+            var propertyId = NodeId.ToExpandedNodeId(new NodeId(42, index), table);
+            using var draft = JsonDocument.Parse(
                 $$"""
                 {
                   "title": "Pump Server", "uav:id": "i=2253",
@@ -72,7 +72,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [TestCase("HTTPS://Example.COM/A/../Pump", "HTTPS%3A%2F%2FExample.COM%2FA%2F..%2FPump")]
         public void EncodesExactUtf8WithoutNormalizing(string applicationUri, string component)
         {
-            using JsonDocument draft = JsonDocument.Parse("""{ "title": "Server" }""");
+            using var draft = JsonDocument.Parse("""{ "title": "Server" }""");
             using JsonDocument td = Write(draft, true, [applicationUri], []);
             Assert.That(td.RootElement.GetProperty("id").GetString(), Is.EqualTo("urn:opcua:wot:server:" + component));
         }
@@ -86,7 +86,7 @@ namespace Opc.Ua.Types.Tests.Wot
         {
             const string authored = "HTTPS://Example.COM/a%2fb/Cafe\u0301";
             const string original = """{ "title": "Server", "id": "HTTPS://Example.COM/a%2fb/Cafe\u0301" }""";
-            using JsonDocument draft = JsonDocument.Parse(original);
+            using var draft = JsonDocument.Parse(original);
             using JsonDocument td = Write(draft, describesServer, [null], []);
             Assert.Multiple(() =>
             {
@@ -101,7 +101,7 @@ namespace Opc.Ua.Types.Tests.Wot
         [Test]
         public void DoesNotGenerateAnIndividualNodeDocumentId()
         {
-            using JsonDocument draft = JsonDocument.Parse(
+            using var draft = JsonDocument.Parse(
                 """{ "title": "Node", "uav:id": "i=2253", "forms": [{ "href": "opc.tcp://first.test:4840" }] }""");
             using JsonDocument td = Write(draft, false, ["urn:example:server:Pump"], []);
             Assert.That(td.RootElement.TryGetProperty("id", out _), Is.False);
@@ -175,7 +175,7 @@ namespace Opc.Ua.Types.Tests.Wot
 
         private static void AssertRefused(ArrayOf<string?> candidates, ArrayOf<string> otherClaims, string reason)
         {
-            using JsonDocument draft = JsonDocument.Parse("""{ "title": "Server", "uav:id": "i=2253" }""");
+            using var draft = JsonDocument.Parse("""{ "title": "Server", "uav:id": "i=2253" }""");
             using var stream = new MemoryStream();
             using var writer = new Utf8JsonWriter(stream);
             bool written = WotThingDescriptionExport.TryWrite(

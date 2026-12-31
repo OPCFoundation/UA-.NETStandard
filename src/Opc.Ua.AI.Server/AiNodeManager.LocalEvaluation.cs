@@ -32,7 +32,8 @@ namespace Opc.Ua.AI.Server
             }
 
             ByteString digest = Child<PropertyState<ByteString>>(model, BrowseNames.Digest).Value;
-            if (m_definition.Primary.Options.Site != InferenceSite.OnServer || digest.Length != 32 ||
+            if (m_definition.Primary.Options.Site != InferenceSite.OnServer ||
+                digest.Length != 32 ||
                 !string.Equals(Child<PropertyState<string>>(model, BrowseNames.DigestAlgorithm).Value,
                     "SHA-256", StringComparison.OrdinalIgnoreCase))
             {

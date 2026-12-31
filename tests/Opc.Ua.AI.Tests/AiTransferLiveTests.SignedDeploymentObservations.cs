@@ -136,7 +136,8 @@ namespace Opc.Ua.AI.Tests
         private static async Task<ushort> ReadSignedProfileContextAsync(ISession session, CancellationToken ct)
         {
             Variant value = await ReadSignedAttributeAsync(session,
-                Ua.VariableIds.Server_ServerCapabilities_ServerProfileArray, Attributes.Value, ct).ConfigureAwait(false);
+                Ua.VariableIds.Server_ServerCapabilities_ServerProfileArray, Attributes.Value, ct)
+                    .ConfigureAwait(false);
             Assert.That(value.TryGetValue(out ArrayOf<string> profiles), Is.True);
             Assert.That(profiles.Count, Is.Positive);
             TestContext.Out.WriteLine($"Advertised profiles: {string.Join(", ", profiles.ToList())}");

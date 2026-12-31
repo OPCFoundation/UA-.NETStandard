@@ -68,7 +68,7 @@ namespace Opc.Ua.OpenUsd.Samples
                     [(Provider)services.GetRequiredService<IOpenUsdHostedStageProvider>()])
                 .AddStartupTask((services, _, _) =>
                 {
-                    var provider = services.GetRequiredService<IOpenUsdHostedStageProvider>();
+                    IOpenUsdHostedStageProvider provider = services.GetRequiredService<IOpenUsdHostedStageProvider>();
                     if (provider.FindMount(m_scope)?.Stage.ClosureId?.Value is not { Length: > 0 })
                     {
                         throw new ServiceResultException(StatusCodes.BadConfigurationError,
@@ -82,9 +82,11 @@ namespace Opc.Ua.OpenUsd.Samples
         /// Publishes the complete dependency graph or fails server startup.
         /// </summary>
         public ValueTask<(OpenUsdRootState Facility, OpenUsdStageState Stage)> PublishAsync(
-            IOpenUsdHostedStageProvider? provider, CancellationToken cancellationToken) =>
-            OpenUsdHostedStageBootstrap.PublishAsync(
+            IOpenUsdHostedStageProvider? provider, CancellationToken cancellationToken)
+        {
+            return OpenUsdHostedStageBootstrap.PublishAsync(
                 provider, m_scope, m_assets[0].Identifier, m_assets, m_layers, cancellationToken);
+        }
 
         private readonly string m_scope;
         private readonly string m_stageName;
@@ -105,7 +107,10 @@ namespace Opc.Ua.OpenUsd.Samples
             public ArrayOf<string> NamespacesUris => [Namespaces.OpenUSD, XRegistryWellKnown.XRegistryNamespaceUri];
 
             /// <inheritdoc/>
-            public OpenUsdHostedStageMount? FindMount(string scope) => scope == scene.m_scope ? m_mount : null;
+            public OpenUsdHostedStageMount? FindMount(string scope)
+            {
+                return scope == scene.m_scope ? m_mount : null;
+            }
 
             /// <inheritdoc/>
             public async ValueTask<IAsyncNodeManager> CreateAsync(
@@ -144,10 +149,13 @@ namespace Opc.Ua.OpenUsd.Samples
 
             /// <inheritdoc/>
             public ValueTask<XRegistryLocalGroupGrant?> AuthorizeAsync(
-                XRegistryStateRevision revision, XRegistryLocalGroupRequest request, CancellationToken ct) =>
-                new(revision.Registry == scene.m_registry && request.Collection == scene.m_groups &&
+                XRegistryStateRevision revision, XRegistryLocalGroupRequest request, CancellationToken ct)
+            {
+                return new(revision.Registry == scene.m_registry &&
+                    request.Collection == scene.m_groups &&
                     request.SourceIdentity == scene.m_scope
                     ? new XRegistryLocalGroupGrant(scene.m_scope, scene.m_registry.Identifier) : null);
+            }
 
             /// <inheritdoc/>
             public ValueTask<XRegistryLocalPayloadGrant?> AuthorizeAsync(
@@ -157,8 +165,10 @@ namespace Opc.Ua.OpenUsd.Samples
                 {
                     foreach (ServedAsset asset in scene.m_assets)
                     {
-                        if (request.SourceIdentity == asset.Identifier && request.ContentType == asset.MediaType &&
-                            request.DomainKind == (int)asset.Kind && request.Content == asset.Bytes)
+                        if (request.SourceIdentity == asset.Identifier &&
+                            request.ContentType == asset.MediaType &&
+                            request.DomainKind == (int)asset.Kind &&
+                            request.Content == asset.Bytes)
                         {
                             return new(new XRegistryLocalPayloadGrant(asset.Identifier, scene.m_registry.Identifier));
                         }
@@ -169,32 +179,47 @@ namespace Opc.Ua.OpenUsd.Samples
 
             /// <inheritdoc/>
             public ByteString ComposeManifest(
-                XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group) =>
-                Append(current, group);
+                XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group)
+            {
+                return Append(current, group);
+            }
 
             /// <inheritdoc/>
             public ByteString ComposeManifest(
                 XRegistryStateCheckpoint current, XRegistryLocalPayloadRequest request,
-                XRegistryPayloadReference payload) => Append(current, payload.Version);
+                XRegistryPayloadReference payload)
+            {
+                return Append(current, payload.Version);
+            }
 
             /// <inheritdoc/>
             public bool MatchesManifest(
-                XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group) =>
-                Contains(current, group);
+                XRegistryStateCheckpoint current, XRegistryLocalGroupRequest request, XRegistryEntityKey group)
+            {
+                return Contains(current, group);
+            }
 
             /// <inheritdoc/>
             public bool MatchesManifest(
                 XRegistryStateCheckpoint current, XRegistryLocalPayloadRequest request,
-                XRegistryPayloadReference payload) => Contains(current, payload.Version);
+                XRegistryPayloadReference payload)
+            {
+                return Contains(current, payload.Version);
+            }
 
             /// <inheritdoc/>
-            XRegistryLocalGroupPlacement IXRegistryLocalGroupDomain.GetPlacement(XRegistryCollectionKey groups) =>
-                new(ObjectTypeIds.OpenUsdAssetGroupType, [("usdassets", ObjectTypeIds.OpenUsdAssetCollectionType)]);
+            XRegistryLocalGroupPlacement IXRegistryLocalGroupDomain.GetPlacement(XRegistryCollectionKey groups)
+            {
+                return new(
+                    ObjectTypeIds.OpenUsdAssetGroupType, [("usdassets", ObjectTypeIds.OpenUsdAssetCollectionType)]);
+            }
 
             /// <inheritdoc/>
-            XRegistryResourcePlacement IXRegistryLocalPayloadDomain.GetPlacement(XRegistryCollectionKey collection) =>
-                XRegistryResourcePlacement.ForPayload(
+            XRegistryResourcePlacement IXRegistryLocalPayloadDomain.GetPlacement(XRegistryCollectionKey collection)
+            {
+                return XRegistryResourcePlacement.ForPayload(
                     collection, ObjectTypeIds.OpenUsdAssetType, ObjectTypeIds.OpenUsdAssetVersionsType);
+            }
 
             /// <inheritdoc/>
             public GroupState CreateGroup(
@@ -305,7 +330,8 @@ namespace Opc.Ua.OpenUsd.Samples
                 {
                     foreach (XRegistrySourceAssignment row in table.Assignments)
                     {
-                        if (table.Collection == scene.m_groups && row.AuthorityKey == scene.m_scope &&
+                        if (table.Collection == scene.m_groups &&
+                            row.AuthorityKey == scene.m_scope &&
                             row.Identifier == scene.m_scope)
                         {
                             expected.Add(scene.m_resources.Owner.Xid);
@@ -328,16 +354,25 @@ namespace Opc.Ua.OpenUsd.Samples
                 }
             }
 
-            private static ByteString Encode(string text) => ByteString.From(Encoding.UTF8.GetBytes(text));
+            private static ByteString Encode(string text)
+            {
+                return ByteString.From(Encoding.UTF8.GetBytes(text));
+            }
 
-            private static string[] Records(XRegistryStateCheckpoint checkpoint) =>
-                Encoding.UTF8.GetString(checkpoint.Manifest.ToArray()).Split('\n');
+            private static string[] Records(XRegistryStateCheckpoint checkpoint)
+            {
+                return Encoding.UTF8.GetString(checkpoint.Manifest.ToArray()).Split('\n');
+            }
 
-            private static ByteString Append(XRegistryStateCheckpoint checkpoint, XRegistryEntityKey key) =>
-                Encode(Encoding.UTF8.GetString(checkpoint.Manifest.ToArray()) + "\n" + key.Xid);
+            private static ByteString Append(XRegistryStateCheckpoint checkpoint, XRegistryEntityKey key)
+            {
+                return Encode(Encoding.UTF8.GetString(checkpoint.Manifest.ToArray()) + "\n" + key.Xid);
+            }
 
-            private static bool Contains(XRegistryStateCheckpoint checkpoint, XRegistryEntityKey key) =>
-                Array.IndexOf(Records(checkpoint), key.Xid) >= 0;
+            private static bool Contains(XRegistryStateCheckpoint checkpoint, XRegistryEntityKey key)
+            {
+                return Array.IndexOf(Records(checkpoint), key.Xid) >= 0;
+            }
 
             private const string kArtifacts = "OpenUSD.Artifacts";
             private const string kEdition = "1.0.0";

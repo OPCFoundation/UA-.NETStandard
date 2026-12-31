@@ -37,10 +37,10 @@ namespace Opc.Ua.Tests
             Assert.That(types, Has.Length.EqualTo(expectedCount));
             foreach (XElement type in types)
             {
-                NodeId source = NodeId.Parse(type.Attribute("NodeId")!.Value);
+                var source = NodeId.Parse(type.Attribute("NodeId")!.Value);
                 ushort ns = checked((ushort)session.NamespaceUris.GetIndex(uris[source.NamespaceIndex]));
                 NodeId id = source.WithNamespaceIndex(ns);
-                QualifiedName name = QualifiedName.Parse(type.Attribute("BrowseName")!.Value);
+                var name = QualifiedName.Parse(type.Attribute("BrowseName")!.Value);
                 ReferenceDescription target = subtypes.Single(t =>
                     t.BrowseName == new QualifiedName(name.Name, ns));
                 Assert.That(target.NodeClass, Is.EqualTo(NodeClass.DataType));

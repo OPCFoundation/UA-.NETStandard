@@ -17,6 +17,7 @@ using MQTTnet.Client;
 using Opc.Ua.Security.Certificates;
 #else
 using MQTTnet;
+using MQTTnet.Channel;
 #endif
 using MQTTnet.Formatter;
 
@@ -140,7 +141,7 @@ namespace Opc.Ua.WotCon.Bindings.Mqtt
 
             Func<string, int, CancellationToken, ValueTask<IPAddress>>? addressResolver = options.PinnedAddressResolver;
 #if !NETFRAMEWORK
-            var streamProvider = options.StreamProvider;
+            IMqttClientStreamProvider? streamProvider = options.StreamProvider;
             if (addressResolver is not null && streamProvider is not null)
             {
                 throw new InvalidOperationException(

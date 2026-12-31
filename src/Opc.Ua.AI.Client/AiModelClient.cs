@@ -167,8 +167,8 @@ namespace Opc.Ua.AI.Client
                 return default;
             }
             ReferenceDescription reference = targets[0];
-            NodeId target = ExpandedNodeId.ToNodeId(reference.NodeId, m_operations.Session.NamespaceUris);
-            NodeId type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_operations.Session.NamespaceUris);
+            var target = ExpandedNodeId.ToNodeId(reference.NodeId, m_operations.Session.NamespaceUris);
+            var type = ExpandedNodeId.ToNodeId(reference.TypeDefinition, m_operations.Session.NamespaceUris);
             if (target.IsNull || type.IsNull)
             {
                 return default;

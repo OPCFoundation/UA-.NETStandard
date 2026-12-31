@@ -115,7 +115,6 @@ namespace Opc.Ua.Vision.Intent.Tests.Infrastructure
             return ServiceResult.Good;
         }
 
-
         public async ValueTask<ServiceResult> SubmitCorrectionAsync(
             VisionSubmitCorrectionRequest request,
             CancellationToken cancellationToken)

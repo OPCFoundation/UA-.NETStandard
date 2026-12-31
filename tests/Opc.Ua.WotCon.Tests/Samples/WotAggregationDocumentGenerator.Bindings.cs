@@ -464,10 +464,14 @@ namespace Opc.Ua.WotCon.Tests.Samples
         /// </summary>
         internal enum SourceReadSerialization
         {
-            /// <summary>Use the source server's default serialization.</summary>
+            /// <summary>
+            /// Use the source server's default serialization.
+            /// </summary>
             ServerDefault,
 
-            /// <summary>Explicitly describe the source server's native OPC UA Binary serialization.</summary>
+            /// <summary>
+            /// Explicitly describe the source server's native OPC UA Binary serialization.
+            /// </summary>
             ExplicitUaBinary
         }
 

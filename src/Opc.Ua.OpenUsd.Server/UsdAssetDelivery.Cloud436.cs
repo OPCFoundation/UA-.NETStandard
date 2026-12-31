@@ -94,8 +94,10 @@ namespace Opc.Ua.OpenUsd.Server
             {
                 identifier = identifier[2..];
             }
-            if (string.IsNullOrEmpty(identifier) || asset.Bytes.IsNull ||
-                string.IsNullOrEmpty(asset.MediaType) || !Enum.IsDefined(typeof(OpenUsdAssetKindEnum), asset.Kind))
+            if (string.IsNullOrEmpty(identifier) ||
+                asset.Bytes.IsNull ||
+                string.IsNullOrEmpty(asset.MediaType) ||
+                !Enum.IsDefined(typeof(OpenUsdAssetKindEnum), asset.Kind))
             {
                 return new(StatusCodes.BadInvalidArgument);
             }
@@ -107,8 +109,10 @@ namespace Opc.Ua.OpenUsd.Server
             }
             if (stage.Parent is not FolderState { Parent: OpenUsdRootState root } stages ||
                 !ReferenceEquals(root.Stages, stages) ||
-                stage.Assets is not { } assets || !ReferenceEquals(assets.Parent, stage) ||
-                root.Artifacts is not { } registry || !ReferenceEquals(registry.Parent, root) ||
+                stage.Assets is not { } assets ||
+                !ReferenceEquals(assets.Parent, stage) ||
+                root.Artifacts is not { } registry ||
+                !ReferenceEquals(registry.Parent, root) ||
                 !ReferenceEquals(owner.Find(stage.NodeId), stage) ||
                 !ReferenceEquals(owner.Find(assets.NodeId), assets) ||
                 !ReferenceEquals(owner.Find(registry.NodeId), registry) ||
@@ -119,21 +123,25 @@ namespace Opc.Ua.OpenUsd.Server
             }
 
             var request = new XRegistryLocalPayloadRequest(resourceCollection, identifier, asset.MediaType,
-                asset.Bytes.Copy()) { DomainKind = (int)asset.Kind };
+                asset.Bytes.Copy())
+            { DomainKind = (int)asset.Kind };
             NodeId groupCollectionId = await owner.FindGroupCollectionIdAsync(family, cancellationToken)
                 .ConfigureAwait(false);
             ServerSystemContext context = owner.SystemContext;
             int cloud = context.NamespaceUris.GetIndex(XRegistryWellKnown.XRegistryNamespaceUri);
-            if (cloud < 0 || groupCollectionId.IsNull ||
+            if (cloud < 0 ||
+                groupCollectionId.IsNull ||
                 owner.Find(groupCollectionId) is not GroupCollectionState groups ||
                 !ReferenceEquals(groups.Parent, registry) ||
                 groups.FindChild(context, new QualifiedName(resourceCollection.Owner.Identifier, (ushort)cloud))
                     is not OpenUsdGroupState group ||
-                !ReferenceEquals(group.Parent, groups) || group.Xid?.Value != resourceCollection.Owner.Xid ||
+                !ReferenceEquals(group.Parent, groups) ||
+                group.Xid?.Value != resourceCollection.Owner.Xid ||
                 !ReferenceEquals(owner.Find(group.NodeId), group) ||
                 group.FindChild(context, new QualifiedName(resourceCollection.Name, registry.BrowseName.NamespaceIndex))
                     is not OpenUsdAssetCollectionState resources ||
-                !ReferenceEquals(resources.Parent, group) || !ReferenceEquals(owner.Find(resources.NodeId), resources))
+                !ReferenceEquals(resources.Parent, group) ||
+                !ReferenceEquals(owner.Find(resources.NodeId), resources))
             {
                 return new(StatusCodes.BadNotFound);
             }
@@ -150,9 +158,12 @@ namespace Opc.Ua.OpenUsd.Server
                 owner.Find(selected.ResourceNodeId) is not OpenUsdAssetState logical ||
                 owner.Find(selected.VersionNodeId) is not OpenUsdAssetState exact ||
                 !ReferenceEquals(logical.Parent, resources) ||
-                logical.Versions is not { } versions || !ReferenceEquals(exact.Parent, versions) ||
-                logical.VersionId?.Value != selected.ExactVersion.Identifier || exact.VersionId is not null ||
-                logical.Xid?.Value != selected.LogicalResource.Xid || exact.Xid?.Value != selected.ExactVersion.Xid ||
+                logical.Versions is not { } versions ||
+                !ReferenceEquals(exact.Parent, versions) ||
+                logical.VersionId?.Value != selected.ExactVersion.Identifier ||
+                exact.VersionId is not null ||
+                logical.Xid?.Value != selected.LogicalResource.Xid ||
+                exact.Xid?.Value != selected.ExactVersion.Xid ||
                 selected.Payload.Length != request.Content.Length ||
                 !MatchesHostedFile(logical, selected.Payload, identifier, asset) ||
                 !MatchesHostedFile(exact, selected.Payload, identifier, asset))
@@ -209,18 +220,28 @@ namespace Opc.Ua.OpenUsd.Server
         }
 
         private static bool OwnsRegistryFile(
-            XRegistryRegistrationNodeManager owner, OpenUsdArtifactRegistryState registry, FileState? file) =>
-            file is not null && ReferenceEquals(file.Parent, registry) &&
-            ReferenceEquals(owner.Find(file.NodeId), file) &&
-            file.Writable?.Value == false && ((MethodState?)file.Open)?.OnCall is not null &&
-            ((MethodState?)file.Read)?.OnCall is not null;
+            XRegistryRegistrationNodeManager owner, OpenUsdArtifactRegistryState registry, FileState? file)
+        {
+            return file is not null &&
+                ReferenceEquals(file.Parent, registry) &&
+                ReferenceEquals(owner.Find(file.NodeId), file) &&
+                file.Writable?.Value == false &&
+                ((MethodState?)file.Open)?.OnCall is not null &&
+                ((MethodState?)file.Read)?.OnCall is not null;
+        }
 
         private static bool MatchesHostedFile(
-            OpenUsdAssetState file, XRegistryPayloadReference payload, string identifier, ServedAsset asset) =>
-            file.AssetIdentifier?.Value == identifier && file.AssetKind?.Value == asset.Kind &&
-            file.ContentType?.Value == asset.MediaType && file.MediaType?.Value == asset.MediaType &&
-            file.Size?.Value == (ulong)payload.Length && file.Writable?.Value == false &&
-            file.DigestAlgorithm?.Value == OpenUsdDigestAlgorithmEnum.Sha256 &&
-            file.Digest is { } digest && digest.Value == payload.Sha256;
+            OpenUsdAssetState file, XRegistryPayloadReference payload, string identifier, ServedAsset asset)
+        {
+            return file.AssetIdentifier?.Value == identifier &&
+                file.AssetKind?.Value == asset.Kind &&
+                file.ContentType?.Value == asset.MediaType &&
+                file.MediaType?.Value == asset.MediaType &&
+                file.Size?.Value == (ulong)payload.Length &&
+                file.Writable?.Value == false &&
+                file.DigestAlgorithm?.Value == OpenUsdDigestAlgorithmEnum.Sha256 &&
+                file.Digest is { } digest &&
+                digest.Value == payload.Sha256;
+        }
     }
 }

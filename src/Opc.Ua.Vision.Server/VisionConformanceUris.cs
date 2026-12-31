@@ -116,7 +116,6 @@ namespace Opc.Ua.Vision.Server
             public const string InteropRobotIntent = "VIS-Interop-RobotIntent";
         }
 
-
         /// <summary>
         /// Vision facet URIs, one per name in <see cref="FacetNames"/>.
         /// </summary>

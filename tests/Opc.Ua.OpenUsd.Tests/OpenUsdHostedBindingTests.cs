@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,8 +10,8 @@ using NUnit.Framework;
 using Opc.Ua.Client;
 using Opc.Ua.OpenUsd.Server;
 using Opc.Ua.OpenUsd.Tests;
-using Ua = Opc.Ua;
 using static Opc.Ua.OpenUsd.Client.Tests.OpenUsdConnectorAssetsTests;
+using Ua = Opc.Ua;
 
 namespace Opc.Ua.OpenUsd.Client.Tests
 {
@@ -81,9 +82,13 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 bool archive = name == "Archive";
                 NodeId binding = graph.Local(bindings.Single(b => b.BrowseName == graph.Binding(name)));
                 await graph.RequireTypeAsync(binding, archive ? 53u : 50u);
-                var fields = await graph.FieldsAsync(binding);
-                Assert.That(await ValueAsync(session, fields[graph.Binding("Enabled")]), Is.EqualTo(Variant.From(true)));
-                Assert.That(await ValueAsync(session, fields[graph.Binding("SourceNodeId")]), Is.EqualTo(Variant.From(source)));
+                Dictionary<QualifiedName, NodeId> fields = await graph.FieldsAsync(binding);
+                Assert.That(
+                    await ValueAsync(session, fields[graph.Binding("Enabled")]),
+                    Is.EqualTo(Variant.From(true)));
+                Assert.That(
+                    await ValueAsync(session, fields[graph.Binding("SourceNodeId")]),
+                    Is.EqualTo(Variant.From(source)));
                 Assert.That(await ValueAsync(session, fields[graph.Binding("Scale")]),
                     Is.EqualTo(Variant.From(archive ? 2.0 : 1.0)));
                 foreach (string absent in new[] { "SourceBrowsePath", "SourceSemanticId", "Offset",
@@ -162,12 +167,14 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             {
                 NodeId id = graph.Local(descriptor);
                 await graph.RequireTypeAsync(id, 55);
-                var fields = await graph.FieldsAsync(id);
+                Dictionary<QualifiedName, NodeId> fields = await graph.FieldsAsync(id);
                 foreach (string source in new[] { "SourceNodeId", "SourceBrowsePath", "SourceSemanticId" })
                 {
                     Assert.That(fields.ContainsKey(graph.Binding(source)), Is.False, source);
                 }
-                Assert.That(await ValueAsync(session, fields[graph.Binding("SignalRole")]), Is.EqualTo(Variant.From(1)));
+                Assert.That(
+                    await ValueAsync(session, fields[graph.Binding("SignalRole")]),
+                    Is.EqualTo(Variant.From(1)));
                 string name = await graph.StringAsync(id, graph.Binding("TargetPropertyName"));
                 Assert.That(await graph.StringAsync(id, graph.Binding("CommandTriggerPropertyName")), Is.EqualTo(name));
                 Variant target = await ValueAsync(session, fields[graph.Binding("CommandTargetNodeId")]);
@@ -189,7 +196,9 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             NodeId owner = reset.Parent!.NodeId;
             var targets = await graph.BrowseAsync(owner, Ua.ReferenceTypeIds.HasComponent);
             Assert.That(targets.Single(r => graph.Local(r) == reset.NodeId).NodeClass, Is.EqualTo(NodeClass.Method));
-            Assert.That(targets.Single(r => graph.Local(r) == setpoint.NodeId).NodeClass, Is.EqualTo(NodeClass.Variable));
+            Assert.That(
+                targets.Single(r => graph.Local(r) == setpoint.NodeId).NodeClass,
+                Is.EqualTo(NodeClass.Variable));
             await graph.RequireTypeAsync(owner, Ua.ObjectTypeIds.BaseObjectType);
             Assert.That(await ValueAsync(session, setpoint.NodeId), Is.EqualTo(Variant.From(17.5)));
             await AttemptAsync(28, StatusCodes.BadUserAccessDenied);
@@ -220,7 +229,8 @@ namespace Opc.Ua.OpenUsd.Client.Tests
                 Assert.That(write.Results.Count, Is.EqualTo(1));
                 Assert.That(write.Results[0], Is.EqualTo(expected));
                 CallResponse call = await session.CallAsync(null,
-                    [new CallMethodRequest { ObjectId = owner, MethodId = reset.NodeId, InputArguments = [] }], default);
+                    [new CallMethodRequest { ObjectId = owner, MethodId = reset.NodeId, InputArguments = [] }],
+                    default);
                 Assert.That(call.Results.Count, Is.EqualTo(1));
                 Assert.That(call.Results[0].StatusCode, Is.EqualTo(expected));
             }
@@ -273,13 +283,15 @@ namespace Opc.Ua.OpenUsd.Client.Tests
             }
         }
 
-        private static ArrayOf<RolePermissionType> Permissions(PermissionType extra = 0) =>
-        [
+        private static ArrayOf<RolePermissionType> Permissions(PermissionType extra = 0)
+        {
+            return [
             new RolePermissionType
             {
                 RoleId = Ua.ObjectIds.WellKnownRole_Anonymous,
                 Permissions = (uint)(PermissionType.Browse | PermissionType.Read | extra)
             }
         ];
+        }
     }
 }

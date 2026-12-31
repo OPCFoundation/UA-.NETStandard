@@ -75,7 +75,8 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             }
             if (property.TryGetProperty(queueTerm, out JsonElement size))
             {
-                if (!TryReadNumber(size, out double value) || value is < 0 or > uint.MaxValue ||
+                if (!TryReadNumber(size, out double value) ||
+                    value is < 0 or > uint.MaxValue ||
                     !IsExactInteger(size, (long)value))
                 {
                     return Invalid(queueTerm, "Monitoring queue size must be an unsigned 32-bit integer.");
@@ -101,14 +102,16 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
                 return false;
             }
             if ((hasAbsolute || hasPercent) &&
-                (!property.TryGetProperty("type", out JsonElement type) || type.ValueKind != JsonValueKind.String ||
+                (!property.TryGetProperty("type", out JsonElement type) ||
+                    type.ValueKind != JsonValueKind.String ||
                     type.GetString() is not ("number" or "integer")))
             {
                 return Invalid(hasAbsolute ? absoluteTerm : percentTerm, "Deadband requires a numeric property.");
             }
             if (hasAbsolute)
             {
-                if (!TryReadNumber(absoluteValue, out double value) || value < 0 ||
+                if (!TryReadNumber(absoluteValue, out double value) ||
+                    value < 0 ||
                     (value == 0 && !IsExactInteger(absoluteValue, 0)))
                 {
                     return Invalid(absoluteTerm, "Absolute deadband must be a finite nonnegative native Double.");
@@ -117,7 +120,8 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
             }
             if (hasPercent)
             {
-                if (!TryReadNumber(percentValue, out double percent) || percent is < 0 or > 100 ||
+                if (!TryReadNumber(percentValue, out double percent) ||
+                    percent is < 0 or > 100 ||
                     (percent == 0 && !IsExactInteger(percentValue, 0)) ||
                     (percent == 100 &&
                         (!TryCompareInteger(percentValue, 100, out int comparison) || comparison > 0)))
@@ -153,7 +157,9 @@ namespace Opc.Ua.WotCon.Bindings.OpcUa
         {
             value = 0;
             return element.ValueKind == JsonValueKind.Number &&
-                element.TryGetDouble(out value) && !double.IsInfinity(value) && !double.IsNaN(value);
+                element.TryGetDouble(out value) &&
+                !double.IsInfinity(value) &&
+                !double.IsNaN(value);
         }
 
         private static bool IsExactInteger(JsonElement number, long candidate)

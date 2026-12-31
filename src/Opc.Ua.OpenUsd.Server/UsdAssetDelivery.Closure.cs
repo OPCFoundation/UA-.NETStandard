@@ -54,7 +54,8 @@ namespace Opc.Ua.OpenUsd.Server
             await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
-                if (stage.ClosureManifest is not null || stage.ClosureId is not null ||
+                if (stage.ClosureManifest is not null ||
+                    stage.ClosureId is not null ||
                     !string.IsNullOrEmpty(stage.SessionLayerIdentifier?.Value))
                 {
                     return new(StatusCodes.BadNotSupported);
@@ -86,7 +87,8 @@ namespace Opc.Ua.OpenUsd.Server
                     member.Receipt = receipt;
                 }
 
-                if (stage.RootLayerIdentifier.Value != root || stage.ResolverContext?.Value != resolver ||
+                if (stage.RootLayerIdentifier.Value != root ||
+                    stage.ResolverContext?.Value != resolver ||
                     !ReferenceEquals(stage.Assets, assets) ||
                     !MatchesAssetsView(owner.SystemContext, assets, ids, requireAll: false) ||
                     !MatchesRootDigest(stage, closure[root].Receipt!.Payload))
@@ -103,8 +105,10 @@ namespace Opc.Ua.OpenUsd.Server
             }
         }
 
-        private static SemaphoreSlim GetDeliveryGate(OpenUsdStageState stage) =>
-            s_deliveryGates.GetValue(stage, static _ => new SemaphoreSlim(1, 1));
+        private static SemaphoreSlim GetDeliveryGate(OpenUsdStageState stage)
+        {
+            return s_deliveryGates.GetValue(stage, static _ => new SemaphoreSlim(1, 1));
+        }
 
         private static StatusCode PrepareClosure(
             string root,
@@ -115,7 +119,8 @@ namespace Opc.Ua.OpenUsd.Server
             foreach (OpenUsdStageClosureMember member in members)
             {
                 if (member?.Asset is not { Identifier: { Length: > 0 } identifier, Bytes.IsNull: false } asset ||
-                    member.Collection is null || member.Dependencies.IsNull ||
+                    member.Collection is null ||
+                    member.Dependencies.IsNull ||
                     AnchorDependency(string.Empty, identifier) != identifier)
                 {
                     return StatusCodes.BadInvalidArgument;
@@ -225,11 +230,13 @@ namespace Opc.Ua.OpenUsd.Server
             return !requireAll || matches == selected.Count;
         }
 
-        private static bool MatchesRootDigest(OpenUsdStageState stage, XRegistryPayloadReference payload) =>
-            stage.RootLayerDigest is not { } digest ||
-            (digest.Value == payload.Sha256 &&
-                (stage.RootLayerDigestAlgorithm?.Value ?? OpenUsdDigestAlgorithmEnum.Sha256) ==
-                    OpenUsdDigestAlgorithmEnum.Sha256);
+        private static bool MatchesRootDigest(OpenUsdStageState stage, XRegistryPayloadReference payload)
+        {
+            return stage.RootLayerDigest is not { } digest ||
+                (digest.Value == payload.Sha256 &&
+                    (stage.RootLayerDigestAlgorithm?.Value ?? OpenUsdDigestAlgorithmEnum.Sha256) ==
+                        OpenUsdDigestAlgorithmEnum.Sha256);
+        }
 
         private static async ValueTask<OpenUsdStageClosureResult> PublishClosureAsync(
             XRegistryRegistrationNodeManager owner,
@@ -274,7 +281,7 @@ namespace Opc.Ua.OpenUsd.Server
             try
             {
                 IAsyncDisposable lease = await owner.RetainLocalPayloadsAsync(receipts, ct).ConfigureAwait(false);
-                await using var releaseSnapshot = lease.ConfigureAwait(false);
+                await using ConfiguredAsyncDisposable releaseSnapshot = lease.ConfigureAwait(false);
                 foreach (XRegistryLocalPayloadSelection receipt in receipts)
                 {
                     await owner.AddressSpace.AddReferenceAsync(assets.NodeId, ReferenceTypeIds.Organizes, false,
@@ -287,7 +294,8 @@ namespace Opc.Ua.OpenUsd.Server
                 marker.StatusCode = StatusCodes.BadWaitingForInitialData;
                 marker.Value = string.Empty;
                 await owner.AddressSpace.AddNodeAsync(marker, ct).ConfigureAwait(false);
-                if (stage.RootLayerIdentifier?.Value != root || stage.ResolverContext?.Value != resolver ||
+                if (stage.RootLayerIdentifier?.Value != root ||
+                    stage.ResolverContext?.Value != resolver ||
                     !string.IsNullOrEmpty(stage.SessionLayerIdentifier?.Value) ||
                     !ReferenceEquals(stage.Assets, assets) ||
                     !MatchesAssetsView(context, assets, ids, requireAll: true) ||

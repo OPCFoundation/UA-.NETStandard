@@ -126,7 +126,10 @@ namespace Opc.Ua.AI.Server
         /// <summary>
         /// Copies the expected artifact digest, verified before publication by <see cref="Bind"/>.
         /// </summary>
-        internal ByteString CopyDigest() => ByteString.From(m_expectedSha256.AsSpan());
+        internal ByteString CopyDigest()
+        {
+            return ByteString.From(m_expectedSha256.AsSpan());
+        }
 
         /// <summary>
         /// Checks the exact current publication binding, not a Dataset identifier or NodeId.
@@ -146,14 +149,17 @@ namespace Opc.Ua.AI.Server
 
         private static void ValidateText(string value, string parameter)
         {
-            if (string.IsNullOrWhiteSpace(value) || value.Length > 256 ||
+            if (string.IsNullOrWhiteSpace(value) ||
+                value.Length > 256 ||
                 !string.Equals(value, value.Trim(), StringComparison.Ordinal))
             {
                 throw new ArgumentException("Use 1 to 256 characters without surrounding whitespace.", parameter);
             }
         }
 
-        /// <summary>Sentinel for a permanently ended publication.</summary>
+        /// <summary>
+        /// Sentinel for a permanently ended publication.
+        /// </summary>
         private static readonly object s_revoked = new();
         private readonly byte[] m_artifact;
         private readonly byte[] m_expectedSha256;

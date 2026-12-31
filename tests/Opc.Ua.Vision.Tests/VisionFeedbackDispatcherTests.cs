@@ -539,8 +539,8 @@ namespace Opc.Ua.Vision.Tests
         public async Task SignedFeedbackPublishesItsCapAndDoesNotReplayRejectedSubmissions()
         {
             const uint limit = 4;
-            ByteString inline = ByteString.From([1, 2, 3, 4]);
-            ByteString oversized = ByteString.From([1, 2, 3, 4, 5]);
+            var inline = ByteString.From([1, 2, 3, 4]);
+            var oversized = ByteString.From([1, 2, 3, 4, 5]);
             var frame = new VisionImageReferenceDataType { Uri = "https://example.test/frame" };
             const string resultId = "result-1";
             var sink = new Mock<IVisionFeedbackSink>(MockBehavior.Strict);
