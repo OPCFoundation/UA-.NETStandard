@@ -190,7 +190,7 @@ namespace Opc.Ua.AI.Server
                     if ((isAlternate &&
                         (!await CanCallAsync(primary, method).ConfigureAwait(false) ||
                             !HasExactFallbackLink(primary, target) ||
-                        !ReferenceEquals(target.Invoke, call))) ||
+                            !ReferenceEquals(target.Invoke, call))) ||
                         !HasCurrentCaller())
                     {
                         return new InvokeMethodStateResult { ServiceResult = StatusCodes.BadUserAccessDenied };
